@@ -1,0 +1,130 @@
+using NativeCoop;
+using MoonSharp.Interpreter;
+using RemotePlay;
+
+// The model supplies observations and expected decisions. Exercise the actual
+// parser, pad layout, campaign admission, session and combat input code here.
+// All game I/O is replaced by Fake, with the same tests used by Program.cs.
+internal static class LeanDecisions
+{
+    internal static void Compare(string filename)
+    {
+        List<State> states = [];
+        var script = new Script();
+        script.Globals["sync"] = script.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge", "sync.lua")));
+        script.DoString("""
+            function observed(text)
+                local f={}
+                for word in text:gmatch("%S+") do f[#f+1]=word end
+                local a={map=f[1], mode=f[2]}
+                if a.mode=="W" then
+                    a.pawn=f[3]
+                    a.pos={X=tonumber(f[4]), Y=tonumber(f[5]), Z=tonumber(f[6])}
+                    a.rot={Pitch=0,Yaw=0,Roll=0}
+                    a.aim=a.rot
+                    a.actor={K2_SetActorLocationAndRotation=function(_,pos) a.pos=pos end}
+                    a.pc={SetControlRotation=function() end}
+                elseif a.mode=="B" then
+                    a.round=tonumber(f[3])
+                    a.action=f[4]
+                    a.actors={}
+                    for i=5,#f do
+                        local id,hp,ap,turn,init=f[i]:match("^(.-):(.-):(.-):(.-):(.-)$")
+                        a.actors[id]={hp=tonumber(hp),ap=tonumber(ap),turn=tonumber(turn),initiative=tonumber(init),stats={}}
+                    end
+                end
+                return a
+            end
+            function compare(a,b)
+                return sync.correct(observed(a),b)
+            end
+            function moved(gap)
+                local frame=observed("A@1 W H 0 0 0 0 0 0 0 0")
+                sync.correct(frame,"A@1 W H "..gap.." 0 0 0 0 0 0 0")
+                return frame.pos.X*4
+            end
+            """);
+        Dictionary<string, int> counts = [];
+        bool end = false;
+        int lineNumber = 0;
+        foreach (var line in File.ReadLines(filename))
+        {
+            ++lineNumber;
+            if (end) throw new InvalidDataException("Unexpected data after END");
+            if (line == "END") { end = true; continue; }
+            if (line.StartsWith("V ", StringComparison.Ordinal))
+            {
+                states.Add(State.Parse(line[2..]));
+                continue;
+            }
+            string[] p = line.Split(' ');
+            int N(int i) => int.Parse(p[i], System.Globalization.CultureInfo.InvariantCulture);
+            bool B(int i) => p[i] switch
+            {
+                "1" => true, "0" => false, _ => throw new InvalidDataException($"Expected bit at line {lineNumber}")
+            };
+            void Expect(bool actual, int i)
+            {
+                if (actual != B(i))
+                    throw new InvalidDataException($"Lean mismatch at line {lineNumber}, field {i}, C# returned {actual} for {line}");
+            }
+            switch (p[0], p.Length)
+            {
+                case ("A", 7):
+                    Expect(CampaignLink.CanAdvance(N(1), N(2), N(3), N(4), N(5)), 6);
+                    break;
+                case ("P", 5):
+                    var layout = PadLayout.Parse(p[1]);
+                    Expect((layout.Mask(true) & (1 << N(2))) != 0, 3);
+                    Expect((layout.Mask(false) & (1 << N(2))) != 0, 4);
+                    break;
+                case ("M", 4):
+                    Expect(states[N(1)].Matches(states[N(2)]), 3);
+                    Expect(script.Call(script.Globals["compare"], states[N(1)].Text, states[N(2)].Text).Boolean, 3);
+                    break;
+                case ("D", 3):
+                    double quarters = script.Call(script.Globals["moved"], N(1)).Number;
+                    if (!double.IsFinite(quarters) || Math.Abs(quarters - N(2)) > 0.000001)
+                        throw new InvalidDataException($"Lua movement mismatch at {line}, got {quarters}");
+                    break;
+                case ("R", 9):
+                    int age = N(4), echoAge = N(5), fault = N(6);
+                    using (var game = new Fake(fault == 4 ? null : states[N(1)], default)
+                        { Layout = PadLayout.TwoGuest, Check = new(true, 1) })
+                    {
+                        var session = new Session(B(3), game, _ => { });
+                        var pad = new PadState(1, 0, 0, 0, 0, 0, 0);
+                        session.Step(9900); // establish the local controller revision
+                        session.Step(10000, new(100, fault == 1 ? 0 : 10000 + age - echoAge,
+                            fault == 2 ? default(Pads) : new Pads(pad), fault == 2 ? null : states[N(2)],
+                            0, fault == 3 ? 0U : 1U, fault != 2));
+                        session.Step(10000 + age);
+                        Expect(game.Output == pad, 7);
+                        Expect(game.Update != null, 8);
+                    }
+                    break;
+                case ("T", 5):
+                    var combat = new CombatInput();
+                    var press = new PadState(0x100, 0, 0, 0, 0, 0, 0);
+                    var first = states[6];
+                    var next = states[7];
+                    combat.Sample(100, first, first, default);
+                    combat.Sample(110, first, next, B(1) ? press : default);
+                    int tick = 110 + N(2);
+                    combat.Sample(tick, next, next, default);
+                    Expect(combat.Sample(tick + N(3), next, next, default) == press, 4);
+                    break;
+                default:
+                    throw new InvalidDataException($"Unexpected Lean row {lineNumber}");
+            }
+            counts[p[0]] = counts.GetValueOrDefault(p[0]) + 1;
+        }
+        if (!end || states.Count < 20 || counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
+            counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
+            counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
+            throw new InvalidDataException("Incomplete Lean decision set");
+        Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["A"]} admissions, {counts["P"]} layouts, " +
+            $"{counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
+            $"{counts["R"]} session steps, {counts["T"]} combat timings).");
+    }
+}

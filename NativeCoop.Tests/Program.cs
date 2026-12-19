@@ -4,6 +4,12 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
+if (args is ["--lean-decisions", var filename])
+{
+    LeanDecisions.Compare(filename);
+    return;
+}
+
 int count = 0;
 void Check(bool value, string name)
 {

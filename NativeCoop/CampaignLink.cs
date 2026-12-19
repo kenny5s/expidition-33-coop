@@ -55,9 +55,15 @@ internal sealed class CampaignLink(ICampaignGame game)
         await inbox.Writer.WriteAsync(new(id, done, size, bytes), ct);
     }
 
-    void Start(int id, long now)
+    // Formal/Coop/Admission.lean, canAdvance. A new header may also be the first
+    // report of completion for the preceding load. Never skip local completion.
+    internal static bool CanAdvance(int current, int localDone, int heard, int next, int peerDone) =>
+        current < int.MaxValue && next == current + 1 && localDone == current &&
+        heard <= peerDone && current <= peerDone && peerDone <= next;
+
+    void Start(int id, int peerDone, long now)
     {
-        if (id != epoch + 1 || epoch == int.MaxValue || epoch != 0 && !Ready)
+        if (!CanAdvance(epoch, completed, acknowledged, id, peerDone))
             throw new InvalidDataException("Checkpoint load out of order.");
         epoch = id;
         launched = false;
@@ -81,7 +87,7 @@ internal sealed class CampaignLink(ICampaignGame game)
                 if (block.Epoch == epoch - 1 && block.Completed == acknowledged && acknowledged == epoch - 1) return;
                 throw new InvalidDataException("Guest cannot request a checkpoint.");
             }
-            Start(block.Epoch, now);
+            Start(block.Epoch, block.Completed, now);
         }
         if (block.Completed < acknowledged || game.Host && epoch != 0 && block.Completed == epoch && (!launched || outgoing != null))
             throw new InvalidDataException("Invalid checkpoint acknowledgment.");
@@ -106,7 +112,8 @@ internal sealed class CampaignLink(ICampaignGame game)
         while (inbox.Reader.TryRead(out var block)) Accept(block, now);
         if (game.Host && (epoch == 0 || Ready) && game.Requested)
         {
-            Start(checked(epoch + 1), now);
+            if (epoch == int.MaxValue) throw new InvalidDataException("Checkpoint counter exhausted. Restart the campaign session.");
+            Start(epoch + 1, acknowledged, now);
             capture = game.Capture(ct);
         }
         if (capture is { IsCompleted: true })

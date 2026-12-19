@@ -1,0 +1,90 @@
+# NativeCoop verification
+
+**What must be true before either PC can relay input?** Both games must have confirmed the same host checkpoint, the receiving side must have heard its peer finish, controller ownership must be current, and both observations must agree on the gameplay context. An input can still produce different results if the games independently select an enemy target.
+
+This project contains a Lean 4 model of those decisions, an executable comparison with the current companion and bridge, and a separate design for resolving combat on the host. Lean is a development dependency. Players do not need it.
+
+## Reproduce the checks
+
+Use [Lean 4.24.0](https://github.com/leanprover/lean4/releases/tag/v4.24.0) with Lake and the .NET 10 SDK. The Lean library has no third-party packages. From the repository root in PowerShell, run
+
+```powershell
+.\Formal\Verify.ps1
+```
+
+Use `-ProofsOnly` to skip .NET and the decision comparison, or `-NoRestore` if the test project has already been restored. For portable toolchains, `-LeanBin` takes the directory containing Lean and Lake. `-DotNetRoot` takes the SDK directory and uses the checkout's local NuGet cache. The script also recognizes the unpacked Windows toolchain under `.local/lean-toolchain/lean-4.24.0-windows`.
+
+The individual commands from the `Formal` folder are
+
+```sh
+lake build
+lake env lean -DwarningAsError=true Audit.lean
+lake env lean -DwarningAsError=true --run Oracle.lean .lake/decisions.txt
+dotnet run --project ../NativeCoop.Tests -c Release -- --lean-decisions .lake/decisions.txt
+dotnet run --project ../NativeCoop.Tests -c Release
+```
+
+[Audit.lean](Audit.lean) inspects the transitive axiom dependencies of theorems under `Coop`. Its allowlist contains `propext`, `Classical.choice` and `Quot.sound`. In particular, a proof depending on `sorryAx` fails the audit. [Oracle.lean](Oracle.lean) generates fresh decision cases. [LeanDecisions.cs](../NativeCoop.Tests/LeanDecisions.cs) runs those cases through production code with mock devices and actors. No Steam session, real save, controller or second PC is required.
+
+## Campaign protocol
+
+A ticket identifies a session, a monotonically increasing load number and one snapshot of a selected slot and its index. The host can request the same bytes repeatedly. The load number still changes. The guest may retain old files during a reload, so the model tracks verification, installation and world confirmation separately.
+
+```mermaid
+flowchart LR
+    A[Host requests a private checkpoint] --> B[New ticket disables input]
+    B --> C[Host enters world]
+    B --> D[Guest verifies snapshot]
+    D --> E[Guest save manager is idle]
+    E --> F[Install and read back private files]
+    F --> G[Guest enters world]
+    C --> H[Host completion reaches guest]
+    G --> I[Guest completion reaches host]
+    C --> J[Host may relay]
+    I --> J
+    G --> K[Guest may relay]
+    H --> K
+    J --> L[Check each gameplay frame]
+    K --> L
+```
+
+| Proof | What the model guarantees |
+| --- | --- |
+| [Campaign](Coop/Campaign.lean) · `run_sound`, `ready_agreement`, `host_provenance` | For any finite event trace from initialization, readiness implies two world confirmations and the verified host snapshot in guest storage. A changed ticket comes from an isolated host request. |
+| `epoch_monotone`, `slot_fixed`, `no_second_install`, `stopped` | Loads never go backward, the selected slot stays fixed, a duplicate install has no effect, and a disconnected session cannot resume. |
+| `progress` | A specific sequence of successful delivery, idle storage, confirmations and acknowledgments reaches readiness. Indefinite stalls and permanent packet loss remain possible. |
+| [Admission](Coop/Admission.lean) · `preserves_old`, `exactly_new_cases`, `never_skips` | The receiver retains every previously valid admission on well-formed counters. It can use a new header's completion report for the previous load. It cannot skip a load or waive local completion. |
+
+### A reproducible failure
+
+The [combined acknowledgment test](../NativeCoop.Tests/CampaignTests.cs) drives two real `CampaignLink` instances with synthetic saves. The host and guest both finish load 1. The host learns that the guest finished. Before sending a standalone completion report, the host starts load 2.
+
+| Guest observation | Old decision | Current decision |
+| --- | --- | --- |
+| Current 1, local completion 1, last host report 0, next header (2, 1) | Disconnect | Accept load 2 with input disabled |
+| Local completion still 0, next header (2, 1) | Reject | Reject |
+| Current 1, next header (3, 1) | Reject | Reject |
+
+`combined_witness` constructs that first state from initialization. [CampaignLink.CanAdvance](../NativeCoop/CampaignLink.cs) implements the revised predicate. The host still requires local readiness and a guest confirmation before starting another load. Only the host can send checkpoint payloads.
+
+## Gameplay and combat
+
+[Relay.lean](Coop/Relay.lean) models the three pad layouts, exploration leader, integer positions, map and load, battle turn, ordered actor IDs, turn flags, knockout flags, skill owner and effect. It checks the 250 ms packet and 500 ms echo limits, controller revisions and focus. Guest movement corrections also require at most 100 ms excess delay. The model allows stat differences among living actors so that reconciliation can occur.
+
+- `relay_after_load` connects the campaign invariant to the per-frame gate. `fight_agreement` excludes a waiting turn and differences in the observed battle key.
+- `bounded_step` caps a single movement correction at 30 cm. `settles` bounds the ideal residual to 12 cm for a stationary target initially within 25 m. It assumes every correction is applied without collisions, prediction changes or new movement. The integer bound rounds the residual upward at each step.
+- `buffered_hit` covers a single newly pressed eligible button with the same skill, same turn and exactly one effect of lead. The edge expires after 120 ms. `no_repeat` consumes that queued edge once and `pulse_expires` bounds the 24 ms virtual press. Physical holds and simultaneous raw inputs are separate.
+
+### Why combat can still diverge
+
+[Authority.lean](Coop/Authority.lean) contains an executable counterexample. Two characters have 10 HP each. A 10-damage enemy attack targets different characters on the two PCs. The resulting knockout flags differ, so the existing relay refuses the correction. `hidden_choice` proves that a predictor given only the same pre-hit observation cannot always give the correct post-hit HP in this example.
+
+The rest of that module proposes a host decision log. A player sends a skill ID for an assigned character. The host looks up cost and damage, checks the turn and AP, and adjudicates enemy targets, parries and hits. A committed command increments a revision. A client accepts full results from the host for its current load in increasing revision order.
+
+`converges` proves that an older replica reaches the latest full modeled snapshot if that snapshot arrives, even with arbitrarily reordered older results and subsequent duplicates. It assumes a single authoritative history and an authenticated host. A conflicting result at an already accepted revision, a permanently missing latest result, or a divergent state outside the snapshot falls outside the theorem. This algorithm has no runtime combat hooks yet.
+
+## Evidence and limits
+
+The current cross-check has 9,730 generated cases. It compares 3,276 counter combinations, 12 pad assignments, 400 scene pairs in both C# and Lua, 3,480 session decisions, 60 combat timings and 2,502 whole-centimetre movement gaps. A disagreement fails the command with its input row.
+
+The proofs concern mathematical state transitions. Their connection to C# and Lua is tested on finite inputs. They assume reliable identity for a verified file pair, successful private-path checks, trustworthy engine notifications and serialized decisions. The abstract ticket bundles facts that the implementation obtains across the connection and local mailboxes. Invalid events stutter in the safety model. The implementation can instead terminate a session. The model omits interleavings between threads, partial writes, native game code, floating-point rounding, physical controller passthrough and hidden engine state. The live two-PC test remains necessary.

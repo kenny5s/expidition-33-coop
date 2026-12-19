@@ -14,6 +14,8 @@ For those who come after, with your friends!
 
 **Received an `e33-v2/…` or `e33-v3/…` invitation?** Use the same overlay build as the host. Open `NativeCoop.exe` and follow [Multiplayer → Join](NativeCoop/START-HERE.md#in-game-menu). For a manual installation, use the [manual guest guide](NativeCoop/JOIN.md). The browser download below is for Remote Play.
 
+Developers can [check the NativeCoop Lean model](Formal/README.md) and compare its decisions with the C# companion and Lua bridge.
+
 ## Original local co-op
 
 ### How it works

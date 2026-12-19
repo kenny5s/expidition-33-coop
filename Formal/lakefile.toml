@@ -1,0 +1,9 @@
+name = "nativecoop"
+version = "0.1.0"
+defaultTargets = ["Coop"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "Coop"

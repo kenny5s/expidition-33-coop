@@ -36,6 +36,45 @@ internal static class CampaignTests
         public bool Loaded(int epoch) => LoadedId == epoch;
     }
 
+    // The sender may advance twice between writes. In particular, a new
+    // checkpoint header can be the first report of the previous host load.
+    static async Task CombinedAcknowledgment(string host, string guest, Action<bool,string> check)
+    {
+        using var timeout = new CancellationTokenSource(5000);
+        var ct = timeout.Token;
+        var h = new Game(true, host) { RequestedFlag = true };
+        var g = new Game(false, guest) { LoadedId = 1 };
+        var a = new CampaignLink(h);
+        var b = new CampaignLink(g);
+        void Tick(CampaignLink link) => link.Advance(Environment.TickCount64, ct);
+        async Task Send(CampaignLink from, CampaignLink to)
+        {
+            using var bytes = new MemoryStream();
+            await from.Write(bytes, ct);
+            bytes.Position = 0;
+            await to.Read(bytes, ct);
+            Tick(to);
+        }
+        Tick(a);
+        while (!a.Sending) { await Task.Delay(5, ct); Tick(a); }
+        while (a.Sending) await Send(a, b);
+        h.LoadedId = 1;
+        await Send(b, a);
+        check(a.Ready && !b.Ready, "host can finish before guest receives host confirmation");
+        h.RequestedFlag = true;
+        Tick(a);
+        await Send(a, b);
+        check(b.Epoch == 2 && !b.Ready && g.Begun == 1, "combined acknowledgment opens next epoch without arming it");
+        while (!a.Sending) { await Task.Delay(5, ct); Tick(a); }
+        while (a.Sending) await Send(a, b);
+        check(g.Begun == 2 && !b.Ready, "guest installs the second checkpoint exactly once");
+        h.LoadedId = g.LoadedId = 2;
+        Tick(b);
+        await Send(b, a);
+        await Send(a, b);
+        check(a.Ready && b.Ready, "combined acknowledgment recovers after both new confirmations");
+    }
+
     internal static async Task Run(Action<bool,string> check)
     {
         var folder = Path.Combine(Path.GetTempPath(), "coop-save-" + Guid.NewGuid().ToString("N"));
@@ -107,6 +146,7 @@ internal static class CampaignTests
         var original = Sample(11);
         CampaignFiles.Install(normal, original);
         CampaignFiles.Install(host, checkpoint);
+        await CombinedAcknowledgment(host, Directory.CreateDirectory(Path.Combine(folder, "combined")).FullName, check);
         File.WriteAllText(Path.Combine(host, "PlatformSaveData.sav"), "private");
         File.WriteAllText(Path.Combine(host, "EXPEDITION_1.sav"), "private");
         var h = new Game(true, host);
