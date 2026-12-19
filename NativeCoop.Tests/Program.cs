@@ -275,6 +275,7 @@ foreach (var role in new[] { "host", "join" })
     string dir = AppContext.BaseDirectory;
     vm.Globals["role"] = role;
     vm.Globals["menu"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "menu.lua")));
+    vm.Globals["campaign"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "campaign.lua")));
     vm.Globals["sync"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "sync.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "main.lua")));
@@ -585,6 +586,7 @@ await using (var guestMenu = new Lobby(gd, build))
         "disconnect releases both virtual pads and returns to multiplayer");
 }
 await MultiPadTests.Run(Check);
+await CampaignTests.Run(Check);
 Console.WriteLine($"Passed {count} checks.");
 
 sealed class TestDevices(PadState pad) : ILobbyDevices

@@ -12,7 +12,9 @@ local pages = {
     p2={{"Connect","connect"},{"Check Pads","test"},{"Paste Invite","paste"},{"Back","back"}},
     listen={{"Copy Invite","copy"},{"Check Pads","test"},{"Close Lobby","back"}},
     dial={{"Cancel","back"}},
-    paired={{"Disconnect","back"}}
+    paired={{"Disconnect","back"}},
+    campaignhost={{"Load and Share","load"},{"Disconnect","back"}},
+    campaignjoin={{"Disconnect","back"}}
 }
 local active, view, hooked, pressed, lastPage
 local function valid(o) return o and o:IsValid() end
@@ -164,7 +166,7 @@ end
 
 function Menu.draw(world,pc,title,tick)
     if view and not valid(view.owner) then Menu.reset() end
-    if not view and active and (title or active.page=="paired") and tick%20==0 then
+    if not view and active and (title or active.page=="paired" or active.page=="campaignhost" or active.page=="campaignjoin") and tick%20==0 then
         view=attach(world,pc,title)
     end
     if not view then return end

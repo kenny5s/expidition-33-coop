@@ -1,0 +1,26 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+echo NativeCoop - private campaign
+echo.
+echo [1] Host - continue my last private campaign
+echo [2] Host - start from a copy of a Steam save
+echo [3] Join - use a new private guest folder
+echo [Q] Quit
+echo.
+choice /C 123Q /N /M "Choose 1, 2, 3 or Q "
+if errorlevel 4 exit /b
+if errorlevel 3 goto guest
+if errorlevel 2 goto import
+if errorlevel 1 goto resume
+exit /b
+:guest
+"%~dp0NativeCoop.exe" campaign join
+goto done
+:resume
+"%~dp0NativeCoop.exe" campaign host
+goto done
+:import
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $f=New-Object System.Windows.Forms.OpenFileDialog; $f.Title='Select a checkpoint to copy. Load and Share sends it and its save index to your guest.'; $f.Filter='Campaign slots (EXPEDITION_N.sav)|EXPEDITION_?.sav'; $f.InitialDirectory=Join-Path $env:LOCALAPPDATA 'Sandfall\Saved\SaveGames'; $f.RestoreDirectory=$true; if($f.ShowDialog() -eq 'OK'){ & '.\NativeCoop.exe' campaign host $f.FileName; exit $LASTEXITCODE }"
+:done
+if errorlevel 1 pause

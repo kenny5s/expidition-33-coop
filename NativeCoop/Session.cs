@@ -103,8 +103,10 @@ internal sealed class Prediction
 
 internal sealed record LinkStatus(string Phase, long? RoundTripMs);
 
-internal sealed class Session(bool host, IGame game, Action<string> log, Action<LinkStatus>? monitor = null)
+internal sealed class Session(bool host, IGame game, Action<string> log, Action<LinkStatus>? monitor = null,
+    CampaignLink? campaign = null)
 {
+    volatile bool campaignReady = campaign == null;
     readonly bool compare = game is ComparisonGame;
     readonly Lock gate = new();
     readonly PadLayout layout = (game as IPlayer)?.Layout ?? PadLayout.Pair;
@@ -149,7 +151,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 // cannot combine reports from one assignment with another.
                 var sample = game.Capture(now);
                 check = layout.Multi ? sample.Check : new(true, 0);
-                local = sample.Check.Ready ? (sample.State, sample.Pads) : default;
+                local = sample.Check.Ready && campaignReady ? (sample.State, sample.Pads) : default;
                 lastCapture = now;
             }
             string reason;
@@ -159,6 +161,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             else if (now - received > 250 || now - remote.Echo > 500) reason = "Link stalled";
             else if (!check.Ready) reason = check.Prompt;
             else if (layout.Multi && (!remote.Ready || remote.Seen != check.Revision)) reason = "Waiting for peer controllers";
+            else if (!campaignReady) reason = "Waiting for host checkpoint";
             else if (local.State == null) reason = game is ComparisonGame check
                 ? check.Status(now) : "Local standby. Check F8, game focus, pad and UE4SS.log";
             else if (remote.State == null) reason = "Peer in standby";
@@ -250,6 +253,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
         {
             while (true)
             {
+                if (campaign != null) await campaign.Read(stream, token);
                 var frame = await Packet.Read(stream, token, layout.Multi ? layout.Count(!host) : 0);
                 Step(Environment.TickCount64, frame);
             }
@@ -262,17 +266,25 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             while (await timer.WaitForNextTickAsync(token))
             {
                 Packet frame;
+                campaign?.Advance(Environment.TickCount64, token);
                 lock (gate)
                 {
                     long now = Environment.TickCount64;
+                    if (campaign != null && campaignReady != campaign.Ready)
+                    {
+                        campaignReady = campaign.Ready;
+                        lastCapture = 0;
+                        local = default;
+                    }
                     if (now - (received == 0 ? start : received) > 8000) throw new TimeoutException("Peer timed out");
                     Step(now);
                     frame = new(now, remote?.Tick ?? 0, local.State is { Paused: false } ? local.Pads : default,
                         local.State, check.Revision, seen, check.Ready);
                 }
-                if (last != null && (frame.Tick == last.Tick || (frame.Tick - last.Tick < 40 &&
+                if (last != null && (frame.Tick == last.Tick || (campaign?.Sending != true && frame.Tick - last.Tick < 40 &&
                     frame.Pads == last.Pads && frame.Revision == last.Revision && frame.Seen == last.Seen &&
                     frame.Ready == last.Ready && frame.State?.Text == last.State?.Text))) continue;
+                if (campaign != null) await campaign.Write(stream, token);
                 await stream.WriteAsync(frame.Encode(layout.Multi ? layout.Count(host) : 0), token);
                 last = frame;
             }

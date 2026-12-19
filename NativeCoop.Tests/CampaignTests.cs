@@ -1,0 +1,301 @@
+using System.Buffers.Binary;
+using System.Net;
+using NativeCoop;
+using MoonSharp.Interpreter;
+using RemotePlay;
+
+internal static class CampaignTests
+{
+    static Checkpoint Sample(int seed)
+    {
+        byte[] save = new byte[216228], index = new byte[14248];
+        var random = new Random(seed);
+        random.NextBytes(save);
+        random.NextBytes(index);
+        return new(0, save, index);
+    }
+
+    sealed class Game(bool host, string path) : ICampaignGame
+    {
+        public bool Host => host;
+        public volatile bool RequestedFlag;
+        public bool Requested => RequestedFlag;
+        public volatile int LoadedId, Begun;
+        public async Task<Checkpoint> Capture(CancellationToken ct)
+        {
+            if (!Host) throw new Exception("Guest read a checkpoint");
+            RequestedFlag = false;
+            return await CampaignFiles.Stable(path, 0, ct);
+        }
+        public void Begin(int epoch, Checkpoint? received)
+        {
+            if (Host != (received == null) || epoch != Begun + 1) throw new Exception("Wrong load direction or duplicate");
+            if (received != null) CampaignFiles.Install(path, received);
+            Begun = epoch;
+        }
+        public bool Loaded(int epoch) => LoadedId == epoch;
+    }
+
+    internal static async Task Run(Action<bool,string> check)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "coop-save-" + Guid.NewGuid().ToString("N"));
+        string host = Directory.CreateDirectory(Path.Combine(folder, "Host")).FullName;
+        string guest = Directory.CreateDirectory(Path.Combine(folder, "Guest")).FullName;
+        string normal = Directory.CreateDirectory(Path.Combine(folder, "Normal")).FullName;
+        var checkpoint = Sample(10);
+        foreach (var role in new[] { "host", "join" })
+        foreach (bool isolated in new[] { false, true })
+        {
+            var lua = new Script();
+            lua.Globals["role"] = role;
+            lua.Globals["campaign"] = lua.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge", "campaign.lua")));
+            lua.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CampaignFixture.lua")));
+            try { lua.Call(lua.Globals["testCampaign"], isolated); }
+            catch (ScriptRuntimeException e) { throw new Exception(e.DecoratedMessage, e); }
+            check(true, $"game-side {role} isolation={isolated} gates requests, world transitions and reloads");
+        }
+        const string account = "76561000000000001";
+        string source = Directory.CreateDirectory(Path.Combine(normal, account)).FullName;
+        CampaignFiles.Install(source, checkpoint);
+        var root = Path.Combine(folder, "Campaigns");
+        var hostId = Guid.NewGuid().ToString("N");
+        var copy = await CampaignGame.Prepare(root, host, hostId, account, "host",
+            Path.Combine(source, "EXPEDITION_0.sav"), default);
+        string local = Path.Combine(copy.UserDir, "Saved", "SaveGames", account);
+        check(!copy.Isolated && !copy.Requested && !copy.Started, "import does not share or load until explicit request");
+        File.WriteAllText(Path.Combine(host,"campaign-status.txt"), hostId+" isolated 0\n");
+        copy.Request();
+        check(copy.Requested && copy.Isolated && (await copy.Capture(default)).Encode().SequenceEqual(checkpoint.Encode()),
+            "host reads only the selected private campaign copy");
+        copy.Begin(1,null);
+        File.WriteAllText(Path.Combine(host,"campaign-status.txt"),hostId+" loaded 1\n");
+        check(copy.Loaded(1), "host stores a continuation after confirmation");
+        CampaignFiles.Install(local, Sample(17));
+        var resumed = await CampaignGame.Prepare(root, host, Guid.NewGuid().ToString("N"), account, "host", null, default);
+        check((await resumed.Capture(default)).Encode().SequenceEqual(Sample(17).Encode()) &&
+            CampaignFiles.Read(source,0).Encode().SequenceEqual(checkpoint.Encode()), "continue uses private host progress and preserves import");
+        var guestBridge = Directory.CreateDirectory(Path.Combine(folder, "guest-bridge")).FullName;
+        var guestId = Guid.NewGuid().ToString("N");
+        var fresh = await CampaignGame.Prepare(root, guestBridge, guestId, account, "join", null, default);
+        check(!Directory.EnumerateFiles(Path.Combine(fresh.UserDir, "Saved", "SaveGames", account)).Any(),
+            "guest always starts with a new empty profile");
+        string guestProfile = Path.Combine(fresh.UserDir, "Saved", "SaveGames", account);
+        var reply = Path.Combine(guestBridge, "campaign-status.txt");
+        Reject(() => fresh.Begin(1,checkpoint), "no private marker means no guest writes");
+        File.WriteAllText(reply,guestId+" isolated 0\n");
+        fresh.Begin(1,checkpoint);
+        check(!fresh.Loaded(1) && !Directory.EnumerateFiles(guestProfile).Any(),
+            "guest waits for game-side idle confirmation before staging files");
+        File.WriteAllText(reply,guestId+" ready 1\n");
+        await Task.Delay(75);
+        check(!fresh.Loaded(1) && CampaignFiles.Read(guestProfile,0).Encode().SequenceEqual(checkpoint.Encode()) &&
+            File.ReadAllText(Path.Combine(guestBridge, "campaign.txt")).EndsWith(" join load 1 0\n"),
+            "verified guest files precede the load request");
+        var data = checkpoint.Encode();
+        check(Checkpoint.Decode(data).Encode().SequenceEqual(data), "checkpoint round trip");
+        void Reject(Action op, string name)
+        {
+            try { op(); }
+            catch (InvalidDataException) { check(true, name); return; }
+            throw new Exception(name);
+        }
+        Reject(() => Checkpoint.Decode(data.AsSpan(0, data.Length - 1)), "truncated checkpoint rejected");
+        data[100] ^= 0xff;
+        Reject(() => Checkpoint.Decode(data), "damaged checkpoint rejected");
+        Reject(() => (checkpoint with { Slot = 10 }).Encode(), "reject out of range save slot");
+        Reject(() => CampaignFiles.Publish(guest, "../other.sav", data), "refuse user paths");
+        var original = Sample(11);
+        CampaignFiles.Install(normal, original);
+        CampaignFiles.Install(host, checkpoint);
+        File.WriteAllText(Path.Combine(host, "PlatformSaveData.sav"), "private");
+        File.WriteAllText(Path.Combine(host, "EXPEDITION_1.sav"), "private");
+        var h = new Game(true, host);
+        var g = new Game(false, guest);
+        var a = new CampaignLink(h);
+        var b = new CampaignLink(g);
+        using var timeout = new CancellationTokenSource(15000);
+        var ct = timeout.Token;
+        var bad = new byte[15];
+        BinaryPrimitives.WriteInt32LittleEndian(bad, 1);
+        BinaryPrimitives.WriteInt32LittleEndian(bad.AsSpan(8), 1);
+        bad[12] = 1;
+        async Task RejectBlock(CampaignLink link, string name)
+        {
+            try { await link.Read(new MemoryStream(bad), ct); }
+            catch (InvalidDataException) { check(true, name); return; }
+            throw new Exception(name);
+        }
+        await RejectBlock(a, "guest cannot send file data upstream");
+        BinaryPrimitives.WriteInt32LittleEndian(bad.AsSpan(8), int.MaxValue);
+        await RejectBlock(b, "oversized block refused before allocation");
+        var timed = new CampaignLink(new Game(false, guest));
+        Array.Clear(bad, 8, 6);
+        await timed.Read(new MemoryStream(bad), ct);
+        timed.Advance(10, ct);
+        try { timed.Advance(120011, ct); throw new Exception("Missing load timeout"); }
+        catch (TimeoutException) { check(!timed.Ready, "timeout stays disarmed"); }
+        await using var server = new AsyncServer();
+        using var client = await server.Connect(ct);
+        using var peer = await server.Accepted!;
+        var scene = State.Parse("Map@1 W Hero 0 0 0 0 0 0 0 0");
+        var p1 = new PadState(1,0,0,0,0,0,0);
+        var p2 = p1 with { Buttons = 2 };
+        using var hp = new Fake(scene, p1);
+        using var gp = new Fake(scene, p2);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var hostRun = new Session(true, hp, _ => {}, null, a).Run(peer, stop.Token);
+        var guestRun = new Session(false, gp, _ => {}, null, b).Run(client, stop.Token);
+        async Task Until(Func<bool> condition)
+        {
+            while (!condition())
+            {
+                if (hostRun.IsCompleted || guestRun.IsCompleted) await (await Task.WhenAny(hostRun, guestRun));
+                await Task.Delay(10, ct);
+            }
+        }
+        try
+        {
+            await Task.Delay(100, ct);
+            check(!a.Ready && !b.Ready && hp.Output == default && gp.Output == default && g.Begun == 0,
+                "matching scenes do not start input until host chooses a load");
+            for (int i = 1; i <= 3; i++)
+            {
+                if (i == 2)
+                {
+                    checkpoint = Sample(15);
+                    CampaignFiles.Install(host, checkpoint);
+                    await Task.Delay(180, ct);
+                    check(g.Begun == 1, "host autosave does not reload the guest");
+                }
+                h.RequestedFlag = true;
+                await Until(() => g.Begun == i && h.Begun == i);
+                check(CampaignFiles.Read(guest, 0).Encode().SequenceEqual(checkpoint.Encode()),
+                    $"guest installs exact host checkpoint {i}");
+                check(hp.Output == default && gp.Output == default && gp.Update == null, "loading suspends both sides");
+                h.LoadedId = i;
+                await Task.Delay(120, ct);
+                check(hp.Output == default && gp.Output == default && !a.Ready && !b.Ready, "one-sided world load stays paused");
+                g.LoadedId = i;
+                await Until(() => hp.Output == p2 && gp.Output == p1);
+                check(a.Ready && b.Ready && g.Begun == i, "both load confirmations restore input once");
+            }
+            check(Directory.GetFiles(guest).Length == 2 && CampaignFiles.Read(normal, 0).Encode().SequenceEqual(original.Encode()),
+                "unselected slot, platform data and normal saves stay separate");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await Task.WhenAll(hostRun, guestRun); } catch (OperationCanceledException) { }
+        }
+        check(hp.Output == default && gp.Output == default, "campaign disconnect releases pads");
+        await Integrated(check, folder, source, account);
+    }
+
+    sealed class SimulatedEngine
+    {
+        readonly Script vm = new();
+        readonly string bridge, id;
+        string? last;
+        public int Calls => (int)vm.Globals.Get("calls").Number;
+        public void Enter() => vm.Call(vm.Globals["enterWorld"]);
+        public void Reload() => vm.DoString("campaign.reload()");
+        public SimulatedEngine(string bridge, string id, string role)
+        {
+            this.bridge = bridge;
+            this.id = id;
+            vm.Globals["role"] = role;
+            vm.Globals["campaign"] = vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge", "campaign.lua")));
+            vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CampaignFixture.lua")));
+        }
+        public void Poll(Lobby menu)
+        {
+            string order = File.ReadAllText(Path.Combine(bridge, "campaign.txt"));
+            var status = vm.Call(vm.Globals["stepCampaign"], id, menu.Page, order).String;
+            if (status != null && status != last)
+            {
+                CampaignFiles.Publish(bridge, "campaign-status.txt", System.Text.Encoding.ASCII.GetBytes(status));
+                last = status;
+            }
+        }
+    }
+
+    static async Task Integrated(Action<bool,string> check, string folder, string source, string account)
+    {
+        using var timeout = new CancellationTokenSource(15000);
+        var token = timeout.Token;
+        string a = Directory.CreateDirectory(Path.Combine(folder, "left")).FullName;
+        string b = Directory.CreateDirectory(Path.Combine(folder, "right")).FullName;
+        string hid = Guid.NewGuid().ToString("N"), gid = Guid.NewGuid().ToString("N");
+        var host = await CampaignGame.Prepare(Path.Combine(a, "Campaigns"), a, hid, account, "host",
+            Path.Combine(source, "EXPEDITION_0.sav"), token);
+        var guest = await CampaignGame.Prepare(Path.Combine(b, "Campaigns"), b, gid, account, "join", null, token);
+        var hostEngine = new SimulatedEngine(a, hid, "host");
+        var guestEngine = new SimulatedEngine(b, gid, "join");
+        var pad = new PadState(1,0,0,0,0,0,0);
+        var hd = new TestDevices(pad);
+        var gd = new TestDevices(pad);
+        var build = CampaignGame.BuildId(new byte[32]);
+        await using var h = new Lobby(hd, build, host);
+        await using var g = new Lobby(gd, build, guest);
+        await h.Choose("multi");
+        await h.Choose("host");
+        await h.Choose("pair");
+        await h.Choose("open");
+        check(h.Page == "p1", "campaign fails closed before proof of isolation");
+        hostEngine.Poll(h);
+        await h.Choose("open");
+        await h.Choose("copy");
+        gd.Invite = hd.Invite;
+        await g.Choose("multi");
+        await g.Choose("join");
+        await g.Choose("paste");
+        guestEngine.Poll(g);
+        await g.Choose("connect");
+        async Task SpinUntil(Func<bool> ready)
+        {
+            while (!ready())
+            {
+                await h.Advance();
+                await g.Advance();
+                hostEngine.Poll(h);
+                guestEngine.Poll(g);
+                await Task.Delay(15, token);
+            }
+        }
+        await SpinUntil(() => h.Page == "campaignhost" && g.Page == "campaignjoin");
+        await g.Choose("load");
+        check(!host.Started && !guest.Started && !MenuMailbox.Allowed(g.Page, "load"), "only the campaign host can initiate sharing");
+        await h.Choose("load");
+        int n = 1;
+        async Task Confirm()
+        {
+            await SpinUntil(() => hostEngine.Calls == n && guestEngine.Calls == n);
+            check(hd.Player!.Output == default && gd.Player!.Output == default, "no input during a real campaign transfer");
+            hostEngine.Enter();
+            guestEngine.Enter();
+            hd.Player!.Scene = gd.Player!.Scene = State.Parse($"Zone@{n} W Hero 0 0 0 0 0 0 0 0");
+            await SpinUntil(() => hd.Player.Output == pad && gd.Player.Output == pad);
+            check(h.Note.StartsWith("Live") && g.Note.StartsWith("Live"), "both Lua load acknowledgments restore the campaign");
+        }
+        await Confirm();
+        CampaignFiles.Install(Path.Combine(host.UserDir, "Saved", "SaveGames", account), Sample(29));
+        n++;
+        hostEngine.Reload();
+        await Confirm();
+        check(CampaignFiles.Read(Path.Combine(guest.UserDir,"Saved","SaveGames",account),0).Encode()
+            .SequenceEqual(Sample(29).Encode()), "integrated lobby reloads changed host save with no guest action");
+    }
+
+    sealed class AsyncServer : IAsyncDisposable
+    {
+        readonly Server server = new(new(IPAddress.Loopback, 0));
+        public Task<System.Net.Security.SslStream>? Accepted { get; private set; }
+        public Task<System.Net.Security.SslStream> Connect(CancellationToken ct)
+        {
+            var build = new byte[32];
+            Accepted = server.Accept(build, ct);
+            return Server.Join(server.Invite, build, ct);
+        }
+        public ValueTask DisposeAsync() { server.Dispose(); return ValueTask.CompletedTask; }
+    }
+}

@@ -2,7 +2,7 @@
 
 **Does your ZIP contain `Overlay.ps1`?** Follow the [in-game menu guide](START-HERE.md#in-game-menu) to launch Steam with **Singleplayer** and **Multiplayer**. Use the same build on both PCs. Menu sessions arm automatically. The manual CLI instructions below use F8 and the manual installation changes the Steam game folder.
 
-**Experimental. Use a disposable checkpoint on each PC.** Each PC runs its own copy of Expedition 33. Both games can autosave and their progress can diverge. NativeCoop never transfers saves.
+**Experimental. Use disposable checkpoints.** Each PC runs its own copy of Expedition 33. Both games can autosave and their progress can diverge. Only the overlay's [host-owned campaign mode](START-HERE.md#host-owned-campaign) transfers a save. The host selects a private copy and explicitly shares one checkpoint and its save index. The guest loads it in a separate profile. Manual setup and ordinary menu sessions still use independent saves.
 
 | Your role | What you do | Manual installation |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ Start the game, load a test save, then press **F8 once** with the game focused. 
 2. Press **F8** once in each focused game. The companion should report `Live`. Switching out of the game suspends input. Watch the console on another display or check the preceding log lines.
 3. Walk a short loop on P1, then have P2 and, if present, P3 press **START** one at a time to switch the shared exploration leader. Compare the camera and position on both displays. The existing local mod handles control assignments.
 4. Enter the same low-risk battle. Confirm both screens show the same enemies, active actor, turn and HP/AP before choosing an action. Test each assigned player. Watch for different targets, enemy choices, missed parries, repeated actions or divergent UI. Stop the test if the combat timelines split.
-5. Press **F8** again on both PCs and stop the companions with **Ctrl+C**. Both games can write their own progress. This tool never copies or restores save files.
+5. Press **F8** again on both PCs and stop the companions with **Ctrl+C**. Both games can write their own progress. Manual sessions keep each player's saves local.
 
 ## Diagnosing a pause
 

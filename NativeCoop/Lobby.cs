@@ -45,6 +45,7 @@ internal sealed class MenuMailbox(string folder)
         ("layout", "pair" or "twohost" or "twoguest" or "back") or ("invite", "paste" or "back") => true,
         ("p1", "open" or "test" or "back") or ("p2", "connect" or "paste" or "test" or "back") => true,
         ("listen", "copy" or "test" or "back") or ("dial" or "paired", "back") => true,
+        ("campaignhost", "load" or "back") or ("campaignjoin", "back") => true,
         _ => false
     };
 
@@ -88,7 +89,7 @@ internal sealed class LobbyDevices(Bridge bridge) : ILobbyDevices
 
 // Advance the lobby on the companion thread. Network and gamepad I/O during
 // play stays on the session tasks. Await their exit before releasing a pad.
-internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposable
+internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? campaign = null) : IAsyncDisposable
 {
     IPlayer? player;
     Invite? pendingInvite;
@@ -98,6 +99,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
     SslStream? peer;
     Task? play;
     volatile LinkStatus? link;
+    CampaignLink? campaignLink;
     long testing, until;
     string? message;
     public string Page { get; private set; } = "home";
@@ -109,6 +111,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
         {
             var now = Environment.TickCount64;
             if (message != null && now < until) return message;
+            if (campaign != null && Page is "home" or "main")
+                return campaign.Host ? "Private campaign    /    Choose Multiplayer then Host" : "Private guest    /    Choose Multiplayer then Join";
             if (Page == "pads") return devices.Pads;
             if (Page == "layout") return "Connect only host pads    /    3 players maximum";
             if (Page == "invite") return "Unplug guest pads first. Copy your host's invite";
@@ -116,6 +120,10 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
             var check = player.Check;
             if (!check.Ready) return check.Prompt;
             if (now < testing) return player.ActivePads;
+            if (campaign is { Started: false } && (Page is "p1" or "p2" || campaignLink != null) && !campaign.Isolated)
+                return "Private profile unconfirmed. Check Steam launch options";
+            if (campaignLink != null && !campaignLink.Ready)
+                return campaignLink.Status;
             var layout = player.Layout;
             return Page switch
             {
@@ -123,7 +131,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
                 "p2" => $"Guest  /  {layout.Slots(false)} ready    {layout.Slots(true)} virtual",
                 "listen" => $"Waiting for guest    /    Host {layout.Host}    Guest {layout.Guest}",
                 "dial" => "Joining...",
-                "paired" => ConnectionNote(link),
+                "paired" or "campaignhost" or "campaignjoin" => ConnectionNote(link),
                 _ => "-"
             };
         }
@@ -157,6 +165,19 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
         if (!MenuMailbox.Allowed(Page, action)) return;
         message = null;
         testing = 0;
+        if (campaign != null)
+        {
+            if (action == "single" || action == "join" && campaign.Host || action == "host" && !campaign.Host)
+            {
+                Show(campaign.Host ? "Use Multiplayer then Host in this profile" : "Use Multiplayer then Join in this profile");
+                return;
+            }
+            if (campaign.Started && action is not ("back" or "load"))
+            {
+                Show("Restart the launcher for a fresh campaign");
+                return;
+            }
+        }
         switch (action)
         {
             case "single": Page = "single"; return;
@@ -209,11 +230,19 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
                 return;
         }
         if (player == null || !player.Check.Ready) return;
+        if (action is "open" or "connect" && campaign is { Isolated: false })
+        {
+            Show("Private profile unconfirmed. Restart campaign");
+            return;
+        }
         try
         {
             switch (action)
             {
                 case "test": testing = Environment.TickCount64 + 6000; break;
+                case "load":
+                    if (campaign is { Host: true, Started: false }) campaign.Request();
+                    break;
                 case "open":
                     server = new Server(devices.Bind(), player.Layout);
                     stop = new();
@@ -246,10 +275,11 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
             {
                 peer = await handshake;
                 handshake = null;
-                Page = "paired";
+                Page = campaign?.Page ?? "paired";
                 message = null;
                 testing = 0;
-                play = new Session(Role == "host", player!, _ => { }, s => link = s).Run(peer, stop!.Token);
+                campaignLink = campaign == null ? null : new CampaignLink(campaign);
+                play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink).Run(peer, stop!.Token);
                 return;
             }
             await play!;
@@ -259,6 +289,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
         {
             Show(e switch
             {
+                InvalidDataException when campaignLink != null => "Checkpoint rejected. Check private profile and restart",
                 InvalidDataException => "Check both game and co-op builds",
                 AuthenticationException => "Invitation rejected",
                 TimeoutException => "Timed out. Check Tailscale and host",
@@ -297,6 +328,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
             play = null;
             stop = null;
             link = null;
+            campaignLink = null;
         }
     }
 

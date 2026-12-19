@@ -59,7 +59,7 @@ try {
         Copy-Item -LiteralPath "$source\$item" -Destination "$target\$item" -Recurse
     }
     Set-Content -LiteralPath "$target\Mods\mods.txt" -Value 'NativeCoop : 1' -Encoding ascii
-    foreach ($script in 'main.lua','sync.lua','probe.lua','menu.lua') {
+    foreach ($script in 'main.lua','sync.lua','probe.lua','menu.lua','campaign.lua') {
         Copy-Item -LiteralPath "$PSScriptRoot\Bridge\$script" -Destination $scripts
     }
     $config = "return {folder=[[$mod\]], role='$Role'}"

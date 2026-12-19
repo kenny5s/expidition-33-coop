@@ -5,7 +5,7 @@ namespace NativeCoop;
 
 internal static class Launcher
 {
-    internal static ProcessStartInfo OverlayCommand(string action, string view)
+    internal static ProcessStartInfo OverlayCommand(string action, string view, string? userDir = null)
     {
         var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var script = Path.Combine(AppContext.BaseDirectory, "Overlay.ps1");
@@ -26,12 +26,18 @@ internal static class Launcher
             start.ArgumentList.Add("-Role");
             start.ArgumentList.Add("join");
         }
+        if (userDir != null)
+        {
+            if (action != "Launch") throw new InvalidOperationException("Only a launch accepts a private profile.");
+            start.ArgumentList.Add("-UserDir");
+            start.ArgumentList.Add(userDir);
+        }
         return start;
     }
 
-    static async Task Overlay(string action, string view)
+    static async Task Overlay(string action, string view, string? userDir = null)
     {
-        using var process = Process.Start(OverlayCommand(action, view)) ?? throw new InvalidOperationException("Cannot start Overlay.ps1");
+        using var process = Process.Start(OverlayCommand(action, view, userDir)) ?? throw new InvalidOperationException("Cannot start Overlay.ps1");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
@@ -41,7 +47,7 @@ internal static class Launcher
 
     static void CheckScripts(string folder)
     {
-        foreach (var script in new[] { "main.lua", "sync.lua", "probe.lua", "menu.lua" })
+        foreach (var script in new[] { "main.lua", "sync.lua", "probe.lua", "menu.lua", "campaign.lua" })
         {
             string source = Path.Combine(AppContext.BaseDirectory, "Bridge", script);
             string target = Path.Combine(folder, "Scripts", script);
@@ -69,7 +75,7 @@ internal static class Launcher
         }
     }
 
-    public static async Task Run(string? path, CancellationToken ct)
+    public static async Task Run(string? path, CancellationToken ct, string? role = null, string? source = null)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The Steam launcher requires Windows.");
         var view = Path.GetFullPath(path ?? Path.Combine(AppContext.BaseDirectory, "Play"));
@@ -89,12 +95,14 @@ internal static class Launcher
                 $"NativeCoop-{root.GetProperty("id").GetString()}.view");
             bool existing = File.Exists(mounted);
             var mailbox = new MenuMailbox(bridge.Folder);
+            CampaignGame? campaign = role == null ? null : await CampaignGame.Create(bridge.Folder, mailbox.Id, role, source, ct);
+            if (campaign != null) build = CampaignGame.BuildId(build);
             await Overlay("Mount", view);
             try
             {
-                await using var lobby = new Lobby(new LobbyDevices(bridge), build);
+                await using var lobby = new Lobby(new LobbyDevices(bridge), build, campaign);
                 mailbox.Publish(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), lobby);
-                await Overlay("Launch", view);
+                await Overlay("Launch", view, campaign?.UserDir);
                 using var game = Process.GetProcessesByName("SandFall-Win64-Shipping").Single();
                 Console.WriteLine("Select Singleplayer or Multiplayer in the game. Leave this window open.");
                 using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(75));

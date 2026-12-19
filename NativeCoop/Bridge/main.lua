@@ -2,6 +2,7 @@ local Helpers = require("UEHelpers")
 local Sync = require("sync")
 local Config = require("bridge_config")
 local Menu = require("menu")
+local Campaign = require("campaign")
 local installedRole, launcher, menuError = Config.role, nil, false
 local probe = require("probe")
 local folder, guest = Config.folder, Config.role == "join"
@@ -167,7 +168,7 @@ local function update()
     if tick==1 or tick%2==0 then
         local current=Menu.read(folder)
         if current or launcher then
-            local connected=current and current.page=="paired" or false
+            local connected=current and (current.page=="paired" or current.page=="campaignhost" or current.page=="campaignjoin") or false
             if armed~=connected or (current and launcher and current.id~=launcher.id) then
                 armed, loads, lastApplied = connected, 0, tick
                 publish("idle")
@@ -175,9 +176,22 @@ local function update()
             Config.role = connected and current.role or installedRole
             guest = Config.role=="join"
             launcher=current
+            if not loading then
+                local ok,err=pcall(Campaign.poll,current,Helpers.GetGameInstance())
+                if not ok then
+                    Campaign.failed()
+                    print("[NativeCoop] campaign unavailable "..tostring(err).."\n")
+                end
+            end
         end
     end
     local frame, message = capture()
+    Campaign.observe(frame)
+    if Campaign.active() and not Campaign.ready() then
+        lastApplied=tick
+        publish("idle waiting for campaign")
+        return
+    end
     if not frame then
         if armed then
             publish("idle " .. message)
@@ -216,6 +230,7 @@ end
 -- for the companion to see the transient loading message.
 if RegisterLoadMapPreHook and RegisterLoadMapPostHook then
     RegisterLoadMapPreHook(function()
+        Campaign.before()
         invalidate()
         loading = true
         if armed then
@@ -226,10 +241,17 @@ if RegisterLoadMapPreHook and RegisterLoadMapPostHook then
         end
     end)
     RegisterLoadMapPostHook(function()
+        Campaign.after()
         invalidate()
         loading = false
     end)
 end
+
+if Key.F7 then RegisterKeyBind(Key.F7, function()
+    ExecuteInGameThread(function()
+        if armed and launcher and launcher.page=="campaignhost" then Campaign.reload() end
+    end)
+end) end
 
 RegisterKeyBind(Key.F8, function()
     ExecuteInGameThread(function()

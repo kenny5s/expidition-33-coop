@@ -5,6 +5,7 @@ param(
     [ValidateSet('host','join')][string]$Role,
     [string]$View,
     [string]$ModSource,
+    [string]$UserDir,
     [string]$LoaderZip,
     [switch]$CheckOnly
 )
@@ -122,7 +123,16 @@ if ($Action -eq 'Launch') {
     if (!(Get-Process -Name steam -ErrorAction SilentlyContinue)) { throw 'Sign in to Steam first.' }
     $state = "$View\$ue\Mods\NativeCoop\state.txt"
     $started = [DateTime]::UtcNow
-    Start-Process -FilePath 'steam://rungameid/1903340'
+    if ($UserDir) {
+        Assert-OrdinaryPath "$UserDir\Saved"
+        if ((Split-Path -Parent $UserDir) -ne "$PSScriptRoot\Campaigns" -or
+            (Split-Path -Leaf $UserDir) -cnotmatch '^(host|join)-[a-f0-9]{32}$') { throw 'Invalid campaign directory.' }
+        $steamExe = (Get-Process -Name steam | Select-Object -First 1).Path
+        if (!$steamExe -or (Split-Path -Leaf $steamExe) -ne 'steam.exe') { throw 'Steam not running.' }
+        Start-Process -FilePath $steamExe -ArgumentList ('-applaunch 1903340 -UserDir="' + $UserDir + '"') -WindowStyle Hidden
+    } else {
+        Start-Process -FilePath 'steam://rungameid/1903340'
+    }
     for ($i=0; $i -lt 120; $i++) {
         Start-Sleep -Milliseconds 750
         $proc = Get-Process -Name SandFall-Win64-Shipping -ErrorAction SilentlyContinue

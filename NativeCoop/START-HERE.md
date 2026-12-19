@@ -1,8 +1,33 @@
 # NativeCoop for Steam
 
-Use this guide for the **NativeCoop overlay ZIP**. Start with the [in-game menu](#in-game-menu). Both PCs need this build. Older packages use a different bridge.
+Use this guide for the **NativeCoop overlay ZIP**. Both PCs need this build. Older packages use a different bridge.
+
+| What you want | Open on both PCs |
+| --- | --- |
+| The host owns progress and the guest loads automatically | [Campaign.cmd](#host-owned-campaign) |
+| Each PC selects its own save, or you want Singleplayer | [NativeCoop.exe](#in-game-menu) |
+
+## Host-owned campaign
+
+This mode is experimental. Only play with someone you trust. Both PCs need [the prerequisites](#before-you-start). Finish Steam updates, close the game, unmount older views and extract the same build into a fresh folder outside Steam and cloud-synced folders. Keep all the files together. Start Steam and Tailscale.
+
+1. On both PCs double-click **Campaign.cmd**. Choose your role before the game starts so Steam can open a private profile. Approve the overlay prompt. If Steam displays launch arguments, check that `-UserDir` points to the new folder under `Campaigns` beside the launcher. Keep the launcher running.
+   - **Host, first session** — Choose **2** and select the active Steam account's main `EXPEDITION_N.sav` file. This creates a private copy of the selected slot and its `SavesContainer.sav` index. Start with a disposable checkpoint.
+   - **Host, next session** — Choose **1** from the same launcher folder. This starts from the last confirmed host campaign's local progress. Choose **2** to import a different checkpoint.
+   - **Guest** — Choose **3** every time. Each launch creates an empty guest folder. Leave the guest controllers disconnected until **Paste Invite** reserves the host slots.
+2. At the title choose **Multiplayer**. The host selects **Host**, picks the [controller layout](#controller-layouts), confirms any LB prompts, then chooses **Open Lobby → Copy Invite**. Share the invite privately. The host needs TCP 3334 allowed for this copy of NativeCoop on Tailscale.
+3. The guest selects **Join → Paste Invite**, connects the local controllers in order, confirms any LB prompts and selects **Connect**. A missing private profile confirmation blocks the connection. Close the game and check the Steam launch arguments before retrying.
+4. Once connected, the host chooses **Load and Share**. This sends the selected checkpoint and its index over the authenticated connection. The index can contain metadata about other slots. Other save files, backups, input settings and Steam profile files stay local. The guest loads automatically. Neither player needs F8 or Continue. Wait for both games to finish loading before moving.
+5. The host can press **F7** in gameplay to reload the latest primary checkpoint on both PCs. This discards unsaved progress. The bridge also watches the host's native load request for the same primary slot. Ordinary autosaves and map travel do not trigger a transfer. Avoid switching slots, restoring backups or loading from the guest PC mid-session. To change campaigns, quit and start again.
+6. Quit normally on both PCs and allow the overlay to unmount. Leave the host's `Campaigns` folder intact. Each run has a separate directory under `Campaigns\host-…` or `Campaigns\join-…`. Only the host copy is used for continuation. Guest autosaves remain in the guest run directory and never go back to the host. Keep those local folders private. Send only the distribution ZIP.
+
+If the connection drops after loading, restart both launchers and use **1** on the host and **3** on the guest. If the game cannot confirm a load, the relay stays paused. A campaign load can take up to two minutes before the companion disconnects. Automatic loading does not synchronize independent combat decisions or prevent later divergence.
+
+The equivalent command lines are `.\NativeCoop.exe campaign host "path\to\EXPEDITION_0.sav"` for an import, `.\NativeCoop.exe campaign host` to continue and `.\NativeCoop.exe campaign join` for a fresh guest.
 
 ## In-game menu
+
+These steps use separate saves. For automatic loading, follow [Host-owned campaign](#host-owned-campaign) instead.
 
 1. Check [the prerequisites](#before-you-start). Finish any Steam updates, close the game and unmount any previous view. Extract the trusted ZIP into a new private folder outside Steam. Keep the files together.
 2. With Steam running, double-click **NativeCoop.exe** as an ordinary user. It looks for Expedition 33 in your Steam libraries, prepares a private `Play` folder on first use, mounts it and launches through Steam. Approve the Windows prompt for the mount. Keep the launcher open. If the original co-op files are stored separately, run the [Prepare step](#host-a-game) with `-ModSource` before launching. One prepared folder works for either menu role.
@@ -10,7 +35,7 @@ Use this guide for the **NativeCoop overlay ZIP**. Start with the [in-game menu]
 4. Connect both PCs to Tailscale. Choose **Multiplayer**. Use the mouse for setup if needed. **Controllers** shows occupied slots and opens either setup flow.
    - **Host** connects only the local pads, selects **Host** and chooses the [controller layout](#controller-layouts). For three players, each local player presses and releases **LB** when prompted. Choose **Open Lobby → Copy Invite**. Send the clipboard contents privately to your guest. Allow inbound TCP 3334 for this executable on Tailscale. A firewall rule tied to an older install path will not follow the new copy.
    - **Guest** unplugs their pads, copies the entire private invite and selects **Join → Paste Invite**. Wait for the virtual host slots, then plug in the guest pads one at a time. For three players, press and release **LB** on each local pad. Select **Connect**. Only Paste Invite reads the clipboard. On a retry with the same layout, keep the guest controllers in their original slots.
-5. Once paired, the menu shows round-trip latency in milliseconds. Choose **Continue** on each PC and manually select matching **disposable** checkpoints. Both games can autosave. This build does not isolate Steam Cloud, copy the host save or drive the other player's menus. Leave normal slots alone. Input and corrections start automatically when both games are focused and the contexts match. No F8 is required in menu mode.
+5. Once paired, the menu shows round-trip latency in milliseconds. Choose **Continue** on each PC and manually select matching **disposable** checkpoints. Both games can autosave. This mode uses your usual Steam saves and keeps menus local. Leave normal slots alone. Input and corrections start automatically when both games are focused and the contexts match. No F8 is required in menu mode.
 6. Pausing or reloading suspends input. If the host reloads, load the same checkpoint on the guest too. A differing load count, party, combat phase or large position gap keeps the link paused. If the counts stay different, return to the title and start a fresh lobby. The in-game latency label needs a compatible HUD and may be absent.
 7. Quit the game normally. Allow the launcher to unmount a view it mounted. If the view was already mounted or the launcher was closed early, follow [Finish every session](#finish-every-session). Keep Steam updates and verification off while mounted.
 

@@ -48,6 +48,7 @@ Set-Content -LiteralPath "$modroot\other.pak" -Value 'unrelated'
 foreach ($role in 'host','join') {
     $size = if ($role -eq 'host') { 'full' } else { 'small' }
     $package = "$Packages\verify-$size"
+    if (!(Test-Path -LiteralPath "$package\Campaign.cmd")) { throw 'Missing campaign launcher.' }
     $game = "$Scratch\Steam $role"
     $view = "$Scratch\$role"
     New-Item -ItemType Directory -Path "$game\$bin","$game\$paks" | Out-Null
@@ -65,6 +66,7 @@ foreach ($role in 'host','join') {
     Expect-Error { & $script Prepare -Game $game -Role $role -View "$game\unused" } 'Choose a new*'
     Expect-Error { & $script Prepare @params -LoaderZip "$modroot\other.pak" } 'Use Overlay.ps1*'
     & $script Prepare @params
+    if (!(Test-Path -LiteralPath "$view\$bin\ue4ss\Mods\NativeCoop\Scripts\campaign.lua")) { throw 'Missing campaign bridge.' }
     if ($role -eq 'host') {
         Test-HelperPolicy $script $view
         $fromExe = Join-Path $Scratch 'Windows PowerShell launch'
