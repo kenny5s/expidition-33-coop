@@ -7,12 +7,28 @@ Use this guide for the **NativeCoop overlay ZIP**. Start with the [in-game menu]
 1. Check [the prerequisites](#before-you-start). Finish any Steam updates, close the game and unmount any previous view. Extract the trusted ZIP into a new private folder outside Steam. Keep the files together.
 2. With Steam running, double-click **NativeCoop.exe** as an ordinary user. It looks for Expedition 33 in your Steam libraries, prepares a private `Play` folder on first use, mounts it and launches through Steam. Approve the Windows prompt for the mount. Keep the launcher open. If the original co-op files are stored separately, run the [Prepare step](#host-a-game) with `-ModSource` before launching. One prepared folder works for either menu role.
 3. After **Press Any Button**, choose **Singleplayer** for the original Continue and New Game options or **Multiplayer** for Host, Join and Controllers. Settings and Quit remain on the first screen. Singleplayer leaves the local mods loaded and opens no co-op connection.
-4. For multiplayer, connect both PCs to Tailscale. **Controllers** shows which slots are occupied. Choose Host Pad or Guest Pad to reserve the other slot. **Check Pad** watches for input for six seconds. Use one physical controller per PC. Back releases the reservation.
-   - **Host** connects only P1, selects **Host → Open Lobby → Copy Invite** and sends the clipboard contents privately to the guest. Allow inbound TCP 3334 for this executable on Tailscale. A firewall rule tied to an older install path will not follow the new copy.
-   - **Guest** disconnects their controller before choosing **Join**. Wait for virtual P1, then connect as P2. A controller still in P2 can stay connected. Copy the full private invite, then choose **Paste Invite**. If needed use the mouse for setup. Only this action reads the clipboard.
+4. Connect both PCs to Tailscale. Choose **Multiplayer**. Use the mouse for setup if needed. **Controllers** shows occupied slots and opens either setup flow.
+   - **Host** connects only the local pads, selects **Host** and chooses the [controller layout](#controller-layouts). For three players, each local player presses and releases **LB** when prompted. Choose **Open Lobby → Copy Invite**. Send the clipboard contents privately to your guest. Allow inbound TCP 3334 for this executable on Tailscale. A firewall rule tied to an older install path will not follow the new copy.
+   - **Guest** unplugs their pads, copies the entire private invite and selects **Join → Paste Invite**. Wait for the virtual host slots, then plug in the guest pads one at a time. For three players, press and release **LB** on each local pad. Select **Connect**. Only Paste Invite reads the clipboard. On a retry with the same layout, keep the guest controllers in their original slots.
 5. Once paired, the menu shows round-trip latency in milliseconds. Choose **Continue** on each PC and manually select matching **disposable** checkpoints. Both games can autosave. This build does not isolate Steam Cloud, copy the host save or drive the other player's menus. Leave normal slots alone. Input and corrections start automatically when both games are focused and the contexts match. No F8 is required in menu mode.
 6. Pausing or reloading suspends input. If the host reloads, load the same checkpoint on the guest too. A differing load count, party, combat phase or large position gap keeps the link paused. If the counts stay different, return to the title and start a fresh lobby. The in-game latency label needs a compatible HUD and may be absent.
 7. Quit the game normally. Allow the launcher to unmount a view it mounted. If the view was already mounted or the launcher was closed early, follow [Finish every session](#finish-every-session). Keep Steam updates and verification off while mounted.
+
+## Controller layouts
+
+The [original co-op mod](https://www.nexusmods.com/clairobscurexpedition33/mods/318) supports three players in total. The host chooses one of these layouts. Both PCs use the same player numbers.
+
+| Host menu choice | Host plugs in | Guest plugs in after Paste Invite | Invite starts with |
+| --- | --- | --- | --- |
+| Host 1 Guest 1 | P1 | P2 | `e33-v2/` |
+| Host 2 Guest 1 | P1 and P2 | P3 | `e33-v3/2+1/` |
+| Host 1 Guest 2 | P1 | P2 and P3 | `e33-v3/1+2/` |
+
+**Check Pads** shows active player numbers for six seconds. Move one stick at a time. If the order is wrong, go back and reconnect in the intended order. Leave unused controllers and extra virtual devices disconnected. Assign characters identically in both games. Press **START** one player at a time to pass exploration control.
+
+**If a controller drops**, pause both games. The companion releases remote inputs and keeps the slot assignments. Reconnect the missing controller. In a three-player session everyone on both PCs must press and release **LB** again before the relay resumes. A missing virtual device requires restarting setup. The game still receives local physical input directly.
+
+**Manual three-player sessions** use the same layout flag at the end of both live commands. For two people at the host and one at the guest, the host runs `.\NativeCoop.exe host .\Play $HostIP --pads 2+1` and the guest runs `.\NativeCoop.exe join .\Play --pads 2+1`. Use `1+2` instead for two guest pads. Follow the console prompts for pad order and LB before copying or pasting the invitation. Compare mode and live sessions without a flag use the two-player format.
 
 The remaining host and guest commands describe the **manual CLI** path. It has fixed roles and uses F8. Use one launch method per session.
 
@@ -35,7 +51,7 @@ $Game = 'D:\SteamLibrary\steamapps\common\Expedition 33'
 
 **Every session**
 
-1. Start Steam and Tailscale. Finish Steam updates, leave the game closed and connect only your P1 controller.
+1. Start Steam and Tailscale. Finish Steam updates, leave the game closed and connect P1 only for the default layout. For three players see [controller layouts](#controller-layouts).
 2. Open PowerShell in the host folder. Run each line separately. Approve the Windows prompt. **Stop if any step fails.**
 
 ```powershell
@@ -50,7 +66,7 @@ $HostIP = tailscale ip -4
 if ($HostIP) { .\NativeCoop.exe host .\Play $HostIP } else { Write-Warning 'Check that Tailscale is connected.' }
 ```
 
-4. Wait for **P2 virtual pad ready**. Send the entire new `e33-v2/…` invitation **privately** to your guest. Leave PowerShell open. Each restart invalidates old invitations.
+4. Wait for the virtual pad confirmation. Send the entire new invitation **privately** to your guest. Leave PowerShell open. Each restart invalidates old invitations.
 5. Once the guest connects, [play together](#play-together). If the connection times out, confirm both PCs can reach each other over Tailscale and that the host allows inbound TCP **3334** for this copy of `NativeCoop.exe` on the private interface.
 
 ## Join a game
@@ -73,7 +89,7 @@ $Game = 'D:\SteamLibrary\steamapps\common\Expedition 33'
 .\NativeCoop.exe join .\Play
 ```
 
-3. Wait for **P1 virtual pad ready**, then connect your physical controller as P2. Paste the host's invitation at the prompt and press Enter. Keep PowerShell open. If the build IDs differ, compare the game, overlay and mod versions.
+3. For the default layout, wait for **P1 virtual pad ready**, then connect your physical controller as P2. For three players, follow [controller layouts](#controller-layouts) and confirm each local controller with **LB**. Paste the host's invitation at the prompt and press Enter. Keep PowerShell open. If the build IDs differ, compare the game, overlay and mod versions.
 
 **If the guest offers a retry**, leave your controller connected. Press Enter for the same host session, paste a fresh invitation after a host restart, or enter `Q` to quit. Wait for `Joined` before you launch the game. Earlier builds may exit on failure.
 

@@ -1,19 +1,21 @@
-# NativeCoop v2 for two Windows PCs
+# NativeCoop for two Windows PCs
 
 **Does your ZIP contain `Overlay.ps1`?** Follow the [in-game menu guide](START-HERE.md#in-game-menu) to launch Steam with **Singleplayer** and **Multiplayer**. Use the same build on both PCs. Menu sessions arm automatically. The manual CLI instructions below use F8 and the manual installation changes the Steam game folder.
 
-**Experimental. Use a disposable checkpoint on each PC.** Each player runs their own copy of Expedition 33. Both games can autosave and their progress can diverge. NativeCoop never transfers saves.
+**Experimental. Use a disposable checkpoint on each PC.** Each PC runs its own copy of Expedition 33. Both games can autosave and their progress can diverge. NativeCoop never transfers saves.
 
 | Your role | What you do | Manual installation |
 | --- | --- | --- |
-| Host · player 1 | Start the server, send a private invitation and supply the reference game state. | [HOST.md](HOST.md) |
-| Guest · player 2 | Start the client and paste the host's `e33-v2/…` invitation. | [JOIN.md](JOIN.md) |
+| Host | Choose the controller layout, start the server, send a private invitation and supply the reference game state. | [HOST.md](HOST.md) |
+| Guest | Start the client and paste the host's `e33-v2/…` or `e33-v3/…` invitation. | [JOIN.md](JOIN.md) |
+
+Choose a [controller layout](START-HERE.md#controller-layouts) for two or three players. The host owns the first slots. In the menu, the guest gets the layout from the invitation. In manual live play add the same flag to both commands, either `--pads 2+1` for two at the host or `--pads 1+2` for two at the guest. Omitting the flag selects one controller per PC.
 
 The original local co-op mod handles character assignments, parries and **START** to hand off exploration. NativeCoop connects the two copies over a private network. Each PC renders the game locally. Leave the separate browser Remote Play server closed.
 
 ## Before you start
 
-Both players complete these steps once. If you already have a working v2 bridge, go straight to your role guide and run the build check.
+Complete these steps once on each PC. Upgrade both companions and bridges together. If you already have this build, go straight to your role guide and run the build check.
 
 1. **Install the same game and local mod.** Use the same Steam build and [original co-op mod](https://www.nexusmods.com/clairobscurexpedition33/mods/318?tab=files) on both PCs. Extract the mod into `Expedition 33\Sandfall\Content\Paks\~mods`. Install the same optional rebind add-on on both or omit it on both. Test local co-op first.
 2. **Extract a prebuilt NativeCoop ZIP** outside the game folder. Keep all files together. Both players should use the same revision. The two package sizes below work together.
@@ -40,7 +42,7 @@ Close the game. Continue with [host installation](HOST.md#install-and-check) or 
 
 Start with **compare**. Both players must choose the same mode. With matching test checkpoints loaded, press **F8 once** in each game. Comparison shares game state even in the background. Look for `Compared`, distance between positions, or a turn and the number of differing stat rows. `Paused` explains a mismatch. Stop both companions before switching modes and generate a fresh invitation.
 
-For **live play**, both players need an XInput controller and the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases). The driver project is retired. The companion does not install it. Use the signed vendor release if you choose to install it. Follow the connection order in your role guide.
+For **live play**, each player needs an XInput controller and both PCs need the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases). The driver project is retired. The companion does not install it. Use the signed vendor release if you choose to install it. Follow the connection order in your role guide.
 
 ## Check one PC before connecting
 
@@ -56,15 +58,15 @@ Start the game, load a test save, then press **F8 once** with the game focused. 
 
 1. Load equivalent **test checkpoints** independently. Stand beside the same landmark with the same leader, gear, party order and character assignments. Avoid starting near an encounter or scripted event.
 2. Press **F8** once in each focused game. The companion should report `Live`. Switching out of the game suspends input. Watch the console on another display or check the preceding log lines.
-3. Walk a short loop on P1, then press **START** on P2 to switch the shared exploration leader. Compare the camera and position on both displays. The existing local mod handles control assignments.
+3. Walk a short loop on P1, then have P2 and, if present, P3 press **START** one at a time to switch the shared exploration leader. Compare the camera and position on both displays. The existing local mod handles control assignments.
 4. Enter the same low-risk battle. Confirm both screens show the same enemies, active actor, turn and HP/AP before choosing an action. Test each assigned player. Watch for different targets, enemy choices, missed parries, repeated actions or divergent UI. Stop the test if the combat timelines split.
 5. Press **F8** again on both PCs and stop the companions with **Ctrl+C**. Both games can write their own progress. This tool never copies or restores save files.
 
 ## Diagnosing a pause
 
-- **Local standby** means the local game needs focus, F8, both controller slots and a fresh world or battle sample. A menu is always idle. Check `Sandfall\Binaries\Win64\ue4ss\UE4SS.log` for `[NativeCoop]`. With sync off, **F9** prints a compatibility report for the six game classes used during development.
+- **Local standby** means the local game needs focus, F8, all assigned controller slots and a fresh world or battle sample. A menu is always idle. Check `Sandfall\Binaries\Win64\ue4ss\UE4SS.log` for `[NativeCoop]`. With sync off, **F9** prints a compatibility report for the six game classes used during development.
 - **Bridge paused** in observation or comparison means F8 is on but no usable frame is available. If the reason names a battle character and property, record that line and the turn you were on. The companion will resume automatically once it receives a valid frame.
-- **Peer in standby** means the other PC needs the same checks. If a pad is missing, close the game and the companion. Check Windows Game Controllers and repeat the connection order.
+- **Peer in standby** means the other PC needs the same checks. If a physical controller drops, pause both games and reconnect it in its original slot. For three players, press and release **LB** again on each physical controller on both PCs. If a virtual pad is missing or the order changed, restart setup.
 - **Paused** gives the specific difference between the two games. A brief pause at a hit, turn or map transition can clear automatically. If the mismatch persists, disarm both games and return to matching test checkpoints. Never force the session through a map transition.
 - **Link stalled** means remote samples are late. The companion releases the virtual pad after 250 ms without a fresh packet or a round trip over 500 ms. An eight-second silence ends the connection.
 - **Unable to open the server** means the host should check that the private IP belongs to this PC and that the guest can reach that IP on the selected port. The host invitation is a credential. Redact it from screenshots and logs.
@@ -82,7 +84,7 @@ This moves the managed loader and proxy into an inactive, uniquely named directo
 ## Architecture and limits
 
 - The server accepts one peer over TCP with TLS, an invitation-pinned certificate and a random session secret. Only private IPv4 or loopback addresses are accepted. Both sides send bounded input and state frames with monotonic timestamps. There is no video stream or remote script execution.
-- A local UE4SS Lua bridge samples gameplay on the game thread about every 50 ms. The companion polls XInput on an 8 ms timer and mirrors changes into the other machine's dedicated virtual slot. A separate watchdog releases held controls on stale data. The local physical controller also feeds its own game directly.
+- A local UE4SS Lua bridge samples gameplay on the game thread about every 50 ms. The companion polls XInput on an 8 ms timer and mirrors each physical controller into its own virtual slot on the other PC. A separate watchdog releases held controls on stale data. Local physical controllers also feed their own game directly.
 - In exploration the guest estimates movement from two host samples using the recent low round-trip time, capped at 75 ms of lead. It skips position samples over 100 ms behind the recent fastest delivery. The bridge leaves drift up to 12 cm alone, closes a quarter of larger gaps and limits each correction to 30 cm and each rotation axis to 12 degrees. Link stalls can still pause movement. The game does not rewind or replay inputs.
 - In battle the host supplies current HP, AP and initiative by character class, slot and identity. The companion and Lua bridge both check the roster, turn owner, phase, skill, effect number and KO state before applying a correction. During turn transitions without a known owner, both sides release the virtual pads.
 - If a peer is exactly one hit ahead in the same identified skill, the receiver can retain a new face or shoulder tap for up to 120 ms. The tap plays only if the receiving game catches up. A 24 ms minimum press helps the game see a tap even if its press and release arrive together. This cannot reverse a hit already resolved.

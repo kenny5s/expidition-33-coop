@@ -132,7 +132,7 @@ Check(timing.Sample(710, World(0), World(0), tap) == tap &&
 
 var encoded = new Packet(210, 54, p1, fight).Encode();
 var decoded = await Packet.Read(new MemoryStream(encoded), default);
-Check(decoded.Pad == p1 && decoded.Tick == 210 && decoded.Echo == 54 && decoded.State == fight, "wire round trip");
+Check(decoded.Pads.First == p1 && decoded.Tick == 210 && decoded.Echo == 54 && decoded.State == fight, "wire round trip");
 encoded[19] = 0x04;
 Bad(() => Packet.Read(new MemoryStream(encoded), default).GetAwaiter().GetResult(), "reserved gamepad bits rejected");
 encoded[1] = 0xff;
@@ -402,7 +402,7 @@ foreach (var role in new[] { "host", "join" })
         end
         function StaticFindObject() return {GetAllWidgetsOfClass=function() end} end
         status(1000,"home","idle")
-        for _,page in ipairs({"single","main","pads","p1","p2","listen","dial"}) do
+        for _,page in ipairs({"single","main","pads","layout","invite","p1","p2","listen","dial"}) do
             status(1000,page,role)
             assert(menu.read("").page==page)
         end
@@ -465,11 +465,11 @@ Check(mailbox.Accept(1003, "home", choice) == null &&
 Check(mailbox.Accept(1000, "home", choice) == "multi" && mailbox.Accept(1000, "home", choice) == null,
     "process a local menu action exactly once");
 
-Check(WindowsGame.CanStart(false, false, true) && WindowsGame.CanStart(false, false, false)
-    && !WindowsGame.CanStart(false, true, false) && !WindowsGame.CanStart(false, true, true),
+Check(ControllerSet.CanStart(PadLayout.Pair, false, 2) && ControllerSet.CanStart(PadLayout.Pair, false, 0)
+    && !ControllerSet.CanStart(PadLayout.Pair, false, 1) && !ControllerSet.CanStart(PadLayout.Pair, false, 3),
     "guest can reuse a physical P2 only when virtual P1 is free");
-Check(WindowsGame.CanStart(true, true, false) && !WindowsGame.CanStart(true, true, true)
-    && !WindowsGame.CanStart(true, false, false), "hosting still requires physical P1 and empty P2");
+Check(ControllerSet.CanStart(PadLayout.Pair, true, 1) && !ControllerSet.CanStart(PadLayout.Pair, true, 3)
+    && !ControllerSet.CanStart(PadLayout.Pair, true, 0), "hosting still requires physical P1 and empty P2");
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
 var ct = deadline.Token;
 using var server = new Server(new(IPAddress.Loopback, 0));
@@ -550,14 +550,16 @@ await using (var guestMenu = new Lobby(gd, build))
     await hostMenu.Choose("back");
     await hostMenu.Choose("multi");
     await hostMenu.Choose("controllers");
-    await hostMenu.Choose("p1");
+    await hostMenu.Choose("host");
+    await hostMenu.Choose("pair");
     await guestMenu.Choose("multi");
     await guestMenu.Choose("join");
-    Check(hostMenu.Page == "p1" && guestMenu.Page == "p2" && gd.Invite == null, "host and join reserve pads without reading the clipboard");
+    Check(hostMenu.Page == "p1" && guestMenu.Page == "invite" && gd.Invite == null && gd.Player == null, "guest waits for an explicit paste before reserving pads");
     await hostMenu.Choose("open");
     await hostMenu.Choose("copy");
     gd.Invite = hd.Invite;
     await guestMenu.Choose("paste");
+    await guestMenu.Choose("connect");
     while (hostMenu.Page != "paired" || guestMenu.Page != "paired")
     {
         await hostMenu.Advance();
@@ -582,13 +584,14 @@ await using (var guestMenu = new Lobby(gd, build))
     Check(gd.Player.Disposed && hd.Player.Disposed && hd.Player.Output == default && hostMenu.Page == "main",
         "disconnect releases both virtual pads and returns to multiplayer");
 }
+await MultiPadTests.Run(Check);
 Console.WriteLine($"Passed {count} checks.");
 
 sealed class TestDevices(PadState pad) : ILobbyDevices
 {
     public Fake? Player;
     public Invite? Invite;
-    public IPlayer Reserve(bool host) => Player = new(null, pad);
+    public IPlayer Reserve(bool host, PadLayout layout) => Player = new(null, pad) { Layout = layout };
     public string Pads => "Ready";
     public IPEndPoint Bind() => new(IPAddress.Loopback, 0);
     public void Copy(Invite invitation) => Invite = invitation;
@@ -597,15 +600,26 @@ sealed class TestDevices(PadState pad) : ILobbyDevices
 
 sealed class Fake(State? state, PadState pad) : IPlayer
 {
-    public bool Ready => true;
-    public bool PadActive => false;
+    public PadLayout Layout { get; init; } = PadLayout.Pair;
+    readonly Lock sync = new();
+    PadCheck check = new(true, 0);
+    public PadCheck Check { get { lock(sync) return check; } set { lock(sync) check = value; } }
+    public string ActivePads => "Testing";
+    public void Recheck() => Check = new(false, Check.Revision, "Press LB");
     public bool Disposed;
     public void Dispose() => Disposed = true;
     public volatile State? Scene = state;
-    sealed record Result(PadState Pad, State? Correction);
+    sealed record Result(Pads Pads, State? Correction);
     volatile Result last = new(default, null);
-    public PadState Output => last.Pad;
+    public PadState Output => last.Pads.First;
+    public Pads Outputs => last.Pads;
+    public PadState Additional { get; set; }
+    public int Corrections;
     public State? Update => last.Correction;
-    public (State?, PadState) Capture(long now) => (Scene, pad);
-    public void Apply(PadState p, State? target) => last = new(p, target);
+    public (State?, Pads, PadCheck) Capture(long now) => (Scene, new(pad, Additional), Check);
+    public void Apply(Pads p, State? target)
+    {
+        if (target != null) Interlocked.Increment(ref Corrections);
+        last = new(p, target);
+    }
 }

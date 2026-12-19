@@ -5,10 +5,12 @@ local pages = {
     home={{"Singleplayer","single"},{"Multiplayer","multi"}},
     single={{"Back","back"}},
     main={{"Host","host"},{"Join","join"},{"Controllers","controllers"},{"Back","back"}},
-    pads={{"Host Pad","p1"},{"Guest Pad","p2"},{"Back","back"}},
-    p1={{"Open Lobby","open"},{"Check Pad","test"},{"Back","back"}},
-    p2={{"Paste Invite","paste"},{"Check Pad","test"},{"Back","back"}},
-    listen={{"Copy Invite","copy"},{"Check Pad","test"},{"Close Lobby","back"}},
+    pads={{"Host Setup","host"},{"Guest Setup","join"},{"Back","back"}},
+    layout={{"Host 1   Guest 1","pair"},{"Host 2   Guest 1","twohost"},{"Host 1   Guest 2","twoguest"},{"Back","back"}},
+    invite={{"Paste Invite","paste"},{"Back","back"}},
+    p1={{"Open Lobby","open"},{"Check Pads","test"},{"Back","back"}},
+    p2={{"Connect","connect"},{"Check Pads","test"},{"Paste Invite","paste"},{"Back","back"}},
+    listen={{"Copy Invite","copy"},{"Check Pads","test"},{"Close Lobby","back"}},
     dial={{"Cancel","back"}},
     paired={{"Disconnect","back"}}
 }

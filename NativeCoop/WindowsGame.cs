@@ -6,16 +6,96 @@ using RemotePlay;
 
 namespace NativeCoop;
 
-// Both games must use the same device order, including at the character assignment screen.
-// Host P1 is physical and P2 virtual. Guest P1 is virtual and P2 physical.
 internal interface IPlayer : IGame, IDisposable
 {
-    bool Ready { get; }
-    bool PadActive { get; }
+    PadLayout Layout { get; }
+    PadCheck Check { get; }
+    string ActivePads { get; }
+    void Recheck();
 }
 
-internal sealed class WindowsGame : IPlayer
+internal interface IPadBackend : IDisposable
 {
+    PadState? Read(int index);
+    void Reserve(int index);
+    void Write(int index, PadState pad);
+}
+
+// Owns the backend and every reservation, including those made before a
+// partially failed setup. Only slots in the local range reach the network.
+internal sealed class ControllerSet : IDisposable
+{
+    readonly IPadBackend backend;
+    readonly bool host;
+    readonly PadLayout layout;
+    readonly PadConfirmation confirmation;
+    readonly Lock gate = new();
+    Pads last;
+
+    internal static bool CanStart(PadLayout layout, bool host, int connected) => host
+        ? connected == layout.Mask(true)
+        : (connected & ~layout.Mask(false)) == 0;
+
+    public ControllerSet(IPadBackend backend, PadLayout layout, bool host)
+    {
+        this.backend = backend;
+        this.layout = layout;
+        this.host = host;
+        confirmation = new(layout, host);
+        try
+        {
+            int occupied = 0;
+            for (int i = 0; i < 4; i++) if (backend.Read(i) != null) occupied |= 1 << i;
+            if (!CanStart(layout, host, occupied))
+                throw new InvalidOperationException(host ? $"Connect only {layout.Slots(true)} before hosting."
+                    : "Unplug controllers before reserving host slots.");
+            for (int i = 0; i < layout.Count(!host); i++) backend.Reserve(layout.First(!host) + i);
+        }
+        catch
+        {
+            backend.Dispose();
+            throw;
+        }
+    }
+
+    public (PadCheck Check, Pads Local) Poll()
+    {
+        lock (gate)
+        {
+            int connected = 0;
+            Pads local = default;
+            for (int i = 0; i < 4; ++i)
+            {
+                if (backend.Read(i) is not { } input) continue;
+                connected |= 1 << i;
+                if ((layout.Mask(host) & (1 << i)) != 0)
+                    local = i == layout.First(host) ? local with { First = input } : local with { Second = input };
+            }
+            return (confirmation.Poll(connected, local), local);
+        }
+    }
+
+    public void Recheck() { lock (gate) confirmation.Reset(); }
+
+    public void Submit(Pads pads)
+    {
+        for (int i = 0; i < layout.Count(!host); ++i)
+        {
+            if (pads[i] == last[i]) continue;
+            backend.Write(layout.First(!host) + i, pads[i]);
+            last = i == 0 ? last with { First = pads.First } : last with { Second = pads.Second };
+        }
+    }
+
+    public void Dispose() => backend.Dispose();
+}
+
+internal sealed class WindowsPads : IPadBackend
+{
+    readonly ViGEmClient bus = new();
+    readonly IXbox360Controller?[] devices = new IXbox360Controller?[4];
+    readonly uint[] packets = new uint[4];
+
     [DllImport("xinput1_4.dll")]
     static extern uint XInputGetState(uint index, out InputState state);
 
@@ -28,53 +108,108 @@ internal sealed class WindowsGame : IPlayer
         public short LX, LY, RX, RY;
     }
 
+    internal static bool Connected(uint index) => XInputGetState(index, out _) == 0;
+
+    public PadState? Read(int index)
+    {
+        if (XInputGetState((uint)index, out var raw) != 0)
+        {
+            packets[index] = 0;
+            return null;
+        }
+        if (devices[index] is { } remote)
+        {
+            if (remote.UserIndex != index) throw new InvalidOperationException("Virtual controller moved. Restart setup.");
+            return new PadState(); // Occupied, but never read virtual input into a local report.
+        }
+        // A reset packet counter can reveal a replacement between two polls.
+        bool reset = raw.Packet < packets[index];
+        packets[index] = raw.Packet;
+        if (reset) return null;
+        return new((ushort)(raw.Buttons & 0xf3ff), raw.LT, raw.RT, raw.LX, raw.LY, raw.RX, raw.RY);
+    }
+
+    public void Reserve(int index)
+    {
+        if (Connected((uint)index)) throw new InvalidOperationException($"P{index+1} is already occupied.");
+        var device = devices[index] = bus.CreateXbox360Controller();
+        device.AutoSubmitReport = false;
+        device.Connect();
+        if (!SpinWait.SpinUntil(() =>
+        {
+            if (!Connected((uint)index)) return false;
+            try { return device.UserIndex == index; }
+            catch (Nefarius.ViGEm.Client.Targets.Xbox360.Exceptions.Xbox360UserIndexNotReportedException) { return false; }
+        }, 3500)) throw new InvalidOperationException($"Could not reserve P{index+1}. Check controller order.");
+    }
+
+    public void Write(int index, PadState pad)
+    {
+        var device = devices[index] ?? throw new InvalidOperationException("Unreserved virtual slot");
+        device.ButtonState = pad.Buttons;
+        device.LeftTrigger = pad.LT;
+        device.RightTrigger = pad.RT;
+        device.LeftThumbX = pad.LX;
+        device.LeftThumbY = pad.LY;
+        device.RightThumbX = pad.RX;
+        device.RightThumbY = pad.RY;
+        device.SubmitReport();
+    }
+
+    public void Dispose()
+    {
+        for (int i = devices.Length - 1; i >= 0; i--)
+        {
+            if (devices[i] is not { } device) continue;
+            try { device.Disconnect(); }
+            catch (Exception e) { Console.Error.WriteLine($"Failed to release P{i+1}: {e.Message}"); }
+            devices[i] = null;
+        }
+        bus.Dispose();
+    }
+}
+
+internal sealed class WindowsGame : IPlayer
+{
     [DllImport("user32.dll")]
     static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
     static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
 
     readonly Bridge bridge;
-    readonly uint physical, virtualSlot;
-    readonly ViGEmClient bus;
-    readonly IXbox360Controller device;
+    readonly bool host;
+    readonly ControllerSet controllers;
     uint gamePid;
     State? state;
     long nextRead;
-    PadState last;
-    internal bool P2AlreadyConnected { get; }
-    internal static bool Connected(uint index) => XInputGetState(index, out _) == 0;
-    public bool Ready => Connected(physical) && Connected(virtualSlot);
-    public bool PadActive => XInputGetState(physical, out var raw) == 0 &&
-        (raw.Buttons != 0 || raw.LT > 40 || raw.RT > 40 ||
-        Math.Abs((int)raw.LX) > 9000 || Math.Abs((int)raw.LY) > 9000 ||
-        Math.Abs((int)raw.RX) > 9000 || Math.Abs((int)raw.RY) > 9000);
 
-    // After a previous guest exits, the physical pad can remain in P2 with P1 free.
-    internal static bool CanStart(bool host, bool p1, bool p2) => host ? p1 && !p2 : !p1;
+    public PadLayout Layout { get; }
+    public PadCheck Check => controllers.Poll().Check;
+    public void Recheck() => controllers.Recheck();
+    public string ActivePads
+    {
+        get
+        {
+            var local = controllers.Poll().Local;
+            var active = new List<string>();
+            for (int i = 0; i < Layout.Count(host); i++)
+            {
+                var p = local[i];
+                if (p.Buttons != 0 || p.LT > 40 || p.RT > 40 ||
+                    Math.Abs((int)p.LX) > 9000 || Math.Abs((int)p.LY) > 9000 ||
+                    Math.Abs((int)p.RX) > 9000 || Math.Abs((int)p.RY) > 9000)
+                    active.Add($"P{Layout.First(host)+i+1}");
+            }
+            return active.Count == 0 ? "Move a stick on each pad" : "Input  /  " + string.Join(" + ", active);
+        }
+    }
 
-    public WindowsGame(bool host, Bridge bridge)
+    public WindowsGame(bool host, Bridge bridge, PadLayout layout)
     {
         this.bridge = bridge;
-        physical = host ? 0U : 1U;
-        virtualSlot = 1 - physical;
-        P2AlreadyConnected = XInputGetState(1, out _) == 0;
-        if (!CanStart(host, XInputGetState(0, out _) == 0, P2AlreadyConnected))
-            throw new InvalidOperationException(host ? "Connect only P1 before hosting." : "Unplug all controllers before joining.");
-        bus = new ViGEmClient();
-        try
-        {
-            device = bus.CreateXbox360Controller();
-            device.AutoSubmitReport = false;
-            device.Connect();
-            if (!SpinWait.SpinUntil(() => XInputGetState(virtualSlot, out _) == 0, 5000))
-                throw new InvalidOperationException("XInput did not register the virtual controller.");
-        }
-        catch
-        {
-            device?.Disconnect();
-            bus.Dispose();
-            throw;
-        }
+        this.host = host;
+        Layout = layout;
+        controllers = new(new WindowsPads(), layout, host);
     }
 
     bool Focused()
@@ -92,43 +227,28 @@ internal sealed class WindowsGame : IPlayer
         catch (ArgumentException) { return false; }
     }
 
-    public (State?, PadState) Capture(long now)
+    public (State?, Pads, PadCheck) Capture(long now)
     {
         if (now >= nextRead)
         {
             nextRead = now + 20;
             state = bridge.Read(now);
         }
-        if (state == null || !Focused() || XInputGetState(physical, out var raw) != 0 ||
-            XInputGetState(virtualSlot, out _) != 0) return default;
-        return (state, new((ushort)(raw.Buttons & 0xf3ff), raw.LT, raw.RT, raw.LX, raw.LY, raw.RX, raw.RY));
+        var sample = controllers.Poll();
+        if (!sample.Check.Ready || state == null || !Focused()) return (null, default, sample.Check);
+        return (state, sample.Local, sample.Check);
     }
 
-    public void Apply(PadState pad, State? correction)
+    public void Apply(Pads pads, State? correction)
     {
-        if ((pad != default || correction != null) && !Focused())
+        if ((pads != default || correction != null) && !Focused())
         {
             correction = null;
-            pad = default;
+            pads = default;
         }
-        if (pad != last)
-        {
-            device.ButtonState = pad.Buttons;
-            device.LeftTrigger = pad.LT;
-            device.RightTrigger = pad.RT;
-            device.LeftThumbX = pad.LX;
-            device.LeftThumbY = pad.LY;
-            device.RightThumbX = pad.RX;
-            device.RightThumbY = pad.RY;
-            device.SubmitReport();
-            last = pad;
-        }
+        controllers.Submit(pads);
         if (correction != null) bridge.Correct(correction);
     }
 
-    public void Dispose()
-    {
-        device.Disconnect();
-        bus.Dispose();
-    }
+    public void Dispose() => controllers.Dispose();
 }

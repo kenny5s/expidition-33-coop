@@ -1,4 +1,4 @@
-# NativeCoop host · player 1
+# NativeCoop host
 
 **Have `Overlay.ps1`?** Use the [in-game menu](START-HERE.md#in-game-menu) and choose Multiplayer → Host. The manual steps below install the loader in Steam.
 
@@ -37,6 +37,10 @@ Keep PowerShell open. Send the entire `e33-v2/…` invitation privately to your 
 Press **F8** again, stop both companions with **Ctrl+C** and close both games before switching to live play.
 
 ## Host live play
+
+For **three players**, agree on a [controller layout](START-HERE.md#controller-layouts) before starting. Append `--pads 2+1` to both live commands for two host controllers or `--pads 1+2` for two guest controllers. Connect only your host controllers in player order. Press and release **LB** on each when prompted. Send the new `e33-v3/…` invitation privately once the server is ready.
+
+For the **default two-player layout**, follow these steps.
 
 1. Both PCs need [ViGEmBus](README.md#pick-a-test) for live play. Connect only your physical P1 controller. Leave P2 free.
 2. Start the server. Omitting the IP limits the server to this PC. To change the default TCP port of `3334`, add a port number after `$HostIP`.

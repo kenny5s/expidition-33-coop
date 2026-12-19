@@ -6,9 +6,8 @@ namespace NativeCoop;
 
 internal interface IGame
 {
-    // Live play also requires the game window and both controllers.
-    (State? State, PadState Pad) Capture(long now);
-    void Apply(PadState pad, State? correction);
+    (State? State, Pads Pads, PadCheck Check) Capture(long now);
+    void Apply(Pads pads, State? correction);
 }
 
 // A pair can verify game state on a real link before installing virtual controllers.
@@ -17,8 +16,8 @@ internal sealed class ComparisonGame(Bridge bridge) : IGame
 {
     public static byte[] BuildId(byte[] build) => SHA256.HashData((byte[])[.. "compare"u8, .. build]);
 
-    public (State?, PadState) Capture(long now) => (bridge.Read(now), default);
-    public void Apply(PadState pad, State? correction) { }
+    public (State?, Pads, PadCheck) Capture(long now) => (bridge.Read(now), default, new(true, 0));
+    public void Apply(Pads pads, State? correction) { }
 
     public string Status(long now) => bridge.Status(now);
 
@@ -108,12 +107,17 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
 {
     readonly bool compare = game is ComparisonGame;
     readonly Lock gate = new();
-    readonly CombatInput combat = new();
+    readonly PadLayout layout = (game as IPlayer)?.Layout ?? PadLayout.Pair;
+    readonly CombatInput first = new(), second = new();
+    PadCheck check = new(true, 0);
+    uint seen;
+    long hostStartUntil;
+    bool blockGuestStart;
     readonly MovementTiming timing = new();
     Prediction prediction = new();
     Packet? remote;
     long received, lastCapture, lastStatus;
-    (State? State, PadState Pad) local;
+    (State? State, Pads Pads) local;
     string? status;
 
     internal void Step(long now, Packet? incoming = null)
@@ -124,27 +128,57 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             {
                 if (incoming.Tick <= (remote?.Tick ?? 0) || incoming.Echo < 0 || incoming.Echo > now ||
                     incoming.Echo < (remote?.Echo ?? 0)) throw new InvalidDataException("Invalid peer clock");
+                if (layout.Multi)
+                {
+                    if (incoming.Revision < seen || incoming.Seen > check.Revision ||
+                        incoming.Seen < (remote?.Seen ?? 0)) throw new InvalidDataException("Invalid controller revision");
+                    if (remote != null && incoming.Revision != seen)
+                    {
+                        ((IPlayer)game).Recheck();
+                        lastCapture = 0;
+                    }
+                    seen = incoming.Revision;
+                }
                 remote = incoming;
                 received = now;
                 if (!host && !compare) timing.Record(now, incoming);
             }
             if (now - lastCapture >= 5)
             {
-                local = game.Capture(now);
+                // Status, revision and buttons come from one poll so a hot-plug
+                // cannot combine reports from one assignment with another.
+                var sample = game.Capture(now);
+                check = layout.Multi ? sample.Check : new(true, 0);
+                local = sample.Check.Ready ? (sample.State, sample.Pads) : default;
                 lastCapture = now;
             }
             string reason;
             bool synchronized = false, sampling = false;
-            PadState input = default;
+            Pads input = default;
             if (remote == null || remote.Echo == 0) reason = "Waiting for peer";
             else if (now - received > 250 || now - remote.Echo > 500) reason = "Link stalled";
+            else if (!check.Ready) reason = check.Prompt;
+            else if (layout.Multi && (!remote.Ready || remote.Seen != check.Revision)) reason = "Waiting for peer controllers";
             else if (local.State == null) reason = game is ComparisonGame check
                 ? check.Status(now) : "Local standby. Check F8, game focus, pad and UE4SS.log";
             else if (remote.State == null) reason = "Peer in standby";
             else
             {
                 sampling = !compare && !local.State.Paused && !remote.State.Paused;
-                if (sampling) input = combat.Sample(now, local.State, remote.State, remote.Pad);
+                if (sampling)
+                {
+                    input = new(first.Sample(now, local.State, remote.State, remote.Pads.First),
+                        layout.Count(!host) == 2 ? second.Sample(now, local.State, remote.State, remote.Pads.Second) : default);
+                    // A simultaneous request from opposite PCs reaches each game
+                    // in reverse order. Let the host side win close START races.
+                    if (host && layout.Multi && local.State.Position != null)
+                    {
+                        if (local.Pads.Start) hostStartUntil = now + 250;
+                        if (!input.Start) blockGuestStart = false;
+                        else if (now < hostStartUntil) blockGuestStart = true;
+                        if (blockGuestStart) input = input.WithoutStart();
+                    }
+                }
                 synchronized = local.State.Matches(remote.State);
                 reason = synchronized ? "Live" : "Paused. " + local.State.Difference(remote.State);
             }
@@ -156,6 +190,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     "Live" => "live",
                     "Link stalled" => "stalled",
                     "Waiting for peer" => "waiting",
+                    "Waiting for peer controllers" => "controllers",
+                    _ when !check.Ready => "verify",
                     _ when local.State == null => "standby",
                     _ when remote?.State == null => "peer",
                     _ when local.State.Paused || remote.State.Paused => "paused",
@@ -179,7 +215,13 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             else if (!compare)
             {
                 if (status == "Live") prediction = new();
-                if (!sampling) combat.Reset();
+                if (!sampling)
+                {
+                    first.Reset();
+                    second.Reset();
+                    hostStartUntil = 0;
+                    blockGuestStart = false;
+                }
                 game.Apply(default, null);
             }
             if (reason != status || (reason == "Live" && now - lastStatus > (compare ? 1000 : 5000)))
@@ -208,7 +250,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
         {
             while (true)
             {
-                var frame = await Packet.Read(stream, token);
+                var frame = await Packet.Read(stream, token, layout.Multi ? layout.Count(!host) : 0);
                 Step(Environment.TickCount64, frame);
             }
         }
@@ -225,11 +267,13 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     long now = Environment.TickCount64;
                     if (now - (received == 0 ? start : received) > 8000) throw new TimeoutException("Peer timed out");
                     Step(now);
-                    frame = new(now, remote?.Tick ?? 0, local.State is { Paused: false } ? local.Pad : default, local.State);
+                    frame = new(now, remote?.Tick ?? 0, local.State is { Paused: false } ? local.Pads : default,
+                        local.State, check.Revision, seen, check.Ready);
                 }
                 if (last != null && (frame.Tick == last.Tick || (frame.Tick - last.Tick < 40 &&
-                    frame.Pad == last.Pad && frame.State?.Text == last.State?.Text))) continue;
-                await stream.WriteAsync(frame.Encode(), token);
+                    frame.Pads == last.Pads && frame.Revision == last.Revision && frame.Seen == last.Seen &&
+                    frame.Ready == last.Ready && frame.State?.Text == last.State?.Text))) continue;
+                await stream.WriteAsync(frame.Encode(layout.Multi ? layout.Count(host) : 0), token);
                 last = frame;
             }
         }

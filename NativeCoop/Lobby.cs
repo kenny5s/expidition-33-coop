@@ -41,8 +41,9 @@ internal sealed class MenuMailbox(string folder)
     internal static bool Allowed(string page, string action) => (page, action) switch
     {
         ("home", "single" or "multi") or ("single", "back") => true,
-        ("main", "host" or "join" or "controllers" or "back") or ("pads", "p1" or "p2" or "back") => true,
-        ("p1", "open" or "test" or "back") or ("p2", "paste" or "test" or "back") => true,
+        ("main", "host" or "join" or "controllers" or "back") or ("pads", "host" or "join" or "back") => true,
+        ("layout", "pair" or "twohost" or "twoguest" or "back") or ("invite", "paste" or "back") => true,
+        ("p1", "open" or "test" or "back") or ("p2", "connect" or "paste" or "test" or "back") => true,
         ("listen", "copy" or "test" or "back") or ("dial" or "paired", "back") => true,
         _ => false
     };
@@ -56,7 +57,7 @@ internal sealed class MenuMailbox(string folder)
 
 internal interface ILobbyDevices
 {
-    IPlayer Reserve(bool host);
+    IPlayer Reserve(bool host, PadLayout layout);
     string Pads { get; }
     IPEndPoint Bind();
     void Copy(Invite invitation);
@@ -65,9 +66,9 @@ internal interface ILobbyDevices
 
 internal sealed class LobbyDevices(Bridge bridge) : ILobbyDevices
 {
-    public IPlayer Reserve(bool host) => new WindowsGame(host, bridge);
-    public string Pads => $"P1  {Slot(0)}     /     P2  {Slot(1)}";
-    static string Slot(uint i) => WindowsGame.Connected(i) ? "Connected" : "Free";
+    public IPlayer Reserve(bool host, PadLayout layout) => new WindowsGame(host, bridge, layout);
+    public string Pads => $"P1 {Slot(0)}   /   P2 {Slot(1)}   /   P3 {Slot(2)}   /   P4 {Slot(3)}";
+    static string Slot(uint i) => WindowsPads.Connected(i) ? "Connected" : "Free";
     public void Copy(Invite invite) => InvitationClipboard.Copy(invite);
     public Invite Paste() => InvitationClipboard.Paste();
 
@@ -90,6 +91,7 @@ internal sealed class LobbyDevices(Bridge bridge) : ILobbyDevices
 internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposable
 {
     IPlayer? player;
+    Invite? pendingInvite;
     Server? server;
     CancellationTokenSource? stop;
     Task<SslStream>? handshake;
@@ -108,14 +110,18 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
             var now = Environment.TickCount64;
             if (message != null && now < until) return message;
             if (Page == "pads") return devices.Pads;
+            if (Page == "layout") return "Connect only host pads    /    3 players maximum";
+            if (Page == "invite") return "Unplug guest pads first. Copy your host's invite";
             if (player == null) return "-";
-            if (!player.Ready) return Role == "host" ? "Reconnect P1" : "Virtual P1 ready. Connect your pad as P2";
-            if (now < testing) return player.PadActive ? "Input detected" : "Move a stick to test your pad";
+            var check = player.Check;
+            if (!check.Ready) return check.Prompt;
+            if (now < testing) return player.ActivePads;
+            var layout = player.Layout;
             return Page switch
             {
-                "p1" => "Host  /  P1 ready    P2 virtual",
-                "p2" => "Guest  /  P2 ready    P1 virtual",
-                "listen" => "Waiting for guest",
+                "p1" => $"Host  /  {layout.Slots(true)} ready    {layout.Slots(false)} virtual",
+                "p2" => $"Guest  /  {layout.Slots(false)} ready    {layout.Slots(true)} virtual",
+                "listen" => $"Waiting for guest    /    Host {layout.Host}    Guest {layout.Guest}",
                 "dial" => "Joining...",
                 "paired" => ConnectionNote(link),
                 _ => "-"
@@ -131,6 +137,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
             "live" => "Live",
             "paused" => "Paused or loading",
             "peer" => "Waiting for peer",
+            "controllers" => "Waiting for peer controllers",
+            "verify" => "Verifying controllers",
             "mismatch" => "Paused  /  Check both games",
             "standby" => "Connected  /  Match test checkpoints",
             _ => "Connected"
@@ -154,34 +162,60 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
             case "single": Page = "single"; return;
             case "multi": Page = "main"; return;
             case "controllers": Page = "pads"; return;
+            case "host": Page = "layout"; return;
+            case "join": Page = "invite"; return;
             case "back":
                 await CloseLink();
                 player?.Dispose();
                 player = null;
+                pendingInvite = null;
                 Role = "idle";
-                Page = Page is "single" or "main" ? "home" : "main";
+                Page = Page switch
+                {
+                    "single" or "main" => "home",
+                    "p1" => "layout",
+                    "p2" => "invite",
+                    _ => "main"
+                };
                 return;
-            case "host" or "join" or "p1" or "p2":
-                bool host = action is "host" or "p1";
+            case "pair" or "twohost" or "twoguest" or "paste":
+                bool host = action != "paste";
+                // A failed replacement must never leave Connect targeting the previous host.
+                pendingInvite = null;
                 try
                 {
-                    player = devices.Reserve(host);
+                    var invite = host ? null : devices.Paste();
+                    var layout = action switch
+                    {
+                        "pair" => PadLayout.Pair,
+                        "twohost" => PadLayout.TwoHost,
+                        "twoguest" => PadLayout.TwoGuest,
+                        _ => invite!.Layout
+                    };
+                    if (player != null && player.Layout != layout)
+                    {
+                        Show("Layout changed. Go back and unplug guest pads first");
+                        return;
+                    }
+                    player ??= devices.Reserve(host, layout);
+                    pendingInvite = invite;
                     Role = host ? "host" : "join";
                     Page = host ? "p1" : "p2";
                 }
+                catch (FormatException) { Show("Copy the complete private invite first"); }
                 catch (InvalidOperationException e) { Show(e.Message); }
                 catch (Exception e) when (e.GetType().Namespace?.StartsWith("Nefarius.") == true)
                 { Show("Check the ViGEmBus driver"); }
                 return;
         }
-        if (player?.Ready != true) return;
+        if (player == null || !player.Check.Ready) return;
         try
         {
             switch (action)
             {
                 case "test": testing = Environment.TickCount64 + 6000; break;
                 case "open":
-                    server = new Server(devices.Bind());
+                    server = new Server(devices.Bind(), player.Layout);
                     stop = new();
                     handshake = server.Accept(build, stop.Token);
                     Page = "listen";
@@ -190,10 +224,10 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build) : IAsyncDisposa
                     devices.Copy(server!.Invite);
                     Show("Invite copied. Share privately");
                     break;
-                case "paste":
-                    var invite = devices.Paste();
+                case "connect":
+                    if (pendingInvite == null) { Show("Paste an invite first"); break; }
                     stop = new();
-                    handshake = Server.Join(invite, build, stop.Token);
+                    handshake = Server.Join(pendingInvite, build, stop.Token);
                     Page = "dial";
                     break;
             }

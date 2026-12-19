@@ -1,8 +1,8 @@
-# NativeCoop guest · player 2
+# NativeCoop guest
 
 **Have `Overlay.ps1`?** Use the [in-game menu](START-HERE.md#in-game-menu) and choose Multiplayer → Join. The manual steps below install the loader in Steam.
 
-Use this guide when your friend sends an `e33-v2/…` invitation. Paste it into the companion's PowerShell prompt. You run your own copy of the game with the original local co-op mod. **Use a disposable save.** Your game can autosave independently.
+Use this guide for a manual installation with an `e33-v2/…` or `e33-v3/…` invitation. Paste it into the companion's PowerShell prompt. You run your own copy of the game with the original local co-op mod. **Use a disposable save.** Your game can autosave independently.
 
 ## Install and check
 
@@ -39,6 +39,10 @@ Press **F8** again, stop both companions with **Ctrl+C** and close both games be
 
 ## Join live play
 
+For **three players**, unplug all guest controllers first. Match the [controller layout](START-HERE.md#controller-layouts) in the invitation. For `e33-v3/2+1/…` run `.\NativeCoop.exe join $Game --pads 2+1` and connect P3 when prompted. For `e33-v3/1+2/…` run `.\NativeCoop.exe join $Game --pads 1+2` and connect P2, then P3. Press and release **LB** on each local controller. Paste the invitation at the prompt, then continue at step 4.
+
+For the **default two-player layout**, follow these steps.
+
 1. Both PCs need [ViGEmBus](README.md#pick-a-test) for live play. Get a fresh live invitation from the host. **Unplug all controllers on your PC** so the companion can reserve P1 for your friend.
 2. Run the client before launching the game.
 
@@ -49,4 +53,4 @@ Press **F8** again, stop both companions with **Ctrl+C** and close both games be
 3. Wait for **P1 virtual pad ready**. Plug in your own controller as P2, then paste the live invitation at the prompt.
 4. Once connected, launch the game through Steam. Load matching checkpoints and press **F8** in both games. Look for `Live` and follow the [first live session checklist](README.md#first-live-session).
 
-Press **F8** again to disarm and **Ctrl+C** to stop the client. If the guest offers a retry, leave P2 connected. Press Enter to retry the same session, paste a new invitation after a host restart, or enter `Q` to quit. If the client exited, close the game and repeat the controller order. See [diagnostics](README.md#diagnosing-a-pause) if the link pauses.
+Press **F8** again to disarm and **Ctrl+C** to stop the client. If the guest offers a retry, leave your controllers connected. Press Enter to retry the same session, paste a new invitation with the same layout after a host restart, or enter `Q` to quit. If the client exited or the layout changed, close the game and repeat the controller order. See [diagnostics](README.md#diagnosing-a-pause) if the link pauses.
