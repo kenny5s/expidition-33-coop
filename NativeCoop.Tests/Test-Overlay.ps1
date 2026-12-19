@@ -1,4 +1,4 @@
-# Package smoke test. Uses disposable files only. Never call Mount or request elevation here.
+# Package smoke test. Uses disposable files only. Exercise Mount with -CheckOnly.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Packages,
@@ -17,6 +17,24 @@ function Get-Inventory([string]$Folder) {
     Get-ChildItem -LiteralPath $Folder -Recurse -Force | Sort-Object FullName | ForEach-Object {
         if ($_.PSIsContainer) { $_.FullName }
         else { "$($_.FullName) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }
+    }
+}
+function Test-HelperPolicy([string]$Launcher,[string]$Folder) {
+    # Synthetic scope values only. Never change a user's execution policy or start UAC.
+    function Start-Process { throw 'Unexpected elevation attempt in -CheckOnly.' }
+    function Get-ExecutionPolicy([switch]$List) {
+        if (!$List) { throw 'Expected policy scopes.' }
+        foreach ($scope in 'MachinePolicy','UserPolicy','Process','CurrentUser','LocalMachine') {
+            $value = if ($scope -eq 'Process') { $sessionMode } elseif ($scope -eq $configuredScope) { 'AllSigned' } else { 'Undefined' }
+            [pscustomobject]@{Scope=$scope;ExecutionPolicy=$value}
+        }
+    }
+    foreach ($sessionMode in 'Bypass','RemoteSigned','AllSigned') {
+        foreach ($configuredScope in 'none','MachinePolicy','UserPolicy','CurrentUser','LocalMachine') {
+            $result = & $Launcher Mount -View $Folder -CheckOnly
+            $expectedMode = if ($configuredScope -eq 'none' -and $sessionMode -ne 'AllSigned') { 'RemoteSigned for the helper only' } else { 'Windows policy' }
+            if (!($result -like "*would use $expectedMode.*")) { throw "Unexpected helper policy for $sessionMode/$configuredScope." }
+        }
     }
 }
 $modroot = "$Scratch\co-op files"
@@ -47,6 +65,16 @@ foreach ($role in 'host','join') {
     Expect-Error { & $script Prepare -Game $game -Role $role -View "$game\unused" } 'Choose a new*'
     Expect-Error { & $script Prepare @params -LoaderZip "$modroot\other.pak" } 'Use Overlay.ps1*'
     & $script Prepare @params
+    if ($role -eq 'host') {
+        Test-HelperPolicy $script $view
+        $fixture = (New-Item -ItemType Directory -Path "$Scratch\helper tests").FullName
+        Copy-Item -LiteralPath $script,"$package\BindAssets.ps1" -Destination $fixture
+        $copy = "$fixture\Overlay.ps1"
+        Set-Content -LiteralPath "$fixture\BindAssets.ps1" -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3'
+        Expect-Error { & $copy Mount -View $view -CheckOnly } 'Windows marked*'
+        Add-Content -LiteralPath "$fixture\BindAssets.ps1" -Value '# modified'
+        Expect-Error { & $copy Mount -View $view -CheckOnly } 'BindAssets.ps1 does not match*'
+    }
     Expect-Error { & $script Prepare @params } 'Choose a new*'
     Expect-Error { & $script Launch -View $view } 'Run Mount first*'
     & $script Unmount -View $view

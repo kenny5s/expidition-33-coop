@@ -5,9 +5,11 @@ param(
     [ValidateSet('host','join')][string]$Role,
     [string]$View = "$PSScriptRoot\Play",
     [string]$ModSource,
-    [string]$LoaderZip = "$PSScriptRoot\ue.zip"
+    [string]$LoaderZip = "$PSScriptRoot\ue.zip",
+    [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($CheckOnly -and $Action -notin 'Mount','Unmount') { throw '-CheckOnly applies to Mount and Unmount.' }
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Use an ordinary PowerShell window. Only BindAssets.ps1 needs elevation.'
@@ -130,9 +132,40 @@ if ($Action -eq 'Mount') {
 }
 $helper = "$PSScriptRoot\BindAssets.ps1"
 Assert-OrdinaryPath $helper
+# Only elevate the reviewed helper, allowing either Git line ending convention.
+$digest = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash
+if ($digest -notin '358E1C3FD1CDE3EDF55AACFDCF403653BBC7EF8F0F60B4754579F17CD000B287',
+                 '21E2911D1B085616B0BD12DA1689C058F57045E274E2AD71C1CFDB1C31182A7D') {
+    throw 'BindAssets.ps1 does not match this build. Extract a trusted package into a fresh folder.'
+}
+$origin = Get-Content -LiteralPath $helper -Stream Zone.Identifier -ErrorAction SilentlyContinue
+if ($origin -match '^\s*ZoneId\s*=\s*[34]\s*$') {
+    throw 'Windows marked BindAssets.ps1 as downloaded. Verify the source and follow "If Mount fails" in START-HERE.md.'
+}
+
 $shell = if ($PSVersionTable.PSEdition -eq 'Core') { "$PSHOME\pwsh.exe" } else { "$PSHOME\powershell.exe" }
-$argsList = @('-NoProfile','-NonInteractive','-File',('"{0}"' -f $helper),$Action,('"{0}"' -f $View))
+$argsList = @('-NoProfile','-NonInteractive')
+# UAC can drop the parent's process policy. Preserve a signed-download requirement
+# for this one local helper. Never forward Bypass or override a configured policy.
+$policies = Get-ExecutionPolicy -List
+$configured = $policies | Where-Object { $_.Scope -ne 'Process' -and $_.ExecutionPolicy -ne 'Undefined' }
+$processPolicy = ($policies | Where-Object Scope -eq 'Process').ExecutionPolicy
+if (!$configured -and $processPolicy -in 'RemoteSigned','Unrestricted','Bypass') {
+    $argsList += @('-ExecutionPolicy','RemoteSigned')
+}
+$argsList += @('-File',('"{0}"' -f $helper),$Action,('"{0}"' -f $View))
+if ($CheckOnly) {
+    $mode = if ($argsList -contains 'RemoteSigned') { 'RemoteSigned for the helper only' } else { 'Windows policy' }
+    Write-Output "Verified BindAssets.ps1. $Action would use $mode. No links changed."
+    return
+}
 $worker = Start-Process -FilePath $shell -ArgumentList $argsList -Verb RunAs -WindowStyle Hidden -WorkingDirectory ([Environment]::SystemDirectory) -Wait -PassThru
-if ($worker.ExitCode -ne 0) { throw "$Action failed (exit $($worker.ExitCode)). Check Windows Bind Link support. Restart Windows to clear partial links." }
+switch ($worker.ExitCode) {
+    0 { }
+    1 { throw "$Action failed (exit 1). PowerShell could not run or validate the helper. Check execution policy and the prepared folder. See START-HERE.md." }
+    2 { throw "$Action failed (exit 2). Windows could not create a Bind Link. Check Bind Link support and close any open game files." }
+    3 { throw "$Action failed (exit 3). Some links could not be removed. Restart Windows before playing or updating." }
+    default { throw "$Action failed (exit $($worker.ExitCode)). Leave the game closed and check the helper." }
+}
 if ((Test-Mounted) -ne ($Action -eq 'Mount')) { throw 'Unexpected mount result. Restart Windows to clear links.' }
 Write-Output "$Action succeeded. Game folder: $Game. Private files: $View."

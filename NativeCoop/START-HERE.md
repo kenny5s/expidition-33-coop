@@ -81,6 +81,8 @@ Windows redirects three paths system-wide while mounted. The private `ue4ss` fol
 
 ## If Mount fails
 
+To check the helper without starting it, run `.\Overlay.ps1 Mount -CheckOnly` in a prepared folder. Earlier ZIPs lack this option. The launcher checks the helper's SHA-256 before elevation. On a PC with only a temporary permissive PowerShell setting, the helper uses `RemoteSigned` for its own process. Configured user, machine and Group Policy settings take precedence.
+
 The messages about an existing loader and private mods are normal. Wait for `Mount succeeded` or `No change needed for Mount` before continuing. If you see `Mount failed (exit 1)`, the helper exited without reporting a specific cause. Leave the game closed. Run these checks in the extracted folder.
 
 ```powershell
