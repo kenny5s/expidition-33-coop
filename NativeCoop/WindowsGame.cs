@@ -35,13 +35,18 @@ internal sealed class WindowsGame : IGame, IDisposable
     State? state;
     long nextRead;
     PadState last;
+    internal bool P2AlreadyConnected { get; }
+
+    // After a previous guest exits, the physical pad can remain in P2 with P1 free.
+    internal static bool CanStart(bool host, bool p1, bool p2) => host ? p1 && !p2 : !p1;
 
     public WindowsGame(bool host, Bridge bridge)
     {
         this.bridge = bridge;
         physical = host ? 0U : 1U;
         virtualSlot = 1 - physical;
-        if (XInputGetState(1, out _) == 0 || (XInputGetState(0, out _) == 0) != host)
+        P2AlreadyConnected = XInputGetState(1, out _) == 0;
+        if (!CanStart(host, XInputGetState(0, out _) == 0, P2AlreadyConnected))
             throw new InvalidOperationException(host ? "Connect only P1 before hosting." : "Unplug all controllers before joining.");
         bus = new ViGEmClient();
         try

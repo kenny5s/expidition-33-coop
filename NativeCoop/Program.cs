@@ -69,7 +69,9 @@ try
         Console.WriteLine("Read-only comparison. Shares armed game state even in the background. No controllers or corrections.");
     }
     else
-        Console.WriteLine(host ? "P2 virtual pad ready." : "P1 virtual pad ready. Now connect your physical controller as P2.");
+        Console.WriteLine(host ? "P2 virtual pad ready." : controllers!.P2AlreadyConnected
+            ? "P1 virtual pad ready. P2 is already connected."
+            : "P1 virtual pad ready. Now connect your physical controller as P2.");
     Console.WriteLine("Load matching test checkpoints. F8 on both PCs to start. Ctrl+C to stop.");
     if (host)
     {
@@ -95,10 +97,28 @@ try
     }
     else
     {
-        Console.Write("Paste private invitation: ");
-        var invite = Invite.Parse(await Console.In.ReadLineAsync(ct) ?? "");
-        using var peer = await Server.Join(invite, build, ct);
-        await new Session(false, game, Console.WriteLine).Run(peer, ct);
+        Invite? invite = null;
+        while (!ct.IsCancellationRequested)
+        {
+            Console.Write(invite == null ? "Paste private invitation: " :
+                "Enter to retry, paste a new invitation, or type Q to quit: ");
+            var line = await Console.In.ReadLineAsync(ct);
+            if (line == null || string.Equals(line.Trim(), "q", StringComparison.OrdinalIgnoreCase)) return 0;
+            try
+            {
+                if (invite == null || !string.IsNullOrWhiteSpace(line)) invite = Invite.Parse(line);
+                using var peer = await Server.Join(invite, build, ct, Console.WriteLine);
+                await new Session(false, game, Console.WriteLine).Run(peer, ct);
+                break;
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested && !Console.IsInputRedirected &&
+                error is IOException or SocketException or InvalidDataException or AuthenticationException or
+                TimeoutException or FormatException)
+            {
+                Console.Error.WriteLine(error.Message);
+                if (error is FormatException or AuthenticationException or InvalidDataException) invite = null;
+            }
+        }
     }
     return 0;
 }

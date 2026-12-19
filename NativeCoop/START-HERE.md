@@ -61,6 +61,14 @@ $Game = 'D:\SteamLibrary\steamapps\common\Expedition 33'
 
 3. Wait for **P1 virtual pad ready**, then connect your physical controller as P2. Paste the host's invitation at the prompt and press Enter. Keep PowerShell open. If the build IDs differ, compare the game, overlay and mod versions.
 
+**If the guest offers a retry**, leave your controller connected. Press Enter for the same host session, paste a fresh invitation after a host restart, or enter `Q` to quit. Wait for `Joined` before you launch the game. Earlier builds may exit on failure.
+
+| Where the connection stopped | What to check |
+| --- | --- |
+| Connecting over TCP | Check the host's Tailscale IP, TCP port and firewall rule. If you switched hosts on separate tailnets, the [new host must share their PC](https://tailscale.com/docs/features/sharing) with the guest. |
+| Waiting for TLS setup | Have the host press Esc to clear any text selection in the server window and check whether it responds. If needed, restart just the host companion and send a new invitation. |
+| Checking the invitation and build | Confirm you're using the latest private invitation, the same mode and matching build IDs. |
+
 ## Play together
 
 1. Launch on both PCs with **Steam → Play**. To check the private bridge during launch, you can instead run `.\Overlay.ps1 Launch` in another PowerShell in the same folder.

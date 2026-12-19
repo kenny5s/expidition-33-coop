@@ -341,11 +341,25 @@ foreach (var role in new[] { "host", "join" })
     Check(true, $"{role} drops exploration mail older than two bridge ticks");
 }
 
+Check(WindowsGame.CanStart(false, false, true) && WindowsGame.CanStart(false, false, false)
+    && !WindowsGame.CanStart(false, true, false) && !WindowsGame.CanStart(false, true, true),
+    "guest can reuse a physical P2 only when virtual P1 is free");
+Check(WindowsGame.CanStart(true, true, false) && !WindowsGame.CanStart(true, true, true)
+    && !WindowsGame.CanStart(true, false, false), "hosting still requires physical P1 and empty P2");
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
 var ct = deadline.Token;
 using var server = new Server(new(IPAddress.Loopback, 0));
 var invite = Invite.Parse(server.Invite.ToString());
 byte[] build = new byte[32];
+using (var silent = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0))
+{
+    silent.Start();
+    var pending = Server.Join(invite with { Endpoint = (IPEndPoint)silent.LocalEndpoint }, build, ct,
+        timeoutMs: 500);
+    using var halfOpen = await silent.AcceptTcpClientAsync(ct);
+    try { using var unexpected = await pending; throw new Exception("Unexpected TLS success"); }
+    catch (TimeoutException ex) { Check(ex.Message.Contains("TLS"), "timeout identifies a connected host that did not finish TLS"); }
+}
 async Task Reject(Invite ticket, byte[] version, string name)
 {
     var accept = server.Accept(build, ct);
@@ -369,7 +383,10 @@ async Task Until(Func<bool> test, string name)
     Check(true, name);
 }
 var accepting = server.Accept(build, ct);
-using var guestStream = await Server.Join(invite, build, ct);
+var stages = new List<string>();
+using var guestStream = await Server.Join(invite, build, ct, stages.Add);
+Check(stages.Count == 3 && stages.Last().StartsWith("Joined.") && stages.All(line => !line.Contains("e33-v2/")),
+    "guest reports success only after the build check and does not print the invite");
 using var hostStream = await accepting;
 var h = new Fake(World(0), p1);
 var g = new Fake(World(25), p2);

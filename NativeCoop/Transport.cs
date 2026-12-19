@@ -79,25 +79,37 @@ internal sealed class Server : IDisposable
         }
     }
 
-    public static async Task<SslStream> Join(Invite invite, byte[] build, CancellationToken ct)
+    public static async Task<SslStream> Join(Invite invite, byte[] build, CancellationToken ct,
+        Action<string>? progress = null, int timeoutMs = 10000)
     {
         var client = new TcpClient { NoDelay = true };
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timer.CancelAfter(TimeSpan.FromSeconds(10));
+        timer.CancelAfter(timeoutMs);
+        string stage = "connecting to the host over TCP";
         try
         {
             await client.ConnectAsync(invite.Endpoint, timer.Token);
+            stage = "waiting for the host to complete TLS setup";
+            progress?.Invoke("TCP connected. Waiting for the secure connection.");
             var tls = new SslStream(client.GetStream(), false, (_, remote, _, _) =>
                 remote != null && CryptographicOperations.FixedTimeEquals(invite.Pin, remote.GetCertHash(HashAlgorithmName.SHA256)));
             await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
                 TargetHost = "NativeCoop", AllowRenegotiation = false
             }, timer.Token);
+            stage = "waiting for the host to confirm the invitation and build";
+            progress?.Invoke("Secure connection ready. Checking invitation and build.");
             await tls.WriteAsync((byte[])[.. "E332"u8, .. invite.Secret, .. build], timer.Token);
             byte[] result = new byte[1];
             await tls.ReadExactlyAsync(result, timer.Token);
             if (result[0] != 1) throw new InvalidDataException("Session mode, game, co-op mod or bridge version mismatch.");
+            progress?.Invoke("Joined. The host accepted the invitation and build.");
             return tls;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && timer.IsCancellationRequested)
+        {
+            client.Dispose();
+            throw new TimeoutException($"Timed out {stage}.");
         }
         catch
         {

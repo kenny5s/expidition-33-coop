@@ -49,4 +49,4 @@ Press **F8** again, stop both companions with **Ctrl+C** and close both games be
 3. Wait for **P1 virtual pad ready**. Plug in your own controller as P2, then paste the live invitation at the prompt.
 4. Once connected, launch the game through Steam. Load matching checkpoints and press **F8** in both games. Look for `Live` and follow the [first live session checklist](README.md#first-live-session).
 
-Press **F8** again to disarm and **Ctrl+C** to stop the client. To reconnect while the same server is open, close the game and repeat the controller order with the same invitation. See [diagnostics](README.md#diagnosing-a-pause) if the link pauses.
+Press **F8** again to disarm and **Ctrl+C** to stop the client. If the guest offers a retry, leave P2 connected. Press Enter to retry the same session, paste a new invitation after a host restart, or enter `Q` to quit. If the client exited, close the game and repeat the controller order. See [diagnostics](README.md#diagnosing-a-pause) if the link pauses.
