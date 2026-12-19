@@ -1,46 +1,57 @@
-# NativeCoop for Steam · temporary overlay
+# NativeCoop for Steam
 
-**Start here for either overlay ZIP.** The small ZIP needs the [.NET 10 Runtime for Windows x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). The full ZIP includes it. Both include [the Expedition 33 UE4SS build](https://github.com/KintaroModding/ue4ss/releases/tag/v4.0.0) and its MIT license. Leave `ue.zip` alone. Skip the manual `Setup.ps1` instructions in the other guides.
+Use this guide for the **NativeCoop overlay ZIP**. [Host a game](#host-a-game) as P1 or [join a game](#join-a-game) as P2. Both players [start and finish together](#play-together).
 
-Each PC needs a licensed Steam copy of Expedition 33, matching game and co-op mod versions, Windows 11 with [Bind Links](https://learn.microsoft.com/en-us/windows/win32/bindlink/bindlink-overview), and permission to approve two administrator prompts per session. Live play also requires [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) on each PC, one controller each and a private network such as Tailscale. The retired controller driver is a separate system install.
+## Before you start
 
-## Set up once
+- Both PCs need Windows 11 with [Bind Links](https://learn.microsoft.com/en-us/windows/win32/bindlink/bindlink-overview), Steam, matching copies of Expedition 33 and the [original co-op mod](https://www.nexusmods.com/clairobscurexpedition33/mods/318?tab=files). Match the optional rebind add-on too.
+- Each player needs one controller, the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) and a private connection such as Tailscale. The driver project is retired. The ZIP does not install it.
+- Get the same prebuilt `NativeCoop-overlay-win-x64-*.zip` from a trusted source. **Small** needs the [.NET 10 Runtime for Windows x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). **Full** includes it. Both bundle [UE4SS](https://github.com/KintaroModding/ue4ss/releases/tag/v4.0.0) and its MIT license. Leave `ue.zip` zipped and skip `Setup.ps1`. GitHub's source ZIP lacks the compiled companion.
+- Close the game. Extract into a **new folder outside Steam** that only you can edit. Open the folder containing `NativeCoop.exe` and `Overlay.ps1`, then right-click and choose **Open in Terminal**. Use normal PowerShell. Windows asks for administrator approval when mounting and unmounting.
+- In Steam, use **Manage → Browse local files**. Copy the path containing `Expedition33_Steam.exe` and use it for `$Game` below. You can keep your existing loader. If the co-op mod is separate, append `-ModSource 'D:\Games\CoopFiles'` to your Prepare line, using the folder where you extracted the mod.
 
-1. Close the game. Extract the whole ZIP into a **new folder outside Steam**, such as `D:\Games\NativeCoop`. Use a local folder only you can edit. Keep `NativeCoop.exe`, `Overlay.ps1` and `ue.zip` together. Only run archives and scripts from a source you trust.
-2. In Steam, use **Manage → Browse local files** for Expedition 33. Copy the folder path containing `Expedition33_Steam.exe`. In File Explorer, open your extracted NativeCoop folder and choose **Open in Terminal**. Use normal PowerShell. Set `$Game` to your own Steam path.
+## Host a game
+
+**Once per host folder** — Complete [the setup above](#before-you-start). If you used to join, unmount the guest overlay first and extract the ZIP into a separate folder such as `D:\Games\NativeCoop-Host`. Run these commands there with your own Steam path.
 
 ```powershell
 $Game = 'D:\SteamLibrary\steamapps\common\Expedition 33'
-```
-
-3. If the original co-op mod is already installed, run **only your role's line**. Existing loaders can stay in place.
-
-```powershell
-# Guest
-.\Overlay.ps1 Prepare -Game $Game -Role join
-# Host
 .\Overlay.ps1 Prepare -Game $Game -Role host
 ```
 
-If you have a clean game, extract the [original co-op mod](https://www.nexusmods.com/clairobscurexpedition33/mods/318?tab=files) into a separate folder first. Include the same optional rebind add-on on both machines. Supply that folder in the prepare command, for example `.\Overlay.ps1 Prepare -Game $Game -Role join -ModSource 'D:\Games\CoopFiles'`. The script imports only the co-op files. The game assets stay in Steam.
+**Every session**
 
-Preparation creates `Play` next to the companion. Keep it there. Share only the original ZIP. To change roles or update the mod, unmount, extract the new package in a fresh folder and prepare again.
-
-## Every session
-
-Start Steam, finish any updates and keep the game closed. Open a normal PowerShell in the extracted folder. Run the commands for **your role**. Approve the Windows prompt for the link helper.
-
-**Host** — connect only P1. Replace the example address with your private IPv4. The guest must be able to reach the host on TCP 3334. Limit firewall access to your private network and the companion executable.
+1. Start Steam and Tailscale. Finish Steam updates, leave the game closed and connect only your P1 controller.
+2. Open PowerShell in the host folder. Run each line separately. Approve the Windows prompt. **Stop if any step fails.**
 
 ```powershell
 .\Overlay.ps1 Mount
 .\NativeCoop.exe check .\Play host
-.\NativeCoop.exe host .\Play 100.64.0.10
 ```
 
-Wait for virtual P2. Send the entire `e33-v2/…` line privately to your guest. Keep the companion open.
+3. Get your Tailscale address and start the server. For a private LAN, set `$HostIP` to your LAN IPv4 address instead. Omitting the address limits the server to this PC.
 
-**Guest** — unplug all controllers first.
+```powershell
+$HostIP = tailscale ip -4
+if ($HostIP) { .\NativeCoop.exe host .\Play $HostIP } else { Write-Warning 'Check that Tailscale is connected.' }
+```
+
+4. Wait for **P2 virtual pad ready**. Send the entire new `e33-v2/…` invitation **privately** to your guest. Leave PowerShell open. Each restart invalidates old invitations.
+5. Once the guest connects, [play together](#play-together). If the connection times out, confirm both PCs can reach each other over Tailscale and that the host allows inbound TCP **3334** for this copy of `NativeCoop.exe` on the private interface.
+
+## Join a game
+
+**Once per guest folder** — Complete [the setup above](#before-you-start). Use a separate folder such as `D:\Games\NativeCoop-Guest` and substitute your own Steam path.
+
+```powershell
+$Game = 'D:\SteamLibrary\steamapps\common\Expedition 33'
+.\Overlay.ps1 Prepare -Game $Game -Role join
+```
+
+**Every session**
+
+1. Start Steam and Tailscale. Finish Steam updates, leave the game closed and unplug all controllers.
+2. Open PowerShell in the guest folder. Run each line separately. Approve the Windows prompt. **Stop if any step fails.**
 
 ```powershell
 .\Overlay.ps1 Mount
@@ -48,18 +59,37 @@ Wait for virtual P2. Send the entire `e33-v2/…` line privately to your guest. 
 .\NativeCoop.exe join .\Play
 ```
 
-Wait for **P1 virtual pad ready**. Connect your physical controller as P2. Paste the invitation at the companion prompt and press Enter. Compare build IDs if the connection fails.
+3. Wait for **P1 virtual pad ready**, then connect your physical controller as P2. Paste the host's invitation at the prompt and press Enter. Keep PowerShell open. If the build IDs differ, compare the game, overlay and mod versions.
 
-**Both players** — stop if any command failed. Launch with Steam's **Play** button, or run `.\Overlay.ps1 Launch` in a second PowerShell in the same folder to check the private bridge. Load matching **disposable** checkpoints. Match party order and controller assignments. Both games can autosave to your normal profiles. Press **F8 once** in each focused game and check for `Live`. Use **START** to hand off exploration. Combat and progress can diverge. See [diagnostics](README.md#diagnosing-a-pause).
+## Play together
+
+1. Launch on both PCs with **Steam → Play**. To check the private bridge during launch, you can instead run `.\Overlay.ps1 Launch` in another PowerShell in the same folder.
+2. Load matching **disposable checkpoints** with the same party order, gear and controller assignments. Both games can autosave to your normal profiles. Combat and progress can diverge.
+3. Press **F8 once** in each focused game. Check for `Live`. Press **START** to hand off exploration. See [pause diagnostics](README.md#diagnosing-a-pause) if needed.
 
 ## Finish every session
 
-Press **F8** again, quit the game normally, then **Ctrl+C** in the companion. In the extracted folder, run the following and approve the second Windows prompt.
+Both players press **F8** again, quit the game normally, then press **Ctrl+C** in the companion. Run the following in your package folder and approve the Windows prompt.
 
 ```powershell
 .\Overlay.ps1 Unmount
 ```
 
-**While mounted**, Windows redirects three paths for every process on this PC. The private `ue4ss` folder receives logs and bridge files. The private `dwmapi.dll` and `Sandfall\Content\Paks\~mods` are read-only through Steam. Other mods in the original `~mods` folder are hidden. Closing the game or console alone leaves these links active.
+Windows redirects three paths system-wide while mounted. The private `ue4ss` folder receives logs and bridge files. The private `dwmapi.dll` and `Sandfall\Content\Paks\~mods` are read-only through Steam. The original loader and other mods in `~mods` are temporarily hidden. Saves, settings and Steam Cloud remain shared.
 
-**Unmount before updating or verifying Steam files, editing mods, moving or deleting the folder, or returning to normal play.** If interrupted, close the game and retry Unmount. If that fails, restart Windows to clear the temporary links. Previous mods and loaders will be visible again. The overlay does not isolate saves, settings, Steam Cloud or unrelated game writes.
+**Unmount before updating or verifying Steam files, changing mods, switching roles, moving the folder or returning to normal play.** Closing the console alone leaves the links active. If unmount fails, close the game and retry. Restart Windows to clear any remaining links.
+
+## If Mount fails
+
+The messages about an existing loader and private mods are normal. Wait for `Mount succeeded` or `No change needed for Mount` before continuing. If you see `Mount failed (exit 1)`, the helper exited without reporting a specific cause. Leave the game closed. Run these checks in the extracted folder.
+
+```powershell
+$PSVersionTable.PSVersion.ToString()
+Get-ExecutionPolicy -List | Format-Table -AutoSize
+Test-Path "$env:WINDIR\System32\bindfltapi.dll"
+Get-Content .\BindAssets.ps1 -Stream Zone.Identifier -ErrorAction SilentlyContinue | Select-String '^ZoneId='
+```
+
+The DLL check only confirms the file exists. The administrator prompt starts a separate PowerShell process. Its [execution policy](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies) can differ from the one shown for your current session.
+
+If you see `ZoneId=3`, Windows marked the helper as downloaded. Review the source and compare `(Get-FileHash .\BindAssets.ps1).Hash` with a trusted checksum for your exact build. **Only after verifying and trusting that file**, you can [unblock that one script](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/unblock-file) with `Unblock-File -LiteralPath .\BindAssets.ps1` and retry Mount. Leave system policy unchanged. If it still fails, share the diagnostic output and error privately, removing invitations and personal paths.

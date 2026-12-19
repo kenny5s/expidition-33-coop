@@ -1,10 +1,10 @@
 # NativeCoop v2 for two Windows PCs
 
-**Have a NativeCoop overlay ZIP?** Follow [START-HERE.md](START-HERE.md) for the bundled loader and temporary Steam overlay. The manual installation below changes the game folder.
+**Does your ZIP contain `Overlay.ps1`?** [Host a game](START-HERE.md#host-a-game) or [join a game](START-HERE.md#join-a-game) with the bundled loader. Follow [the shutdown steps](START-HERE.md#finish-every-session) after playing. The manual installation below changes the Steam game folder.
 
 **Experimental. Use a disposable checkpoint on each PC.** Each player runs their own copy of Expedition 33. Both games can autosave and their progress can diverge. NativeCoop never transfers saves.
 
-| Your role | What you do | Open this guide |
+| Your role | What you do | Manual installation |
 | --- | --- | --- |
 | Host · player 1 | Start the server, send a private invitation and supply the reference game state. | [HOST.md](HOST.md) |
 | Guest · player 2 | Start the client and paste the host's `e33-v2/…` invitation. | [JOIN.md](JOIN.md) |

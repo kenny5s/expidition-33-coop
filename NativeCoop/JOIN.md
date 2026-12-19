@@ -1,6 +1,6 @@
 # NativeCoop guest · player 2
 
-**Overlay ZIP** users should follow [START-HERE.md](START-HERE.md) instead. This guide installs the loader in Steam.
+**Have `Overlay.ps1`?** Follow [Join a game with the overlay ZIP](START-HERE.md#join-a-game). The manual steps below install the loader in Steam.
 
 Use this guide when your friend sends an `e33-v2/…` invitation. Paste it into the companion's PowerShell prompt. You run your own copy of the game with the original local co-op mod. **Use a disposable save.** Your game can autosave independently.
 

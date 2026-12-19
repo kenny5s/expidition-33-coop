@@ -10,9 +10,9 @@ For those who come after, with your friends!
 | --- | --- | --- |
 | Original local co-op | Everyone shares one PC and one save | [Install the original mod](#installation) |
 | Browser Remote Play | One host runs the game. Up to two guests open a browser link. | [Host or join Remote Play](#playing-with-friends-remotely) |
-| **NativeCoop v2** (experimental) | Two Windows PCs each run the game and the original mod with separate test saves. | [Two-PC setup](NativeCoop/README.md) · [Host](NativeCoop/HOST.md) · [Guest](NativeCoop/JOIN.md) |
+| **NativeCoop v2** (experimental) | Two Windows PCs each run the game and the original mod with separate test saves. | [Host with the overlay ZIP](NativeCoop/START-HERE.md#host-a-game) · [Join with the overlay ZIP](NativeCoop/START-HERE.md#join-a-game) · [Manual setup](NativeCoop/README.md) |
 
-**Received an `e33-v2/…` invitation?** Follow the [NativeCoop guest guide](NativeCoop/JOIN.md). The browser download and links below are for Remote Play.
+**Received an `e33-v2/…` invitation?** If your package contains `Overlay.ps1`, follow the [overlay guest steps](NativeCoop/START-HERE.md#join-a-game). For a manual installation, use the [manual guest guide](NativeCoop/JOIN.md). The browser download below is for Remote Play.
 
 ## Original local co-op
 
