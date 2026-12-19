@@ -95,3 +95,24 @@ Get-Content .\BindAssets.ps1 -Stream Zone.Identifier -ErrorAction SilentlyContin
 The DLL check only confirms the file exists. The administrator prompt starts a separate PowerShell process. Its [execution policy](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies) can differ from the one shown for your current session.
 
 If you see `ZoneId=3`, Windows marked the helper as downloaded. Review the source and compare `(Get-FileHash .\BindAssets.ps1).Hash` with a trusted checksum for your exact build. **Only after verifying and trusting that file**, you can [unblock that one script](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/unblock-file) with `Unblock-File -LiteralPath .\BindAssets.ps1` and retry Mount. Leave system policy unchanged. If it still fails, share the diagnostic output and error privately, removing invitations and personal paths.
+
+### If the original overlay ZIP still reports exit 1
+
+If the helper already printed **Helper exit 0** for Mount, it reported success. In **normal PowerShell** run `.\Overlay.ps1 Mount` once to verify. Expect `No change needed for Mount`. Continue with the `check` command for your role.
+
+For an older ZIP that still fails to mount or unmount, this fallback runs only the verified helper. Close the game and companion. Open **Windows PowerShell as administrator** in the extracted folder. Confirm that `Get-Location` shows the folder containing `BindAssets.ps1` and `Play`. Only use these steps for the trusted original build with the exact hash below.
+
+Choose **one** action. Set `$Action` to `'Mount'` before playing or `'Unmount'` after playing. The command uses [RemoteSigned for this process only](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies). Respect any organizational policy on this PC.
+
+```powershell
+$Action = 'Mount'
+$expected = '358E1C3FD1CDE3EDF55AACFDCF403653BBC7EF8F0F60B4754579F17CD000B287'
+if ((Get-FileHash -LiteralPath .\BindAssets.ps1 -Algorithm SHA256).Hash -eq $expected) {
+    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\BindAssets.ps1 $Action "$PWD\Play"
+    "Helper exit $LASTEXITCODE"
+} else {
+    throw 'Helper mismatch. Stop and check your package.'
+}
+```
+
+Close the administrator window. For exit 0, repeat `.\Overlay.ps1 Mount` or `.\Overlay.ps1 Unmount` in **normal PowerShell** to verify the same action. Expect `No change needed`. For any other exit code, stop and save the first error. If links remain after a failed unmount, restart Windows before updating or playing.
