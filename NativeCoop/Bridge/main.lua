@@ -149,7 +149,8 @@ local function update()
             local stamp, ack, data = line:match("^(%d+) (%d+) ([^\r\n]+)\n$")
             ack = tonumber(ack)
             -- Accept only a correction for a recent, previously unacknowledged local frame.
-            if ack and ack > lastApplied and ack <= tick and tick-ack <= 6
+            local maxAge = frame.mode == "W" and 2 or 6
+            if ack and ack > lastApplied and ack <= tick and tick-ack <= maxAge
                 and math.abs(os.time()-tonumber(stamp)) <= 1 then
                 lastApplied = ack
                 if not Sync.correct(frame, data) then return report("correction rejected") end

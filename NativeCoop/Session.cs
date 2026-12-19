@@ -35,6 +35,35 @@ internal sealed class ComparisonGame(Bridge bridge) : IGame
     }
 }
 
+// Sender ticks and receiver ticks have different origins. Subtracting the
+// lowest recent arrival offset cancels that unknown clock difference and
+// estimates how far behind a queued snapshot is. Two buckets let it age out.
+internal sealed class MovementTiming
+{
+    const int WindowMs = 5000;
+    long bucket = -1;
+    long offset = long.MaxValue, priorOffset = long.MaxValue;
+    long rtt = long.MaxValue, priorRtt = long.MaxValue;
+    public long BaselineRtt => Math.Min(rtt, priorRtt);
+
+    public void Record(long now, Packet peer)
+    {
+        var next = now / WindowMs;
+        if (next != bucket)
+        {
+            priorOffset = next == bucket + 1 ? offset : long.MaxValue;
+            priorRtt = next == bucket + 1 ? rtt : long.MaxValue;
+            offset = rtt = long.MaxValue;
+            bucket = next;
+        }
+        offset = Math.Min(offset, now - peer.Tick);
+        if (peer.Echo > 0) rtt = Math.Min(rtt, now - peer.Echo);
+    }
+
+    public bool Fresh(long now, long senderTick) =>
+        now - senderTick - Math.Min(offset, priorOffset) <= 100;
+}
+
 internal sealed class Prediction
 {
     State? last;
@@ -78,6 +107,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log)
     readonly bool compare = game is ComparisonGame;
     readonly Lock gate = new();
     readonly CombatInput combat = new();
+    readonly MovementTiming timing = new();
     Prediction prediction = new();
     Packet? remote;
     long received, lastCapture, lastStatus;
@@ -94,6 +124,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log)
                     incoming.Echo < (remote?.Echo ?? 0)) throw new InvalidDataException("Invalid peer clock");
                 remote = incoming;
                 received = now;
+                if (!host && !compare) timing.Record(now, incoming);
             }
             if (now - lastCapture >= 5)
             {
@@ -119,7 +150,14 @@ internal sealed class Session(bool host, IGame game, Action<string> log)
             if (synchronized && !compare)
             {
                 var peer = remote!;
-                var target = host ? null : prediction.Ahead(peer.State!, peer.Tick, received-peer.Echo);
+                State? target = null;
+                if (!host)
+                {
+                    // Feed the estimator in sender order, including TCP bursts.
+                    // Never pull a moving guest back to a delayed world sample.
+                    var estimate = prediction.Ahead(peer.State!, peer.Tick, timing.BaselineRtt);
+                    if (estimate.Position == null || timing.Fresh(now, peer.Tick)) target = estimate;
+                }
                 game.Apply(input, target);
             }
             else if (!compare)
@@ -136,6 +174,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log)
                         ? ComparisonGame.Compare(local.State!, remote!.State!) : $"Live  {local.State!.Context}";
                     log($"{message}  RTT ~{received-remote!.Echo} ms");
                 }
+                else if (reason == "Link stalled")
+                    log($"Link stalled. Last packet {now-received} ms ago, last acknowledgment {now-remote!.Echo} ms old.");
                 else log(reason);
                 status = reason;
                 lastStatus = now;

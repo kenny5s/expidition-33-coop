@@ -11,6 +11,36 @@ local function fields(s)
     return out
 end
 
+-- Correct from the actual position when the game consumes the sample. A
+-- controller can keep moving the pawn between capture and this 50 ms tick.
+local function turn(current, target)
+    local delta = (target - current + 180) % 360 - 180
+    if math.abs(delta) <= 0.5 then return current end
+    local step = math.max(-12, math.min(12, delta * 0.35))
+    return (current + step + 180) % 360 - 180
+end
+
+local function follow(frame, f)
+    local pos, rot, aim = frame.pos, frame.rot, frame.aim
+    local dx, dy, dz = f[4]-pos.X, f[5]-pos.Y, f[6]-pos.Z
+    local distance = math.sqrt(dx*dx + dy*dy + dz*dz)
+    if distance > 2500 then return false end
+
+    -- Leave small differences to local movement. During recovery close a
+    -- quarter of the gap, with a single limit on the whole 3D displacement.
+    local gain = distance > 12 and math.min(0.25, 30 / distance) or 0
+    if gain > 0 or math.abs((f[8]-rot.Yaw+180)%360-180) > 5 then
+        frame.actor:K2_SetActorLocationAndRotation(
+            {X=pos.X+dx*gain, Y=pos.Y+dy*gain, Z=pos.Z+dz*gain},
+            {Pitch=turn(rot.Pitch,f[7]), Yaw=turn(rot.Yaw,f[8]), Roll=turn(rot.Roll,f[9])}, false, {}, true)
+    end
+    local pitch, heading = turn(aim.Pitch, f[10]), turn(aim.Yaw, f[11])
+    if pitch ~= aim.Pitch or heading ~= aim.Yaw then
+        frame.pc:SetControlRotation({Pitch=pitch, Yaw=heading, Roll=0})
+    end
+    return true
+end
+
 function Sync.packet(frame)
     local head = frame.map .. " " .. frame.mode
     if frame.mode == "W" then
@@ -41,16 +71,7 @@ function Sync.correct(frame, data)
             f[i] = tonumber(f[i])
             if not finite(f[i], i < 7 and 100000000 or 3600) then return false end
         end
-        local pos = frame.pos
-        local d2 = (f[4]-pos.X)^2 + (f[5]-pos.Y)^2 + (f[6]-pos.Z)^2
-        -- Do not teleport through level loads, scripted travel or large mismatches.
-        if d2 > 2500^2 then return false end
-        if d2 > 12^2 or math.abs((f[8]-frame.rot.Yaw+180)%360-180) > 5 then
-            frame.actor:K2_SetActorLocationAndRotation(
-                {X=f[4], Y=f[5], Z=f[6]}, {Pitch=f[7], Yaw=f[8], Roll=f[9]}, false, {}, true)
-        end
-        frame.pc:SetControlRotation({Pitch=f[10], Yaw=f[11], Roll=0})
-        return true
+        return follow(frame, f)
     end
     if frame.mode ~= "B" or #f < 5 or #f > 36 or tonumber(f[3]) ~= frame.round
         or f[4] ~= frame.action or frame.action == "wait:-:-:0" then return false end

@@ -42,6 +42,34 @@ Check(predictor.Ahead(World(100), 200, 400).Position![0] == 175, "bound predicti
 Check(predictor.Ahead(World(500), 250, 40).Position![0] == 500, "do not extrapolate teleports");
 var p1 = new PadState(0x1000, 1, 2, 13, -30, short.MinValue, short.MaxValue);
 var p2 = new PadState(0x0010, 60, 20, -120, 50, 1, -1);
+var travel = new MovementTiming();
+travel.Record(4960, new(90000, 4870, default, World(0)));
+travel.Record(5190, new(90050, 4880, default, World(25)));
+Check(!travel.Fresh(5190, 90050) && travel.BaselineRtt == 90,
+    "queue estimate tolerates different clock origins across a bucket boundary");
+travel.Record(5190, new(90230, 4880, default, World(100)));
+Check(travel.Fresh(5190, 90230) && !travel.Fresh(5291, 90230),
+    "a fresh packet in the same burst recovers and expires without another packet");
+travel.Record(16000, new(100730, 15700, default, World(250)));
+Check(travel.Fresh(16000, 100730) && travel.BaselineRtt == 300,
+    "a lasting change in path delay ages out of the baseline");
+
+var walker = new Fake(World(0), default);
+var walking = new Session(false, walker, _ => {});
+walking.Step(1000, new(100, 910, p1, World(0)));
+walking.Step(1200, new(150, 920, p1, World(50)));
+Check(walker.Update == null && walker.Output == p1, "queued positions cannot rewind exploration");
+walking.Step(1200, new(300, 920, p1, World(200)));
+Check(walker.Update?.Position![0] == 245, "fresh movement resumes with stable prediction despite a late acknowledgment");
+walking.Step(1301);
+Check(walker.Update == null, "do not keep writing an old world position between packets");
+walking.Step(1451);
+Check(walker.Update == null && walker.Output == default, "exploration still releases held input after silence");
+walking.Step(1500, new(600, 990, p1, World(350)));
+Check(walker.Update == null && walker.Output == default, "late echoes still suspend exploration");
+walker.Scene = fight;
+walking.Step(1550, new(610, 1160, p1, drift));
+Check(walker.Update == drift, "world delay filter does not change battle reconciliation");
 var secondHit = State.Parse(other.Text.Replace("Smash:1", "Smash:2"));
 var differentSkill = State.Parse(other.Text.Replace("Smash", "Slam"));
 var noOwner = State.Parse(other.Text.Replace("act:Goblu_C.0:Smash:1", "wait:-:-:0"));
@@ -186,10 +214,36 @@ lua.DoString("""
     assert(not sync.correct(w,'Lumiere W Verso_C 2501 0 0 0 45 0 0 46'))
     assert(not actor.pos)
     assert(sync.correct(w,world))
-    assert(actor.pos.X==50 and actor.rot.Yaw==45 and pc.aim.Yaw==46)
+    assert(actor.pos.X==12.5 and actor.rot.Yaw==12 and pc.aim.Yaw==12)
+    local oldPos=actor.pos
+    assert(sync.correct(w,'Lumiere W Verso_C 10 0 0 0 0 0 0 0'))
+    assert(actor.pos==oldPos)
+    assert(sync.correct(w,'Lumiere W Verso_C 300 400 0 0 0 0 0 0'))
+    assert(math.abs(actor.pos.X-18)<0.001 and math.abs(actor.pos.Y-24)<0.001)
+    w.aim.Yaw=179
+    assert(sync.correct(w,'Lumiere W Verso_C 0 0 0 0 0 0 0 -179'))
+    assert(math.abs(pc.aim.Yaw-179.7)<0.001)
+    w.aim.Yaw=-179
+    assert(sync.correct(w,'Lumiere W Verso_C 0 0 0 0 0 0 0 179'))
+    assert(math.abs(pc.aim.Yaw+179.7)<0.001)
+    -- Resume after a five-metre gap. Feed the actual result back to each tick.
+    local destination='Lumiere W Verso_C 300 400 0 0 90 0 0 90'
+    local remaining=500
+    for tick=1,30 do
+        assert(sync.correct(w,destination))
+        local dx,dy=actor.pos.X-w.pos.X, actor.pos.Y-w.pos.Y
+        assert(math.sqrt(dx*dx+dy*dy)<=30.001)
+        local gap=math.sqrt((300-actor.pos.X)^2+(400-actor.pos.Y)^2)
+        assert(gap<=remaining and (gap<remaining or remaining<=12))
+        w.pos,w.rot,w.aim=actor.pos,actor.rot,pc.aim
+        remaining=gap
+    end
+    assert(remaining<=12 and math.abs(w.aim.Yaw-90)<0.51)
     """);
 Check(true, "Lua transform, HP and AP correction with mock actors, atomic validation");
 Check(true, "zero-HP dummy participates in roster matching without stat writes");
+Check(true, "Lua ignores tiny drift, caps 3D correction and takes the short camera arc across 180 degrees");
+Check(true, "a five-metre gap settles within twelve centimetres without overshoot or a large jump");
 
 foreach (var role in new[] { "host", "join" })
 {
@@ -208,7 +262,7 @@ foreach (var role in new[] { "host", "join" })
         tick()
         target="1000 3 Lumiere W Verso_C.Verso 200 1 1 0 20 0 0 46\n"
         tick()
-        assert((role=="join" and pawn.location.X==200) or (role=="host" and not pawn.location))
+        assert((role=="join" and pawn.location.X>29 and pawn.location.X<=30) or (role=="host" and not pawn.location))
         """);
     State Snapshot()
     {
@@ -272,6 +326,19 @@ foreach (var role in new[] { "host", "join" })
     Check(Snapshot().Action!.Owner == "Lune_C.1.Party_x20Member", $"{role} recovers when actor properties become valid again");
     vm.DoString("keys[8]() assert(line=='16 idle 16\\n')");
     Check(true, $"{role} F8 disarms immediately");
+    vm.DoString("""
+        pc.fight=false
+        target=nil
+        keys[8]()
+        tick()
+        tick()
+        tick()
+        pawn.location=nil
+        target="1000 17 Lumiere W Verso_C.Verso 200 1 1 0 20 0 0 46\n"
+        tick()
+        assert(not pawn.location)
+        """);
+    Check(true, $"{role} drops exploration mail older than two bridge ticks");
 }
 
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
