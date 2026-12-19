@@ -67,6 +67,7 @@ foreach ($role in 'host','join') {
     Expect-Error { & $script Prepare @params -LoaderZip "$modroot\other.pak" } 'Use Overlay.ps1*'
     & $script Prepare @params
     if (!(Test-Path -LiteralPath "$view\$bin\ue4ss\Mods\NativeCoop\Scripts\campaign.lua")) { throw 'Missing campaign bridge.' }
+    if (!(Test-Path -LiteralPath "$view\$bin\ue4ss\Mods\NativeCoop\Scripts\battle.lua")) { throw 'Missing combat bridge.' }
     if ($role -eq 'host') {
         Test-HelperPolicy $script $view
         $fromExe = Join-Path $Scratch 'Windows PowerShell launch'

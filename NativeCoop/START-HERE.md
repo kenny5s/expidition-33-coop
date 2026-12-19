@@ -21,7 +21,15 @@ This mode is experimental. Only play with someone you trust. Both PCs need [the 
 5. The host can press **F7** in gameplay to reload the latest primary checkpoint on both PCs. This discards unsaved progress. The bridge also watches the host's native load request for the same primary slot. Ordinary autosaves and map travel do not trigger a transfer. Avoid switching slots, restoring backups or loading from the guest PC mid-session. To change campaigns, quit and start again.
 6. Quit normally on both PCs and allow the overlay to unmount. Leave the host's `Campaigns` folder intact. Each run has a separate directory under `Campaigns\host-…` or `Campaigns\join-…`. Only the host copy is used for continuation. Guest autosaves remain in the guest run directory and never go back to the host. Keep those local folders private. Send only the distribution ZIP.
 
-If the connection drops after loading, restart both launchers and use **1** on the host and **3** on the guest. If the game cannot confirm a load, the relay stays paused. A campaign load can take up to two minutes before the companion disconnects. Automatic loading does not synchronize independent combat decisions or prevent later divergence.
+If the connection drops after loading, restart both launchers and use **1** on the host and **3** on the guest. If the game cannot confirm a load, the relay stays paused. A campaign load can take up to two minutes before the companion disconnects.
+
+## Combat on two PCs
+
+Both players should extract the same new ZIP into separate fresh folders. Keep the previous host folder for its private campaign. The combat update activates automatically. Play your assigned characters as usual. The host game supplies attack targets, living characters' HP, AP, initiative and hit and parry flags. The guest still runs its own animations and ability logic. This is an experimental build. Start with a disposable checkpoint.
+
+- **Syncing host combat** means the guest has a different target. Wait for the two screens to agree before pressing another button.
+- **Paused / KO or revival effects** means the games have different life states or event histories, or a death is pending. Wait for both games to finish the animation and any triggered abilities. The mod leaves those events to the game. Physical controllers can still affect each local game while remote input is paused.
+- If the mismatch persists, stop entering commands. In a private campaign the host can press **F7** to reload the latest shared checkpoint, discarding unsaved progress. In independent-save mode both players need to reload matching disposable checkpoints. Avoid forcing a revive to clear the message.
 
 The equivalent command lines are `.\NativeCoop.exe campaign host "path\to\EXPEDITION_0.sav"` for an import, `.\NativeCoop.exe campaign host` to continue and `.\NativeCoop.exe campaign join` for a fresh guest.
 

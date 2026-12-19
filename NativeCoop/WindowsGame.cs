@@ -247,7 +247,7 @@ internal sealed class WindowsGame : IPlayer
             pads = default;
         }
         controllers.Submit(pads);
-        if (correction != null) bridge.Correct(correction);
+        if (!host && correction != null) bridge.Correct(correction);
     }
 
     public void Dispose() => controllers.Dispose();

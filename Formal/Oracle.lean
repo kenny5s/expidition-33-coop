@@ -38,7 +38,25 @@ def frames : Array (Frame × String) := #[
 
 def bit (b : Bool) := if b then 1 else 0
 
+def combatCases (out : IO.FS.Handle) : IO Unit := do
+  let lives := #[Replica.Life.alive, .dead, .queued]
+  let histories : Array (List Replica.Event) := #[[], [.death 4, .revive 4], [.death 3, .revive 3]]
+  for host in [false,true] do
+    for sender in [false,true] do
+      for hi : i in [0:lives.size] do
+        for hj : j in [0:lives.size] do
+          for ha : a in [0:histories.size] do
+            for hb : b in [0:histories.size] do
+              for fault in [0:6] do
+                let g : Replica.View := ⟨if host then .host else .guest, 1, 1, false,
+                  [.alive,.alive,.alive,lives[i]], histories[a], 1, [2]⟩
+                let s : Replica.View := ⟨if sender then .host else .guest, if fault == 1 then 2 else 1,
+                  if fault == 2 then 2 else 1, fault == 3, [.alive,.alive,.alive,lives[j]], histories[b],
+                  if fault == 4 then 2 else 1, [if fault == 5 then 3 else 2]⟩
+                out.putStrLn s!"C {bit host} {bit sender} {i} {j} {a} {b} {fault} {bit (Replica.canInstall g s)}"
+
 def vectors (out : IO.FS.Handle) : IO Unit := do
+  combatCases out
   let ns := [0,1,2,3,2147483646,2147483647]
   for n in ns do
     for completed in ns do

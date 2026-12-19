@@ -1,5 +1,6 @@
 local Helpers = require("UEHelpers")
 local Sync = require("sync")
+local Battle = require("battle")
 local Config = require("bridge_config")
 local Menu = require("menu")
 local Campaign = require("campaign")
@@ -11,6 +12,7 @@ local previous, controller, manager, roster, rosterTick = "", nil, nil, nil, 0
 local loads, loading, worldId, mapName = 0, false, nil, "Unknown"
 
 local function invalidate()
+    Battle.reset()
     controller, manager, roster, worldId = nil, nil, nil, nil
     Menu.reset()
     menuError = false
@@ -89,7 +91,7 @@ local function battle(world, map)
                 if active then return nil, "ambiguous turn owner" end
                 active, owner = actor, id
             end
-            actors[id] = {stats=stats, hp=stats.CurrentHP, ap=stats.CurrentAP,
+            actors[id] = {object=actor, index=index, stats=stats, hp=stats.CurrentHP, ap=stats.CurrentAP,
                 initiative=stats.CurrentInitiative, turn=turn and 1 or 0}
         end
     end
@@ -97,7 +99,8 @@ local function battle(world, map)
         roster = nil
         return nil, "waiting for battle actors"
     end
-    return {mode="B", map=map, actors=actors, round=manager.TurnCount, action=actionKey(active, owner)}
+    local frame={mode="B", map=map, actors=actors, round=manager.TurnCount, action=actionKey(active, owner)}
+    return Battle.capture(frame, owner, tick, guest)
 end
 
 local function capture()
@@ -136,11 +139,13 @@ local function capture()
     end
     local inBattle = controller:IsInBattle()
     if inBattle == true then
+        Battle.enter()
         manager = controller.AC_jRPG_BattleManager
         if not valid(manager) then return nil, "waiting for battle manager" end
         return battle(world, map)
     end
     if inBattle ~= false then return nil, "unknown battle phase" end
+    Battle.leave()
     roster = nil
     local pawn = controller.Pawn
     if not valid(pawn) then return nil, "waiting for pawn" end
@@ -170,6 +175,7 @@ local function update()
         if current or launcher then
             local connected=current and (current.page=="paired" or current.page=="campaignhost" or current.page=="campaignjoin") or false
             if armed~=connected or (current and launcher and current.id~=launcher.id) then
+                Battle.reset()
                 armed, loads, lastApplied = connected, 0, tick
                 publish("idle")
             end
@@ -217,7 +223,9 @@ local function update()
             if ack and ack > lastApplied and ack <= tick and tick-ack <= maxAge
                 and math.abs(os.time()-tonumber(stamp)) <= 1 then
                 lastApplied = ack
-                if not Sync.correct(frame, data) then return report("correction rejected") end
+                local ok,why=Sync.correct(frame, data)
+                if not ok then return report(why or "correction rejected") end
+                if why then return report(why) end
             end
         end
     end
@@ -257,6 +265,7 @@ RegisterKeyBind(Key.F8, function()
     ExecuteInGameThread(function()
         if launcher then return end
         armed = not armed
+        Battle.reset()
         loads = 0
         lastApplied = tick
         if not armed then

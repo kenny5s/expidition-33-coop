@@ -47,7 +47,7 @@ internal static class Launcher
 
     static void CheckScripts(string folder)
     {
-        foreach (var script in new[] { "main.lua", "sync.lua", "probe.lua", "menu.lua", "campaign.lua" })
+        foreach (var script in new[] { "main.lua", "sync.lua", "probe.lua", "menu.lua", "campaign.lua", "battle.lua" })
         {
             string source = Path.Combine(AppContext.BaseDirectory, "Bridge", script);
             string target = Path.Combine(folder, "Scripts", script);

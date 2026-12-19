@@ -7,6 +7,15 @@ using RemotePlay;
 // All game I/O is replaced by Fake, with the same tests used by Program.cs.
 internal static class LeanDecisions
 {
+    static State Snapshot(bool host, int life, int history, int fault = 0)
+    {
+        string action = fault == 3 ? "wait:-:-:0" : fault == 1 ? "act:Boss:Wave:2" : "act:Boss:Wave:1";
+        string events = history switch { 0 => "-", 1 => "d4,r4", _ => "d3,r3" };
+        string target = fault switch { 4 => "2,3", 5 => "3", _ => "2" };
+        return State.Parse($"A@1 B 3 {action} !{(host ? 'H' : 'G')}:{(fault == 2 ? 2 : 1)}:5:eppp:aaa{"adq"[life]}:0000:{target}:-:-:{events} " +
+            $"Boss:50:2:1:3 Hero:10:1:0:2 Lune:10:1:0:2 Zed:{(life == 1 ? 0 : 10)}:1:0:2");
+    }
+
     internal static void Compare(string filename)
     {
         List<State> states = [];
@@ -70,6 +79,9 @@ internal static class LeanDecisions
             }
             switch (p[0], p.Length)
             {
+                case ("C", 9):
+                    Expect(Snapshot(B(1), N(3), N(5)).CanInstall(Snapshot(B(2), N(4), N(6), N(7))), 8);
+                    break;
                 case ("A", 7):
                     Expect(CampaignLink.CanAdvance(N(1), N(2), N(3), N(4), N(5)), 6);
                     break;
@@ -119,11 +131,12 @@ internal static class LeanDecisions
             }
             counts[p[0]] = counts.GetValueOrDefault(p[0]) + 1;
         }
-        if (!end || states.Count < 20 || counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
+        if (!end || states.Count < 20 || counts.GetValueOrDefault("C") < 1944 ||
+            counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
             counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
             throw new InvalidDataException("Incomplete Lean decision set");
-        Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["A"]} admissions, {counts["P"]} layouts, " +
+        Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
             $"{counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
             $"{counts["R"]} session steps, {counts["T"]} combat timings).");
     }

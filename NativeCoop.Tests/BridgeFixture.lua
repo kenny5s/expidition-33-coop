@@ -2,6 +2,7 @@
 Key = {F8=8,F9=9}
 keys = {}
 function RegisterKeyBind(k, cb) keys[k]=cb end
+function RegisterHook() return 1,2 end
 function RegisterLoadMapPreHook(cb) beforeLoad=cb end
 function RegisterLoadMapPostHook(cb) afterLoad=cb end
 function ExecuteInGameThread(cb) cb() end
@@ -45,15 +46,22 @@ actor.BattleSpotIndex=1
 actor.CurrentActionEffectNumber=0
 pc.AC_jRPG_BattleManager.CurrentTurnCharacter=actor
 actor.IsTurnActive=true
+actor["Enemy?"],actor["Dead?"]=false,false
+actor.AcquiredHeroTargets={}
 actor.BattleManagerReference=pc.AC_jRPG_BattleManager
 function actor:GetClass() return object(9,"Lune_C") end
 stats=object(10,"stats")
 actor.AC_jRPG_CharacterStats=stats
 stats.CurrentHP,stats.CurrentAP,stats.CurrentInitiative=71.25,3.75,40
+stats.bIsDeathQueuedForTurnEnd=false
+stats.HasReceivedHitDuringCurrentSkill,stats.HasParriedAllHitsDuringCurrentSkill=false,false
+stats.TargetedCharacters={}
+function stats:SetHP(value) self.CurrentHP=value end
 stats.CharacterHardcodedName=fname("Lune")
 function FindAllOf(class) assert(class=="BP_jRPG_Character_Battle_Base_C") return {actor} end
 
 function require(k)
+    if k=="battle" then return battle end
     if k=="campaign" then return campaign end
     if k=="menu" then return menu end
     if k=="sync" then return sync end

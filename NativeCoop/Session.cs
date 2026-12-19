@@ -29,7 +29,8 @@ internal sealed class ComparisonGame(Bridge bridge) : IGame
             return $"Compared  {local.Context}  {distance:F2} m apart";
         }
         var action = local.Action!;
-        int differences = local.Text.Split(' ').Skip(4).Zip(peer.Text.Split(' ').Skip(4)).Count(p => p.First != p.Second);
+        int start = local.Battle == null ? 4 : 5;
+        int differences = local.Text.Split(' ').Skip(start).Zip(peer.Text.Split(' ').Skip(start)).Count(p => p.First != p.Second);
         return $"Compared  turn {local.Context.Split(' ')[2]}  {action.Owner}  {action.Phase}  {action.Skill}  hit {action.Effect}  differing stat rows {differences}";
     }
 }
@@ -118,6 +119,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     readonly MovementTiming timing = new();
     Prediction prediction = new();
     Packet? remote;
+    State? lastBattle;
+    long battleArrival;
     long received, lastCapture, lastStatus;
     (State? State, Pads Pads) local;
     string? status;
@@ -130,6 +133,23 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             {
                 if (incoming.Tick <= (remote?.Tick ?? 0) || incoming.Echo < 0 || incoming.Echo > now ||
                     incoming.Echo < (remote?.Echo ?? 0)) throw new InvalidDataException("Invalid peer clock");
+                if (incoming.State?.Battle is { } result)
+                {
+                    if (!compare && result.Host == host)
+                        throw new InvalidDataException("Wrong combat sender");
+                    // Many pad reports can refer to one game-thread observation.
+                    // They may neither change that snapshot nor refresh its age.
+                    if (lastBattle?.Battle is { } prior && result.Revision <= prior.Revision)
+                    {
+                        if (result.Revision != prior.Revision || incoming.State.Text != lastBattle.Text)
+                            throw new InvalidDataException("Conflicting or stale battle revision");
+                    }
+                    else
+                    {
+                        lastBattle = incoming.State;
+                        battleArrival = now;
+                    }
+                }
                 if (layout.Multi)
                 {
                     if (incoming.Revision < seen || incoming.Seen > check.Revision ||
@@ -155,7 +175,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 lastCapture = now;
             }
             string reason;
-            bool synchronized = false, sampling = false;
+            bool synchronized = false, sampling = false, repairing = false;
             Pads input = default;
             if (remote == null || remote.Echo == 0) reason = "Waiting for peer";
             else if (now - received > 250 || now - remote.Echo > 500) reason = "Link stalled";
@@ -165,6 +185,10 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             else if (local.State == null) reason = game is ComparisonGame check
                 ? check.Status(now) : "Local standby. Check F8, game focus, pad and UE4SS.log";
             else if (remote.State == null) reason = "Peer in standby";
+            else if (remote.State.Battle != null && now - battleArrival > 250) reason = "Waiting for fresh combat result";
+            else if (!compare && local.State.Battle is { } battle && battle.Host != host) reason = "Wrong local combat role";
+            else if (!host && !compare && remote.State.Battle != null && !timing.Fresh(now, remote.Tick))
+                reason = "Waiting for fresh combat result";
             else
             {
                 sampling = !compare && !local.State.Paused && !remote.State.Paused;
@@ -183,7 +207,11 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     }
                 }
                 synchronized = local.State.Matches(remote.State);
-                reason = synchronized ? "Live" : "Paused. " + local.State.Difference(remote.State);
+                repairing = !compare && !synchronized &&
+                    (host ? remote.State.CanInstall(local.State) : local.State.CanInstall(remote.State));
+                reason = synchronized ? "Live" : repairing ? "Reconciling host combat result" :
+                    local.State.WaitingForLife(remote.State) ? "Waiting for KO or revive effects" :
+                    "Paused. " + local.State.Difference(remote.State);
             }
 
             if (monitor != null && (incoming != null || reason != status))
@@ -191,6 +219,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 var phase = reason switch
                 {
                     "Live" => "live",
+                    "Reconciling host combat result" => "combat",
+                    "Waiting for KO or revive effects" => "life",
                     "Link stalled" => "stalled",
                     "Waiting for peer" => "waiting",
                     "Waiting for peer controllers" => "controllers",
@@ -218,14 +248,14 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             else if (!compare)
             {
                 if (status == "Live") prediction = new();
-                if (!sampling)
+                if (!sampling || repairing)
                 {
                     first.Reset();
                     second.Reset();
                     hostStartUntil = 0;
                     blockGuestStart = false;
                 }
-                game.Apply(default, null);
+                game.Apply(default, repairing && !host ? remote!.State : null);
             }
             if (reason != status || (reason == "Live" && now - lastStatus > (compare ? 1000 : 5000)))
             {

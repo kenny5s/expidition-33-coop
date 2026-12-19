@@ -283,6 +283,7 @@ foreach (var role in new[] { "host", "join" })
     vm.Globals["menu"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "menu.lua")));
     vm.Globals["campaign"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "campaign.lua")));
     vm.Globals["sync"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "sync.lua")));
+    vm.Globals["battle"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "battle.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "main.lua")));
     vm.DoString("""
@@ -305,13 +306,13 @@ foreach (var role in new[] { "host", "join" })
     vm.DoString("""
         pc.fight=true
         tick()
-        target="1000 5 Lumiere B 4 choose:Lune_C.1.Lune:-:0 Lune_C.1.Lune:81.25:4.5:1:42\n"
+        target="1000 5 Lumiere B 4 choose:Lune_C.1.Lune:-:0 !H:1:5:p:a:0:-:-:-:- Lune_C.1.Lune:81.25:4.5:1:42\n"
         tick()
         assert(stats.CurrentHP==(role=="join" and 81.25 or 71.25))
-        target="1000 5 Lumiere B 4 choose:Lune_C.1.Lune:-:0 Lune_C.1.Lune:200:0:1:0\n"
+        target="1000 5 Lumiere B 4 choose:Lune_C.1.Lune:-:0 !H:1:6:p:a:0:-:-:-:- Lune_C.1.Lune:200:0:1:0\n"
         tick()
         assert(stats.CurrentHP~=200)
-        target="900 7 Lumiere B 4 choose:Lune_C.1.Lune:-:0 Lune_C.1.Lune:200:0:1:0\n"
+        target="900 7 Lumiere B 4 choose:Lune_C.1.Lune:-:0 !H:1:7:p:a:0:-:-:-:- Lune_C.1.Lune:200:0:1:0\n"
         tick()
         assert(stats.CurrentHP~=200)
         """);
@@ -320,7 +321,7 @@ foreach (var role in new[] { "host", "join" })
         pc.AC_jRPG_BattleManager.CurrentTurn_CanChooseAction=false
         actor.CurrentActionEffectNumber=2
         actor.CurrentBattleSkill=object(43,'Lightning_C_214754510')
-        target="1000 8 Lumiere B 4 act:Lune_C.1.Lune:Lightning_C:1 Lune_C.1.Lune:50:4:1:25\n"
+        target="1000 8 Lumiere B 4 act:Lune_C.1.Lune:Lightning_C:1 !H:1:8:p:a:0:-:-:-:- Lune_C.1.Lune:50:4:1:25\n"
         tick()
         assert(stats.CurrentHP~=50)
         """);
@@ -543,6 +544,20 @@ await Until(() => h.Output == p2 && g.Output == p1 && g.Update == secondHit, "TL
 h.Scene = noOwner;
 g.Scene = noOwner;
 await Until(() => h.Output == default && g.Output == default && g.Update == null, "TLS peers neutralize input while turn owner is unknown");
+State Tagged(bool hostSide, int tick, int target, string history = "-") =>
+    State.Parse($"Arena@1 B 3 act:Boss:Wave:1 !{(hostSide ? "H" : "G")}:1:{tick}:epp:aaa:000:{target}:{target}:{target}:{history} Boss:100:2:1:10 Hero:10:2:0:5 Zed:10:2:0:1");
+h.Scene = Tagged(true, 1, 2);
+g.Scene = Tagged(false, 1, 3);
+await Until(() => h.Output == default && g.Output == default && h.Update == null && g.Update == h.Scene,
+    "TLS host snapshot repairs guest target disagreement independently of remote input");
+g.Scene = Tagged(false, 2, 2);
+await Until(() => h.Output == p2 && g.Output == p1, "TLS controllers resume after matching target selection");
+h.Scene = Tagged(true, 3, 2, "d2,r2");
+await Until(() => h.Output == default && g.Output == default && g.Update == null,
+    "TLS holds for unmirrored passive events at identical HP");
+g.Scene = Tagged(false, 4, 2, "d2,r2");
+await Until(() => h.Output == p2 && g.Output == p1 && g.Update == h.Scene,
+    "TLS resumes after both games naturally observe the same death and revival");
 end.Cancel();
 try { await Task.WhenAll(hostRun, joinRun); } catch (OperationCanceledException) { }
 Check(h.Output == default && g.Output == default, "shutdown resets both controllers");
@@ -592,6 +607,7 @@ await using (var guestMenu = new Lobby(gd, build))
         "disconnect releases both virtual pads and returns to multiplayer");
 }
 await MultiPadTests.Run(Check);
+await BattleTests.Run(Check, Bad);
 await CampaignTests.Run(Check);
 Console.WriteLine($"Passed {count} checks.");
 

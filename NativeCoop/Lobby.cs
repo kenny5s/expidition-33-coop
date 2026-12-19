@@ -143,6 +143,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
         {
             "stalled" => "Link stalled",
             "live" => "Live",
+            "combat" => "Syncing host combat",
+            "life" => "Paused  /  KO or revival effects",
             "paused" => "Paused or loading",
             "peer" => "Waiting for peer",
             "controllers" => "Waiting for peer controllers",

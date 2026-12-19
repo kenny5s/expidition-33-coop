@@ -2,7 +2,7 @@
 
 **What must be true before either PC can relay input?** Both games must have confirmed the same host checkpoint, the receiving side must have heard its peer finish, controller ownership must be current, and both observations must agree on the gameplay context. An input can still produce different results if the games independently select an enemy target.
 
-This project contains a Lean 4 model of those decisions, an executable comparison with the current companion and bridge, and a separate design for resolving combat on the host. Lean is a development dependency. Players do not need it.
+This project contains a Lean 4 model of those decisions, an executable comparison with the companion and bridge, the current partial combat snapshot protocol and a proposed full host decision log. Lean is a development dependency. Players do not need it.
 
 ## Reproduce the checks
 
@@ -75,16 +75,26 @@ The [combined acknowledgment test](../NativeCoop.Tests/CampaignTests.cs) drives 
 - `bounded_step` caps a single movement correction at 30 cm. `settles` bounds the ideal residual to 12 cm for a stationary target initially within 25 m. It assumes every correction is applied without collisions, prediction changes or new movement. The integer bound rounds the residual upward at each step.
 - `buffered_hit` covers a single newly pressed eligible button with the same skill, same turn and exactly one effect of lead. The edge expires after 120 ms. `no_repeat` consumes that queued edge once and `pulse_expires` bounds the 24 ms virtual press. Physical holds and simultaneous raw inputs are separate.
 
+### Combat results in this build
+
+[Replica.lean](Coop/Replica.lean) models [State.CanInstall](../NativeCoop/State.cs) and the guest's [battle bridge](../NativeCoop/Bridge/battle.lua). For a fixed, validated action, the two sides may disagree on an attack target. The guest can accept a newer host target from the same encounter when the groups have compatible sizes, teams and life states. A fallen target keeps its identity. Input remains suspended until observations agree. Only positive-to-positive HP corrections are permitted.
+
+- `authority` and `event_barrier` prove the sender, scene, encounter, target group and lifecycle preconditions. `instant_revive` rejects a death and revival seen on only one PC, even when current HP agrees.
+- `no_life_transition` and `nonliving_unchanged` exclude a zero crossing and any HP change to a dead, queued or dummy row. `preserve_history` keeps observations of native events intact.
+- `accept_targets` and `no_replay` cover the target update and high-water mark. The ordering assumes the game thread issues monotonically increasing ticks within a session. The session checks freshness separately.
+
+Scene and target shape are equality classes after parsing. History is a bounded sequence of observed notifications. The model assumes that actor references resolve correctly and observations are complete. It cannot prove that every Unreal ability called a particular hook, that a target correction beat the damage calculation or that all secondary effects agreed.
+
 ### Why combat can still diverge
 
 [Authority.lean](Coop/Authority.lean) contains an executable counterexample. Two characters have 10 HP each. A 10-damage enemy attack targets different characters on the two PCs. The resulting knockout flags differ, so the existing relay refuses the correction. `hidden_choice` proves that a predictor given only the same pre-hit observation cannot always give the correct post-hit HP in this example.
 
 The rest of that module proposes a host decision log. A player sends a skill ID for an assigned character. The host looks up cost and damage, checks the turn and AP, and adjudicates enemy targets, parries and hits. A committed command increments a revision. A client accepts full results from the host for its current load in increasing revision order.
 
-`converges` proves that an older replica reaches the latest full modeled snapshot if that snapshot arrives, even with arbitrarily reordered older results and subsequent duplicates. It assumes a single authoritative history and an authenticated host. A conflicting result at an already accepted revision, a permanently missing latest result, or a divergent state outside the snapshot falls outside the theorem. This algorithm has no runtime combat hooks yet.
+`converges` proves that an older replica reaches the latest full modeled snapshot if that snapshot arrives, even with arbitrarily reordered older results and subsequent duplicates. It assumes a single authoritative history and an authenticated host. A conflicting result at an already accepted revision, a permanently missing latest result, or a divergent state outside the snapshot falls outside the theorem. This theorem covers the proposed full log. The runtime sends partial results and still relies on Unreal to resolve controller actions and trigger passives independently on each PC.
 
 ## Evidence and limits
 
-The current cross-check has 9,730 generated cases. It compares 3,276 counter combinations, 12 pad assignments, 400 scene pairs in both C# and Lua, 3,480 session decisions, 60 combat timings and 2,502 whole-centimetre movement gaps. A disagreement fails the command with its input row.
+The current cross-check has 11,674 generated cases. It compares 1,944 combat snapshot decisions, 3,276 counter combinations, 12 pad assignments, 400 scene pairs in both C# and Lua, 3,480 session decisions, 60 combat timings and 2,502 whole-centimetre movement gaps. A disagreement fails the command with its input row. [BattleTests.cs](../NativeCoop.Tests/BattleTests.cs) also exercises separate Lua VMs and simulated target arrays, attacks, queued deaths, passives and revivals.
 
 The proofs concern mathematical state transitions. Their connection to C# and Lua is tested on finite inputs. They assume reliable identity for a verified file pair, successful private-path checks, trustworthy engine notifications and serialized decisions. The abstract ticket bundles facts that the implementation obtains across the connection and local mailboxes. Invalid events stutter in the safety model. The implementation can instead terminate a session. The model omits interleavings between threads, partial writes, native game code, floating-point rounding, physical controller passthrough and hidden engine state. The live two-PC test remains necessary.

@@ -51,12 +51,18 @@ function Sync.packet(frame)
     end
     if frame.mode == "B" then
         local entries = {}
-        for key, actor in pairs(frame.actors) do
-            entries[#entries + 1] = string.format("%s:%.6f:%.6f:%d:%.6f", key, actor.hp,
+        local ids = frame.combat and frame.combat.ids or {}
+        if not frame.combat then
+            for id in pairs(frame.actors) do ids[#ids+1]=id end
+            table.sort(ids)
+        end
+        for i,key in ipairs(ids) do
+            local actor = frame.actors[key]
+            entries[i] = string.format("%s:%.6f:%.6f:%d:%.6f", key, actor.hp,
                 actor.ap, actor.turn, actor.initiative)
         end
-        table.sort(entries)
-        return head .. " " .. frame.round .. " " .. frame.action .. " " .. table.concat(entries, " ")
+        local marker = frame.combat and (" " .. frame.combat.header) or ""
+        return head .. " " .. frame.round .. " " .. frame.action .. marker .. " " .. table.concat(entries, " ")
     end
     return head
 end
@@ -74,20 +80,23 @@ function Sync.correct(frame, data)
         end
         return follow(frame, f)
     end
-    if frame.mode ~= "B" or #f < 5 or #f > 36 or tonumber(f[3]) ~= frame.round
+    local first = frame.combat and 6 or 5
+    if frame.mode ~= "B" or #f < first or #f > first+31 or tonumber(f[3]) ~= frame.round
         or f[4] ~= frame.action or frame.action == "wait:-:-:0" then return false end
     local changes = {}
-    for i = 5, #f do
+    for i = first, #f do
         local id, hp, ap, turn, initiative =
             f[i]:match("^([%w_.%-]+):([%d.]+):([%d.]+):([01]):([%d.%-]+)$")
         local actor = frame.actors[id]
         hp, ap, initiative = tonumber(hp), tonumber(ap), tonumber(initiative)
         if not actor or changes[id] or not finite(hp, 2147483647) or not finite(ap, 999)
             or not finite(initiative, 10000000)
-            or (hp == 0) ~= (actor.hp == 0) or tonumber(turn) ~= actor.turn then return false end
+            or (not frame.combat and (hp == 0) ~= (actor.hp == 0)) or tonumber(turn) ~= actor.turn
+            or (frame.combat and frame.combat.ids[i-first+1] ~= id) then return false end
         changes[id] = {hp=hp, ap=ap, initiative=initiative}
     end
     for id in pairs(frame.actors) do if not changes[id] then return false end end
+    if frame.combat then return require("battle").install(frame, f[5], changes) end
     for id, change in pairs(changes) do
         local actor = frame.actors[id]
         -- A zero-HP row can be a dummy or an actor waiting for the game to handle a KO.

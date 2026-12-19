@@ -11,9 +11,10 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public const int MaxSize = 4096;
     public sealed record BattleAction(string Phase, string Owner, string Skill, int Effect);
     public BattleAction? Action { get; private init; }
+    public BattleResult? Battle { get; private init; }
     public bool Paused { get; private init; }
 
-    static bool Name(string s) => s.Length is > 0 and <= 160 &&
+    internal static bool Name(string s) => s.Length is > 0 and <= 160 &&
         s.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
 
     public static State Parse(string text)
@@ -42,9 +43,11 @@ internal sealed record State(string Text, string Context, double[]? Position)
             }
             return new(text, string.Join(' ', f, 0, 3), pos);
         }
-        if (f[1] != "B" || f.Length is < 5 or > 36 ||
+        if (f[1] != "B" || f.Length is < 5 or > 37 ||
             !int.TryParse(f[2], NumberStyles.None, CultureInfo.InvariantCulture, out var turn))
             throw new InvalidDataException("Bad battle phase");
+        int first = f[4].StartsWith('!') ? 5 : 4;
+        if (f.Length - first is < 1 or > 32) throw new InvalidDataException("Bad battle count");
         var a = f[3].Split(':');
         if (a.Length != 4 || a[0] is not ("act" or "wait" or "choose") || !Name(a[1]) || !Name(a[2]) ||
             !int.TryParse(a[3], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int effect) ||
@@ -52,10 +55,11 @@ internal sealed record State(string Text, string Context, double[]? Position)
             throw new InvalidDataException("Bad battle action");
         bool hasOwner = false;
         var context = new StringBuilder(f[0]).Append(" B ").Append(turn);
+        var battle = first == 5 ? BattleResult.Parse(f[4], f.Length - first) : null;
         string? previous = null;
-        foreach (var entry in f.AsSpan(4))
+        for (int i = 0; i < f.Length - first; i++)
         {
-            var p = entry.Split(':');
+            var p = f[first + i].Split(':');
             const NumberStyles real = NumberStyles.AllowDecimalPoint;
             if (p.Length != 5 || !Name(p[0]) || string.CompareOrdinal(previous, p[0]) >= 0 ||
                 !double.TryParse(p[1], real, CultureInfo.InvariantCulture, out var hp) ||
@@ -67,20 +71,36 @@ internal sealed record State(string Text, string Context, double[]? Position)
                 throw new InvalidDataException("Bad battle roster");
             previous = p[0];
             hasOwner |= p[0] == a[1];
+            if (battle != null && (battle.Life[i] == 'a' && hp == 0 || battle.Life[i] == 'd' && hp != 0 ||
+                p[0].Contains(".-1.", StringComparison.Ordinal) && battle.Kinds[i] != 'x'))
+                throw new InvalidDataException("Inconsistent combat status");
             context.Append(' ').Append(p[0]).Append(hp == 0 ? ":dead:" : ":alive:").Append(p[3]);
         }
         if (a[0] != "wait" && !hasOwner) throw new InvalidDataException("Turn owner missing from roster");
-        return new(text, context.ToString(), null) { Action = new(a[0], a[1], a[2], effect) };
+        return new(text, context.ToString(), null) { Action = new(a[0], a[1], a[2], effect), Battle = battle };
     }
 
     public bool Matches(State? other)
     {
         if (Paused || Context != other?.Context || Action != other.Action || Action?.Phase == "wait") return false;
+        if (Battle != null || other.Battle != null)
+            return Battle != null && other.Battle != null && Battle.Aligned(other.Battle);
         if (Position is not { } a) return true;
         var b = other.Position!;
         double dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
         return dx*dx + dy*dy + dz*dz <= 2500 * 2500;
     }
+
+    // Corrections and input are independent. An unaligned guest can receive
+    // a host result while both virtual controllers remain neutral.
+    public bool CanInstall(State update) =>
+        Battle is { Host: false } here && update.Battle is { Host: true } there &&
+        Context == update.Context && Action is { Phase: not "wait" } && Action == update.Action && here.SameBattle(there) &&
+        here.SameLife(there) && here.Shape == there.Shape;
+
+    public bool WaitingForLife(State other) =>
+        Battle is { } a && other.Battle is { } b && a.SameBattle(b) &&
+        Context.Split(' ')[0] == other.Context.Split(' ')[0] && !a.SameLife(b);
 
     public string Difference(State other)
     {
@@ -99,6 +119,8 @@ internal sealed record State(string Text, string Context, double[]? Position)
         if (a[1] != b[1]) return "one PC is in battle";
         if (Position != null) return a[2] != b[2] ? "different exploration leaders" : "players over 25 m apart";
         if (a[2] != b[2]) return $"different turns ({a[2]} / {b[2]})";
+        if (Battle?.Encounter != other.Battle?.Encounter) return "different battle instances";
+        if (WaitingForLife(other)) return "waiting for natural KO and revival agreement";
         if (a.Length != b.Length) return "different battle rosters";
         for (int i = 3; i < a.Length; ++i)
         {
@@ -112,6 +134,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
         if (Action.Owner != other.Action.Owner) return "different turn owners";
         if (Action.Phase != other.Action.Phase) return "waiting for action selection";
         if (Action.Skill != other.Action.Skill) return $"different skills ({Action.Skill} / {other.Action.Skill})";
+        if (Action.Effect == other.Action.Effect) return "waiting for host combat result";
         return $"waiting for the same hit ({Action.Effect} / {other.Action.Effect})";
     }
 }
@@ -155,7 +178,7 @@ internal sealed class Bridge(string directory)
             throw new InvalidOperationException("Wrong bridge role. Check Setup.ps1 -Role.");
         string mods = Path.Combine(sandfall, "Content", "Paks", "~mods");
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("NativeCoop-v2"u8);
+        hash.AppendData("NativeCoop-combat-1"u8);
         // The private view owns all bridge I/O. Only read the game binary from Steam.
         string executable = Path.Combine(bin, "SandFall-Win64-Shipping.exe");
         string marker = Path.Combine(game, "NativeCoop.view.json");
@@ -175,7 +198,7 @@ internal sealed class Bridge(string directory)
         var paths = new List<string> { executable,
             Path.Combine(dir, "Scripts", "main.lua"), Path.Combine(dir, "Scripts", "sync.lua"),
             Path.Combine(dir, "Scripts", "probe.lua"), Path.Combine(dir, "Scripts", "menu.lua"),
-            Path.Combine(dir, "Scripts", "campaign.lua"),
+            Path.Combine(dir, "Scripts", "campaign.lua"), Path.Combine(dir, "Scripts", "battle.lua"),
             Path.Combine(bin, "ue4ss", "UE4SS.dll") };
         foreach (var stem in new[] { "expedition33_coop_P", "expedition33_coop_rebinduibuttons_P" })
         {
@@ -232,7 +255,8 @@ internal sealed class Bridge(string directory)
 
     public void Correct(State update)
     {
-        if (applied == lastTick || latest?.Matches(update) != true) return;
+        if (applied == lastTick || latest == null ||
+            !(update.Battle != null ? latest.CanInstall(update) : latest.Matches(update))) return;
         try
         {
             File.WriteAllText(Path.Combine(directory, "target.txt"),

@@ -23,6 +23,8 @@ internal sealed class CombatInput
     public PadState Sample(long now, State local, State peer, PadState pad)
     {
         if (local.Action == null || peer.Action == null || local.Context != peer.Context ||
+            local.Battle?.Encounter != peer.Battle?.Encounter ||
+            local.Battle != null && !local.Battle.Aligned(peer.Battle!) ||
             local.Action.Phase == "wait" || peer.Action.Phase == "wait")
         {
             Reset();
