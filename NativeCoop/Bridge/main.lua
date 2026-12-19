@@ -1,10 +1,25 @@
 local Helpers = require("UEHelpers")
 local Sync = require("sync")
 local Config = require("bridge_config")
+local Menu = require("menu")
+local installedRole, launcher, menuError = Config.role, nil, false
 local probe = require("probe")
 local folder, guest = Config.folder, Config.role == "join"
 local armed, pending, tick, lastApplied = false, false, 0, 0
 local previous, controller, manager, roster, rosterTick = "", nil, nil, nil, 0
+local loads, loading, worldId, mapName = 0, false, nil, "Unknown"
+
+local function invalidate()
+    controller, manager, roster, worldId = nil, nil, nil, nil
+    Menu.reset()
+    menuError = false
+    lastApplied = tick
+end
+
+local function mapKey()
+    if loads == 0 then return mapName end
+    return mapName .. "@" .. tostring(loads)
+end
 
 local function valid(object)
     return object and object:IsValid()
@@ -85,18 +100,36 @@ local function battle(world, map)
 end
 
 local function capture()
+    if armed and loading then return {mode="M", map=mapKey(), reason="loading"} end
     local gi = Helpers.GetGameInstance()
     if not valid(gi) then return nil, "waiting for game" end
     local world = gi:GetWorld()
     if not valid(world) then return nil, "waiting for map" end
-    local map = token(name(world))
+    local address = world:GetAddress()
+    if worldId and worldId ~= address then
+        -- Fallback for world replacements that didn't go through LoadMap.
+        if armed then loads = loads + 1 end
+        invalidate()
+    end
+    worldId, mapName = address, token(name(world))
+    local map = mapKey()
     if not valid(controller) or controller:GetWorld():GetAddress() ~= world:GetAddress() then
         controller = Helpers.GetGameplayStatics():GetPlayerController(world, 0)
         manager, roster = nil, nil
     end
     if not valid(controller) then return nil, "loading " .. map end
+    if not menuError and tick%2==0 then
+        local ok, err=pcall(Menu.draw,world,controller,mapName=="Level_MainMenu",tick)
+        if not ok then
+            print("[NativeCoop] menu unavailable "..tostring(err).."\n")
+            menuError=true
+        end
+    end
     local label = map .. " " .. name(controller:GetClass())
     if not armed then return nil, "standby " .. label end
+    if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) then
+        return {mode="M", map=map, reason="pause"}
+    end
     if name(controller:GetClass()) ~= "BP_jRPG_Controller_World_C" then
         return nil, "waiting for world " .. label
     end
@@ -131,6 +164,19 @@ end
 
 local function update()
     tick = tick + 1
+    if tick==1 or tick%2==0 then
+        local current=Menu.read(folder)
+        if current or launcher then
+            local connected=current and current.page=="paired" or false
+            if armed~=connected or (current and launcher and current.id~=launcher.id) then
+                armed, loads, lastApplied = connected, 0, tick
+                publish("idle")
+            end
+            Config.role = connected and current.role or installedRole
+            guest = Config.role=="join"
+            launcher=current
+        end
+    end
     local frame, message = capture()
     if not frame then
         if armed then
@@ -141,6 +187,10 @@ local function update()
         return report(message)
     end
     publish(Sync.packet(frame))
+    if frame.mode == "M" then
+        lastApplied = tick
+        return report(Config.role .. " " .. frame.map .. " " .. frame.reason)
+    end
     if guest then
         local file = io.open(folder .. "target.txt", "rb")
         if file then
@@ -161,9 +211,31 @@ local function update()
     report(Config.role .. " " .. frame.map .. " " .. frame.mode .. phase)
 end
 
+-- The hooks run on the game thread. Never read objects from the outgoing world.
+-- Keep the new number on every subsequent frame, even if the load was too fast
+-- for the companion to see the transient loading message.
+if RegisterLoadMapPreHook and RegisterLoadMapPostHook then
+    RegisterLoadMapPreHook(function()
+        invalidate()
+        loading = true
+        if armed then
+            loads = loads + 1
+            tick = tick + 1
+            publish(mapKey() .. " M loading")
+            report(Config.role .. " " .. mapKey() .. " loading")
+        end
+    end)
+    RegisterLoadMapPostHook(function()
+        invalidate()
+        loading = false
+    end)
+end
+
 RegisterKeyBind(Key.F8, function()
     ExecuteInGameThread(function()
+        if launcher then return end
         armed = not armed
+        loads = 0
         lastApplied = tick
         if not armed then
             tick = tick + 1
@@ -177,7 +249,7 @@ RegisterKeyBind(Key.F9, function()
     if not armed then ExecuteInGameThread(probe) end
 end)
 
-print("[NativeCoop] ready, F8 toggles synchronization\n")
+print("[NativeCoop] ready, lobby syncs automatically, manual CLI uses F8\n")
 LoopAsync(50, function()
     if pending then return false end
     pending = true

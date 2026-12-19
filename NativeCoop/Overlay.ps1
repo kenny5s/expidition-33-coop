@@ -3,12 +3,16 @@ param(
     [Parameter(Mandatory,Position=0)][ValidateSet('Prepare','Mount','Launch','Unmount')][string]$Action,
     [string]$Game,
     [ValidateSet('host','join')][string]$Role,
-    [string]$View = "$PSScriptRoot\Play",
+    [string]$View,
     [string]$ModSource,
-    [string]$LoaderZip = "$PSScriptRoot\ue.zip",
+    [string]$LoaderZip,
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 can bind script parameters before PSScriptRoot is
+# available when the executable is invoked with -File by the launcher.
+if (!$View) { $View = Join-Path $PSScriptRoot 'Play' }
+if (!$LoaderZip) { $LoaderZip = Join-Path $PSScriptRoot 'ue.zip' }
 if ($CheckOnly -and $Action -notin 'Mount','Unmount') { throw '-CheckOnly applies to Mount and Unmount.' }
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -40,7 +44,24 @@ function Get-ModFiles([string]$Folder) {
 }
 
 if ($Action -eq 'Prepare') {
-    if (!$Game -or !$Role) { throw 'Prepare requires -Game and -Role host or join.' }
+    if (!$Role) { throw 'Prepare requires -Role host or join.' }
+    if (!$Game) {
+        $steam = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -Name SteamPath).SteamPath
+        $libraries = @($steam)
+        foreach ($line in Get-Content -LiteralPath "$steam\steamapps\libraryfolders.vdf" -Encoding UTF8) {
+            if ($line -match '^\s*"path"\s+"([A-Za-z]:[\\/][^"]+)"') {
+                $libraries += $Matches[1].Replace('\\','\')
+            }
+        }
+        $found = @($libraries | ForEach-Object {
+            $library = [IO.Path]::GetFullPath($_)
+            $candidate = "$library\steamapps\common\Expedition 33"
+            if ((Test-Path -LiteralPath "$library\steamapps\appmanifest_1903340.acf") -and
+                (Test-Path -LiteralPath "$candidate\$launcher")) { $candidate }
+        } | Sort-Object -Unique)
+        if ($found.Count -ne 1) { throw 'Could not identify one installation. Run Overlay.ps1 Prepare -Game <game folder> -Role join.' }
+        $Game = $found[0]
+    }
     $Game = (Resolve-Path -LiteralPath $Game).ProviderPath.TrimEnd('\')
     Assert-OrdinaryPath $Game
     Assert-OrdinaryPath (Split-Path -Parent $View)

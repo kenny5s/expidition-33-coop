@@ -1,6 +1,6 @@
 # NativeCoop v2 for two Windows PCs
 
-**Does your ZIP contain `Overlay.ps1`?** [Host a game](START-HERE.md#host-a-game) or [join a game](START-HERE.md#join-a-game) with the bundled loader. Follow [the shutdown steps](START-HERE.md#finish-every-session) after playing. The manual installation below changes the Steam game folder.
+**Does your ZIP contain `Overlay.ps1`?** Follow the [in-game menu guide](START-HERE.md#in-game-menu) to launch Steam with **Singleplayer** and **Multiplayer**. Use the same build on both PCs. Menu sessions arm automatically. The manual CLI instructions below use F8 and the manual installation changes the Steam game folder.
 
 **Experimental. Use a disposable checkpoint on each PC.** Each player runs their own copy of Expedition 33. Both games can autosave and their progress can diverge. NativeCoop never transfers saves.
 

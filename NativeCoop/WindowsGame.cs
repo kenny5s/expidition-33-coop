@@ -8,7 +8,13 @@ namespace NativeCoop;
 
 // Both games must use the same device order, including at the character assignment screen.
 // Host P1 is physical and P2 virtual. Guest P1 is virtual and P2 physical.
-internal sealed class WindowsGame : IGame, IDisposable
+internal interface IPlayer : IGame, IDisposable
+{
+    bool Ready { get; }
+    bool PadActive { get; }
+}
+
+internal sealed class WindowsGame : IPlayer
 {
     [DllImport("xinput1_4.dll")]
     static extern uint XInputGetState(uint index, out InputState state);
@@ -36,6 +42,12 @@ internal sealed class WindowsGame : IGame, IDisposable
     long nextRead;
     PadState last;
     internal bool P2AlreadyConnected { get; }
+    internal static bool Connected(uint index) => XInputGetState(index, out _) == 0;
+    public bool Ready => Connected(physical) && Connected(virtualSlot);
+    public bool PadActive => XInputGetState(physical, out var raw) == 0 &&
+        (raw.Buttons != 0 || raw.LT > 40 || raw.RT > 40 ||
+        Math.Abs((int)raw.LX) > 9000 || Math.Abs((int)raw.LY) > 9000 ||
+        Math.Abs((int)raw.RX) > 9000 || Math.Abs((int)raw.RY) > 9000);
 
     // After a previous guest exits, the physical pad can remain in P2 with P1 free.
     internal static bool CanStart(bool host, bool p1, bool p2) => host ? p1 && !p2 : !p1;

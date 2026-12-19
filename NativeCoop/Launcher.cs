@@ -1,0 +1,99 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace NativeCoop;
+
+internal static class Launcher
+{
+    static async Task Overlay(string action, string view)
+    {
+        var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var script = Path.Combine(AppContext.BaseDirectory, "Overlay.ps1");
+        var start = new ProcessStartInfo(shell)
+        {
+            UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = AppContext.BaseDirectory, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
+                     "-File", script, action, "-View", view })
+            start.ArgumentList.Add(arg);
+        if (action == "Prepare")
+        {
+            // The static role is used only by the legacy command line.
+            start.ArgumentList.Add("-Role");
+            start.ArgumentList.Add("join");
+        }
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start Overlay.ps1");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Console.Write(await output);
+        if (process.ExitCode != 0) throw new InvalidOperationException($"{action} failed. {await error}");
+    }
+
+    static void CheckScripts(string folder)
+    {
+        foreach (var script in new[] { "main.lua", "sync.lua", "probe.lua", "menu.lua" })
+        {
+            string source = Path.Combine(AppContext.BaseDirectory, "Bridge", script);
+            string target = Path.Combine(folder, "Scripts", script);
+            if (!File.Exists(target) || !File.ReadAllBytes(source).SequenceEqual(File.ReadAllBytes(target)))
+                throw new InvalidDataException("Old bridge. Prepare Play in a fresh package folder. Keep your old folder until unmounted.");
+        }
+    }
+
+    public static async Task Run(string? path, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The Steam launcher requires Windows.");
+        var view = Path.GetFullPath(path ?? Path.Combine(AppContext.BaseDirectory, "Play"));
+        using var instance = new Semaphore(1, 1, @"Local\NativeCoop-Launcher");
+        if (!instance.WaitOne(0)) throw new InvalidOperationException("A launcher is already open.");
+        try
+        {
+            if (!Directory.Exists(view) && path == null) await Overlay("Prepare", view);
+            var marker = Path.Combine(view, "NativeCoop.view.json");
+            if (!File.Exists(marker)) throw new InvalidDataException("Expected a private Play folder. See START-HERE.md.");
+            using var info = JsonDocument.Parse(File.ReadAllText(marker));
+            var root = info.RootElement;
+            var (bridge, build) = Bridge.FromGame(view, root.GetProperty("role").GetString() == "host");
+            CheckScripts(bridge.Folder);
+            string steam = root.GetProperty("game").GetString()!;
+            var mounted = Path.Combine(steam, "Sandfall", "Binaries", "Win64", "ue4ss",
+                $"NativeCoop-{root.GetProperty("id").GetString()}.view");
+            bool existing = File.Exists(mounted);
+            var mailbox = new MenuMailbox(bridge.Folder);
+            await Overlay("Mount", view);
+            try
+            {
+                await using var lobby = new Lobby(new LobbyDevices(bridge), build);
+                mailbox.Publish(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), lobby);
+                await Overlay("Launch", view);
+                using var game = Process.GetProcessesByName("SandFall-Win64-Shipping").Single();
+                Console.WriteLine("Select Singleplayer or Multiplayer in the game. Leave this window open.");
+                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(75));
+                while (!game.HasExited && await timer.WaitForNextTickAsync(ct))
+                {
+                    long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    if (mailbox.Read(now, lobby.Page) is string action) await lobby.Choose(action);
+                    await lobby.Advance();
+                    try { mailbox.Publish(now, lobby); }
+                    catch (IOException) { /* Lua reader briefly has the file open. */ }
+                }
+            }
+            finally
+            {
+                if (!existing)
+                {
+                    // Do not tear down a live game's view or a user's pre-existing mount.
+                    for (int i = 0; i < 20 && Process.GetProcessesByName("Expedition33_Steam").Length > 0 &&
+                        Process.GetProcessesByName("SandFall-Win64-Shipping").Length == 0; i++)
+                        await Task.Delay(500);
+                    if (Process.GetProcessesByName("SandFall-Win64-Shipping").Length == 0)
+                        await Overlay("Unmount", view);
+                    else Console.WriteLine("Game is open. After exit run Overlay.ps1 Unmount for " + view);
+                }
+            }
+        }
+        finally { instance.Release(); }
+    }
+}

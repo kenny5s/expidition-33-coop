@@ -67,6 +67,11 @@ foreach ($role in 'host','join') {
     & $script Prepare @params
     if ($role -eq 'host') {
         Test-HelperPolicy $script $view
+        $fromExe = Join-Path $Scratch 'Windows PowerShell launch'
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $script Prepare -Role join -Game $game -View $fromExe
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "$fromExe\$bin\ue4ss\Mods\NativeCoop\Scripts\menu.lua")) {
+            throw 'Standalone Windows PowerShell launch failed to find the bundled loader or menu.'
+        }
         $fixture = (New-Item -ItemType Directory -Path "$Scratch\helper tests").FullName
         Copy-Item -LiteralPath $script,"$package\BindAssets.ps1" -Destination $fixture
         $copy = "$fixture\Overlay.ps1"

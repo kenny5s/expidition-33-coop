@@ -1,0 +1,200 @@
+-- Buttons live in the title screen's own vertical box. No process outside
+-- the game draws this UI. Only a fresh local launcher can receive actions.
+local Menu = {}
+local pages = {
+    home={{"Singleplayer","single"},{"Multiplayer","multi"}},
+    single={{"Back","back"}},
+    main={{"Host","host"},{"Join","join"},{"Controllers","controllers"},{"Back","back"}},
+    pads={{"Host Pad","p1"},{"Guest Pad","p2"},{"Back","back"}},
+    p1={{"Open Lobby","open"},{"Check Pad","test"},{"Back","back"}},
+    p2={{"Paste Invite","paste"},{"Check Pad","test"},{"Back","back"}},
+    listen={{"Copy Invite","copy"},{"Check Pad","test"},{"Close Lobby","back"}},
+    dial={{"Cancel","back"}},
+    paired={{"Disconnect","back"}}
+}
+local active, view, hooked, pressed, lastPage
+local function valid(o) return o and o:IsValid() end
+
+function Menu.read(folder)
+    local f=io.open(folder.."lobby.txt","rb")
+    if f then
+        local line=f:read(256) or ""
+        f:close()
+        local time,id,ack,page,role,note=line:match("^(%d+) (%x+) (%d+) (%w+) (%l+) ([^\r\n]+)\n$")
+        if time and #id==32 and pages[page] and (role=="host" or role=="join" or role=="idle")
+            and (page~="paired" or role~="idle") and math.abs(os.time()-tonumber(time))<=2 then
+            active={time=tonumber(time),id=id,ack=tonumber(ack),page=page,role=role,note=note,folder=folder}
+        end
+    end
+    if active and math.abs(os.time()-active.time)>2 then active=nil end
+    return active
+end
+
+local function send(action)
+    if not active or math.abs(os.time()-active.time)>2 then return end
+    local f=io.open(active.folder.."choice.txt","wb")
+    if f then
+        f:write(os.time()," ",active.id," ",active.ack+1," ",active.page," ",action,"\n")
+        f:close()
+    end
+end
+
+function Menu.reset()
+    view,pressed,lastPage=nil,nil,nil
+end
+
+local function bind(template)
+    if hooked then return end
+    local path=template:GetClass():GetFullName():match("^%S+ (.+)")
+    -- CommonUI delivers both mouse and gamepad through these Blueprint events.
+    -- Match the exact instance. Never consume or replace the game's own events.
+    RegisterHook(path..":BP_OnPressed",function(context)
+        if not view or not active then return end
+        local item=view.buttons[context:get():GetAddress()]
+        pressed=item and {item=item,page=active.page,ack=active.ack} or nil
+    end)
+    RegisterHook(path..":BP_OnReleased",function(context)
+        local down=pressed
+        pressed=nil
+        if not view or not active or not down or down.page~=active.page or down.ack~=active.ack then return end
+        local button=context:get()
+        local item=view.buttons[button:GetAddress()]
+        if item and item==down.item and item.action and valid(item.button) and (button:IsHovered() or button:HasAnyUserFocus()) then
+            send(item.action)
+        end
+    end)
+    hooked=true
+end
+
+local function create(kind,tree)
+    return StaticConstructObject(StaticFindObject("/Script/UMG."..kind),tree,0,0,0,nil,false,false,nil)
+end
+
+local function label(parent)
+    local root=parent.WidgetTree.RootWidget
+    local text=create("TextBlock",parent.WidgetTree)
+    text:SetVisibility(3) -- HitTestInvisible
+    text:SetShadowOffset({X=1.5,Y=1.5})
+    text:SetShadowColorAndOpacity({R=0,G=0,B=0,A=1})
+    if root:IsA(StaticFindObject("/Script/UMG.Overlay")) then
+        local slot=root:AddChildToOverlay(text)
+        slot:SetHorizontalAlignment(3)
+        slot:SetVerticalAlignment(1)
+        slot:SetPadding({Left=0,Top=32,Right=40,Bottom=0})
+    elseif root:IsA(StaticFindObject("/Script/UMG.CanvasPanel")) then
+        local slot=root:AddChildToCanvas(text)
+        slot:SetAutoSize(true)
+        slot:SetAnchors({Minimum={X=1,Y=0},Maximum={X=1,Y=0}})
+        slot:SetAlignment({X=1,Y=0})
+        slot:SetPosition({X=-40,Y=32})
+        slot:SetZOrder(100)
+    else return nil end
+    return text
+end
+
+local function build(lib,world,pc,owner)
+    local title=owner.TitleScreen
+    local box=title.ButtonsBox
+    local b,t=title.SettingsButton,title.SettingsText
+    if not valid(box) or not valid(b) or not valid(t) or box:GetChildrenCount()~=4 then return end
+    bind(b)
+    local ui={owner=owner,buttons={},rows={},box=box}
+    for i=1,4 do
+        local btn=lib:Create(world,b:GetClass(),pc)
+        local heading=lib:Create(world,t:GetClass(),pc)
+        heading.FirstLetterStyle=t.FirstLetterStyle
+        heading.HeadingStyle=t.HeadingStyle
+        heading.IsUpper=t.IsUpper
+        heading.ContentText=FText(pages.main[i][1])
+        btn.HideBackgroundWhenNotFocused=true
+        local panel=create("Overlay",btn.WidgetTree)
+        local slot=panel:AddChildToOverlay(heading)
+        slot:SetHorizontalAlignment(2)
+        slot:SetVerticalAlignment(2)
+        btn.ButtonContent:AddChild(panel)
+        local item={button=btn,heading=heading}
+        ui.buttons[btn:GetAddress()]=item
+        ui.rows[i]=item
+    end
+    -- Preserve the original, already bound Settings and Quit instances.
+    local settings,quit=title.SettingsButton,title.QuitButton
+    if box:GetChildAt(2):GetAddress()~=settings:GetAddress() or box:GetChildAt(3):GetAddress()~=quit:GetAddress() then return end
+    local function append(btn)
+        local slot=box:AddChildToVerticalBox(btn)
+        slot:SetPadding({Left=0,Top=10,Right=0,Bottom=0})
+    end
+    box:RemoveChild(quit)
+    box:RemoveChild(settings)
+    for _,item in ipairs(ui.rows) do append(item.button) end
+    append(settings)
+    append(quit)
+    ui.stock={title.ContinueButton,title.NewGameButton,settings,quit}
+    ui.visibility={}
+    for i,button in ipairs(ui.stock) do ui.visibility[i]=button:GetVisibility() end
+    ui.text=label(owner)
+    print("[NativeCoop] title entries added to ButtonsBox\n")
+    return ui
+end
+
+local function attach(world,pc,title)
+    local lib=StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+    if title then
+        for _,o in ipairs(FindAllOf("WBP_MM_MainMenu_C") or {}) do
+            if valid(o) and valid(o.TitleScreen) and o:GetWorld():GetAddress()==world:GetAddress() then
+                return build(lib,world,pc,o)
+            end
+        end
+    else
+        local widgets={}
+        lib:GetAllWidgetsOfClass(world,widgets,StaticFindObject("/Script/UMG.UserWidget"),true)
+        for _,entry in ipairs(widgets) do
+            local o=entry:get()
+            if valid(o) and o:IsVisible() and valid(o.WidgetTree) and valid(o.WidgetTree.RootWidget) then
+                local class=o:GetClass():GetFName():ToString():lower()
+                if class:find("hud") or class:find("interface") or class:find("ingame") then
+                    local text=label(o)
+                    if text then return {owner=o,text=text,buttons={}} end
+                end
+            end
+        end
+    end
+end
+
+function Menu.draw(world,pc,title,tick)
+    if view and not valid(view.owner) then Menu.reset() end
+    if not view and active and (title or active.page=="paired") and tick%20==0 then
+        view=attach(world,pc,title)
+    end
+    if not view then return end
+    local page=active and active.page or "offline"
+    if view.rows and lastPage~=page then
+        local items=pages[page] or {}
+        for i,button in ipairs(view.stock) do
+            local show=page=="offline" or (page=="single" and i<=2) or (page=="home" and i>=3)
+                or (page=="paired" and i==1)
+            button:SetVisibility(show and view.visibility[i] or 1)
+        end
+        for i,item in ipairs(view.rows) do
+            local row=items[i]
+            item.action=row and row[2]
+            if row then
+                item.heading.ContentText=FText(row[1])
+                item.heading:UpdateText()
+            end
+            item.button:SetVisibility(row and 0 or 1)
+        end
+        if page~="offline" then
+            local first=page=="single" and view.stock[1] or view.rows[1].button
+            if not first:IsVisible() or not first:GetIsEnabled() then first=view.stock[2] end
+            if view.box:IsVisible() then first:SetUserFocus(pc) end
+        end
+        lastPage=page
+    end
+    local note=active and active.note or ""
+    if note=="-" then note="" end
+    if valid(view.text) and note~=view.note then
+        view.text:SetText(FText(note))
+        view.note=note
+    end
+end
+return Menu

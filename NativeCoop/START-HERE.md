@@ -1,6 +1,20 @@
 # NativeCoop for Steam
 
-Use this guide for the **NativeCoop overlay ZIP**. [Host a game](#host-a-game) as P1 or [join a game](#join-a-game) as P2. Both players [start and finish together](#play-together).
+Use this guide for the **NativeCoop overlay ZIP**. Start with the [in-game menu](#in-game-menu). Both PCs need this build. Older packages use a different bridge.
+
+## In-game menu
+
+1. Check [the prerequisites](#before-you-start). Finish any Steam updates, close the game and unmount any previous view. Extract the trusted ZIP into a new private folder outside Steam. Keep the files together.
+2. With Steam running, double-click **NativeCoop.exe** as an ordinary user. It looks for Expedition 33 in your Steam libraries, prepares a private `Play` folder on first use, mounts it and launches through Steam. Approve the Windows prompt for the mount. Keep the launcher open. If the original co-op files are stored separately, run the [Prepare step](#host-a-game) with `-ModSource` before launching. One prepared folder works for either menu role.
+3. After **Press Any Button**, choose **Singleplayer** for the original Continue and New Game options or **Multiplayer** for Host, Join and Controllers. Settings and Quit remain on the first screen. Singleplayer leaves the local mods loaded and opens no co-op connection.
+4. For multiplayer, connect both PCs to Tailscale. **Controllers** shows which slots are occupied. Choose Host Pad or Guest Pad to reserve the other slot. **Check Pad** watches for input for six seconds. Use one physical controller per PC. Back releases the reservation.
+   - **Host** connects only P1, selects **Host → Open Lobby → Copy Invite** and sends the clipboard contents privately to the guest. Allow inbound TCP 3334 for this executable on Tailscale. A firewall rule tied to an older install path will not follow the new copy.
+   - **Guest** disconnects their controller before choosing **Join**. Wait for virtual P1, then connect as P2. A controller still in P2 can stay connected. Copy the full private invite, then choose **Paste Invite**. If needed use the mouse for setup. Only this action reads the clipboard.
+5. Once paired, the menu shows round-trip latency in milliseconds. Choose **Continue** on each PC and manually select matching **disposable** checkpoints. Both games can autosave. This build does not isolate Steam Cloud, copy the host save or drive the other player's menus. Leave normal slots alone. Input and corrections start automatically when both games are focused and the contexts match. No F8 is required in menu mode.
+6. Pausing or reloading suspends input. If the host reloads, load the same checkpoint on the guest too. A differing load count, party, combat phase or large position gap keeps the link paused. If the counts stay different, return to the title and start a fresh lobby. The in-game latency label needs a compatible HUD and may be absent.
+7. Quit the game normally. Allow the launcher to unmount a view it mounted. If the view was already mounted or the launcher was closed early, follow [Finish every session](#finish-every-session). Keep Steam updates and verification off while mounted.
+
+The remaining host and guest commands describe the **manual CLI** path. It has fixed roles and uses F8. Use one launch method per session.
 
 ## Before you start
 
@@ -77,7 +91,7 @@ $Game = 'D:\SteamLibrary\steamapps\common\Expedition 33'
 
 ## Finish every session
 
-Both players press **F8** again, quit the game normally, then press **Ctrl+C** in the companion. Run the following in your package folder and approve the Windows prompt.
+For menu sessions, quit normally and wait for the launcher to finish. For manual CLI sessions, both players press **F8** again, quit normally, then press **Ctrl+C** in the companion. If the view is still mounted, run the following in your package folder and approve the Windows prompt.
 
 ```powershell
 .\Overlay.ps1 Unmount
@@ -85,7 +99,7 @@ Both players press **F8** again, quit the game normally, then press **Ctrl+C** i
 
 Windows redirects three paths system-wide while mounted. The private `ue4ss` folder receives logs and bridge files. The private `dwmapi.dll` and `Sandfall\Content\Paks\~mods` are read-only through Steam. The original loader and other mods in `~mods` are temporarily hidden. Saves, settings and Steam Cloud remain shared.
 
-**Unmount before updating or verifying Steam files, changing mods, switching roles, moving the folder or returning to normal play.** Closing the console alone leaves the links active. If unmount fails, close the game and retry. Restart Windows to clear any remaining links.
+**Unmount before updating or verifying Steam files, changing mods, switching manual CLI folders, moving the folder or returning to normal play.** Closing the console alone leaves the links active. If unmount fails, close the game and retry. Restart Windows to clear any remaining links.
 
 ## If Mount fails
 

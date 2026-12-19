@@ -42,6 +42,30 @@ Check(predictor.Ahead(World(100), 200, 400).Position![0] == 175, "bound predicti
 Check(predictor.Ahead(World(500), 250, 40).Position![0] == 500, "do not extrapolate teleports");
 var p1 = new PadState(0x1000, 1, 2, 13, -30, short.MinValue, short.MaxValue);
 var p2 = new PadState(0x0010, 60, 20, -120, 50, 1, -1);
+var menu = State.Parse("Lumiere M pause");
+var loading = State.Parse("Lumiere@1 M loading");
+var firstLoad = State.Parse(World(20).Text.Replace("Lumiere", "Lumiere@1"));
+var secondLoad = State.Parse(World(20).Text.Replace("Lumiere", "Lumiere@2"));
+Check(!menu.Matches(menu) && !menu.Matches(World(20)) && !loading.Matches(loading),
+    "paused and loading frames never relay controls, even with both menus open");
+Check(!firstLoad.Matches(secondLoad) && firstLoad.Difference(secondLoad).Contains("different loads"),
+    "a second load at the same location is distinct from the first");
+Bad(() => State.Parse("Lumiere@0 M pause"), "reject zero load number");
+Bad(() => State.Parse("Lumiere@1@2 M loading"), "reject multiple load numbers");
+Bad(() => State.Parse("Lumiere M select"), "reject remote menu commands");
+var loadingGame = new Fake(firstLoad, default);
+var loadLog = new List<string>();
+var loadSession = new Session(false, loadingGame, loadLog.Add);
+loadSession.Step(2000, new(100, 1960, p1, firstLoad));
+loadSession.Step(2050, new(150, 2010, p1, menu));
+Check(loadingGame.Output == default && loadingGame.Update == null && loadLog.Last().Contains("other game paused"),
+    "host pause immediately releases the guest virtual pad and stops corrections");
+loadSession.Step(2100, new(200, 2060, p1, secondLoad));
+Check(loadingGame.Output == default && loadingGame.Update == null && loadLog.Last().Contains("different loads"),
+    "missed transient menu does not allow a correction into the previous load");
+loadingGame.Scene = secondLoad;
+loadSession.Step(2150, new(250, 2110, p1, secondLoad));
+Check(loadingGame.Output == p1 && loadingGame.Update == secondLoad, "live play resumes after both PCs catch up");
 var travel = new MovementTiming();
 travel.Record(4960, new(90000, 4870, default, World(0)));
 travel.Record(5190, new(90050, 4880, default, World(25)));
@@ -250,6 +274,7 @@ foreach (var role in new[] { "host", "join" })
     var vm = new Script();
     string dir = AppContext.BaseDirectory;
     vm.Globals["role"] = role;
+    vm.Globals["menu"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "menu.lua")));
     vm.Globals["sync"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "sync.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "main.lua")));
@@ -339,7 +364,76 @@ foreach (var role in new[] { "host", "join" })
         assert(not pawn.location)
         """);
     Check(true, $"{role} drops exploration mail older than two bridge ticks");
+    vm.DoString("""
+        paused=true
+        tick()
+        assert(line:find('Lumiere M pause') and not pawn.location)
+        paused=false
+        beforeLoad()
+        assert(line:find('Lumiere@1 M loading'))
+        tick()
+        afterLoad()
+        tick()
+        assert(line:find('Lumiere@1 W'))
+        beforeLoad()
+        afterLoad()
+        tick()
+        local ack=line:match('^(%d+)')
+        target="1000 "..ack.." Lumiere@1 W Verso_C.Verso 200 1 1 0 20 0 0 46\n"
+        tick()
+        assert(line:find('Lumiere@2 W') and not pawn.location)
+        """);
+    Check(Snapshot().Context.StartsWith("Lumiere@2 W"), $"{role} same-map reload rejects first-load corrections");
+    vm.DoString("""
+        keys[8]()
+        beforeLoad()
+        afterLoad()
+        keys[8]()
+        tick()
+        assert(line:find('Lumiere W'))
+        """);
+    Check(Snapshot().Context.StartsWith("Lumiere W"), $"{role} explicit F8 re-arm resets the load count");
+    vm.DoString("""
+        keys[8]()
+        local function status(t,page,r)
+            lobby=t.." 0123456789abcdef0123456789abcdef 1 "..page.." "..r.." Ready\n"
+            tick()
+            tick()
+        end
+        function StaticFindObject() return {GetAllWidgetsOfClass=function() end} end
+        status(1000,"home","idle")
+        for _,page in ipairs({"single","main","pads","p1","p2","listen","dial"}) do
+            status(1000,page,role)
+            assert(menu.read("").page==page)
+        end
+        keys[8]()
+        status(1000,"paired",role)
+        assert(line:find("Lumiere W"))
+        beforeLoad()
+        afterLoad()
+        tick()
+        assert(line:find("Lumiere@1 W"))
+        status(1000,"main","idle")
+        assert(line:find(" idle "))
+        status(1000,"paired",role)
+        assert(line:find("Lumiere W"))
+        os.time=function() return 1004 end
+        tick()
+        tick()
+        assert(line:find(" idle "))
+        """);
+    Check(true, $"{role} menu arms on pairing, resets on exit and fails closed after launcher loss");
 }
+
+var mailbox = new MenuMailbox(scratch);
+string choice = $"1000 {mailbox.Id} 1 home multi\n";
+Check(mailbox.Accept(1003, "home", choice) == null &&
+      mailbox.Accept(1000, "home", choice.Replace("multi", "paste")) == null &&
+      mailbox.Accept(1000, "home", choice.TrimEnd()) == null &&
+      mailbox.Accept(1000, "home", choice.Replace(mailbox.Id, "wrong")) == null,
+      "ignore stale, incomplete, invalid-page and wrong-launcher menu actions");
+Check(mailbox.Accept(1000, "home", choice) == "multi" && mailbox.Accept(1000, "home", choice) == null,
+    "process a local menu action exactly once");
 
 Check(WindowsGame.CanStart(false, false, true) && WindowsGame.CanStart(false, false, false)
     && !WindowsGame.CanStart(false, true, false) && !WindowsGame.CanStart(false, true, true),
@@ -415,10 +509,68 @@ await Until(() => h.Output == default && g.Output == default && g.Update == null
 end.Cancel();
 try { await Task.WhenAll(hostRun, joinRun); } catch (OperationCanceledException) { }
 Check(h.Output == default && g.Output == default, "shutdown resets both controllers");
+var hd = new TestDevices(p1);
+var gd = new TestDevices(p2);
+await using (var hostMenu = new Lobby(hd, build))
+await using (var guestMenu = new Lobby(gd, build))
+{
+    await hostMenu.Choose("single");
+    await hostMenu.Choose("paste");
+    Check(hostMenu.Page == "single" && hd.Player == null && hd.Invite == null, "singleplayer cannot start a link or reserve pads");
+    await hostMenu.Choose("back");
+    await hostMenu.Choose("multi");
+    await hostMenu.Choose("controllers");
+    await hostMenu.Choose("p1");
+    await guestMenu.Choose("multi");
+    await guestMenu.Choose("join");
+    Check(hostMenu.Page == "p1" && guestMenu.Page == "p2" && gd.Invite == null, "host and join reserve pads without reading the clipboard");
+    await hostMenu.Choose("open");
+    await hostMenu.Choose("copy");
+    gd.Invite = hd.Invite;
+    await guestMenu.Choose("paste");
+    while (hostMenu.Page != "paired" || guestMenu.Page != "paired")
+    {
+        await hostMenu.Advance();
+        await guestMenu.Advance();
+        await Task.Delay(10, ct);
+    }
+    await Until(() => hostMenu.Note.Contains("ms RTT") && guestMenu.Note.Contains("ms RTT"),
+        "both peers report lobby latency before gameplay");
+    Check(!hostMenu.Note.Contains("e33-") && hd.Player!.Output == default && gd.Player!.Output == default,
+        "idle lobby shows no invite or controller input");
+    hd.Player!.Scene = firstLoad;
+    gd.Player!.Scene = firstLoad;
+    await Until(() => hd.Player.Output == p2 && gd.Player.Output == p1 && guestMenu.Note.StartsWith("Live"),
+        "menu pair begins play when loads match");
+    hd.Player.Scene = secondLoad;
+    await Until(() => hd.Player.Output == default && gd.Player.Output == default && guestMenu.Note.StartsWith("Paused"),
+        "host reload blocks guest input even on the same map");
+    gd.Player.Scene = secondLoad;
+    await Until(() => hd.Player.Output == p2 && gd.Player.Output == p1, "matching second load resumes without F8");
+    await guestMenu.Choose("back");
+    await hostMenu.Choose("back");
+    Check(gd.Player.Disposed && hd.Player.Disposed && hd.Player.Output == default && hostMenu.Page == "main",
+        "disconnect releases both virtual pads and returns to multiplayer");
+}
 Console.WriteLine($"Passed {count} checks.");
 
-sealed class Fake(State state, PadState pad) : IGame
+sealed class TestDevices(PadState pad) : ILobbyDevices
 {
+    public Fake? Player;
+    public Invite? Invite;
+    public IPlayer Reserve(bool host) => Player = new(null, pad);
+    public string Pads => "Ready";
+    public IPEndPoint Bind() => new(IPAddress.Loopback, 0);
+    public void Copy(Invite invitation) => Invite = invitation;
+    public Invite Paste() => Invite ?? throw new FormatException();
+}
+
+sealed class Fake(State? state, PadState pad) : IPlayer
+{
+    public bool Ready => true;
+    public bool PadActive => false;
+    public bool Disposed;
+    public void Dispose() => Disposed = true;
     public volatile State? Scene = state;
     sealed record Result(PadState Pad, State? Correction);
     volatile Result last = new(default, null);

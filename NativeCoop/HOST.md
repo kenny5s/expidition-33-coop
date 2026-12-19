@@ -1,6 +1,6 @@
 # NativeCoop host · player 1
 
-**Have `Overlay.ps1`?** Follow [Host a game with the overlay ZIP](START-HERE.md#host-a-game), including the Tailscale commands. The manual steps below install the loader in Steam.
+**Have `Overlay.ps1`?** Use the [in-game menu](START-HERE.md#in-game-menu) and choose Multiplayer → Host. The manual steps below install the loader in Steam.
 
 You run the server and supply the reference state for one guest. Each PC runs the game and the original local co-op mod. **Use matching disposable saves.** Both games can autosave.
 

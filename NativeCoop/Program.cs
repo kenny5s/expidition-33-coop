@@ -3,9 +3,11 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using NativeCoop;
 
-if (args.Length == 0 || args.Contains("--help"))
+if (args.Contains("--help"))
 {
     Console.WriteLine("""
+        NativeCoop                         Launch Steam with the in-game multiplayer menu
+        NativeCoop play [private Play folder]
         NativeCoop host <game folder> [private IPv4] [port]
         NativeCoop join <game folder>
         NativeCoop check <game folder> host|join
@@ -25,6 +27,11 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 var ct = stop.Token;
 try
 {
+    if (args is [] or ["play"] or ["play", _])
+    {
+        await Launcher.Run(args.Length == 2 ? args[1] : null, ct);
+        return 0;
+    }
     if (args is ["observe", _] or ["observe", _, _])
     {
         int seconds = args.Length == 3 ? int.Parse(args[2]) : 0;
@@ -126,5 +133,10 @@ catch (OperationCanceledException) when (ct.IsCancellationRequested) { return 0;
 catch (Exception e)
 {
     Console.Error.WriteLine(e.GetBaseException().Message);
+    if (args.Length == 0 && !Console.IsInputRedirected)
+    {
+        Console.Error.WriteLine("See START-HERE.md. Press Enter to close.");
+        Console.ReadLine();
+    }
     return 1;
 }

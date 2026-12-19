@@ -2,6 +2,8 @@
 Key = {F8=8,F9=9}
 keys = {}
 function RegisterKeyBind(k, cb) keys[k]=cb end
+function RegisterLoadMapPreHook(cb) beforeLoad=cb end
+function RegisterLoadMapPostHook(cb) afterLoad=cb end
 function ExecuteInGameThread(cb) cb() end
 function LoopAsync(ms, cb) assert(ms==50) poll=cb end
 function print(s) message=s end
@@ -52,19 +54,26 @@ stats.CharacterHardcodedName=fname("Lune")
 function FindAllOf(class) assert(class=="BP_jRPG_Character_Battle_Base_C") return {actor} end
 
 function require(k)
+    if k=="menu" then return menu end
     if k=="sync" then return sync end
     if k=="probe" then return function() end end
     if k=="bridge_config" then return {role=role,folder=""} end
     assert(k=="UEHelpers")
     return {GetGameInstance=function() return gi end,
-        GetGameplayStatics=function() return {GetPlayerController=function() return pc end} end}
+        GetGameplayStatics=function() return {GetPlayerController=function() return pc end,
+            IsGamePaused=function(_,level) assert(level==world) return paused==true end} end}
 end
 -- In-memory bridge. No file or OS access from the script under test.
 os={time=function() return 1000 end}
 io={open=function(path,mode)
     if mode=="wb" then
+        if path=="choice.txt" then return {write=function(_,...) choice=table.concat({...}) end,close=function() end} end
         assert(path=="state.txt")
         return {write=function(_,...) line=table.concat({...}) end,close=function() end}
+    end
+    if path=="lobby.txt" then
+        if lobby then return {read=function() return lobby end,close=function() end} end
+        return
     end
     assert(path=="target.txt" and role=="join")
     if target then return {read=function() return target end,close=function() end} end

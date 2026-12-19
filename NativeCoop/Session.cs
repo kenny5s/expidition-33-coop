@@ -102,7 +102,9 @@ internal sealed class Prediction
     }
 }
 
-internal sealed class Session(bool host, IGame game, Action<string> log)
+internal sealed record LinkStatus(string Phase, long? RoundTripMs);
+
+internal sealed class Session(bool host, IGame game, Action<string> log, Action<LinkStatus>? monitor = null)
 {
     readonly bool compare = game is ComparisonGame;
     readonly Lock gate = new();
@@ -141,12 +143,26 @@ internal sealed class Session(bool host, IGame game, Action<string> log)
             else if (remote.State == null) reason = "Peer in standby";
             else
             {
-                sampling = !compare;
+                sampling = !compare && !local.State.Paused && !remote.State.Paused;
                 if (sampling) input = combat.Sample(now, local.State, remote.State, remote.Pad);
                 synchronized = local.State.Matches(remote.State);
                 reason = synchronized ? "Live" : "Paused. " + local.State.Difference(remote.State);
             }
 
+            if (monitor != null && (incoming != null || reason != status))
+            {
+                var phase = reason switch
+                {
+                    "Live" => "live",
+                    "Link stalled" => "stalled",
+                    "Waiting for peer" => "waiting",
+                    _ when local.State == null => "standby",
+                    _ when remote?.State == null => "peer",
+                    _ when local.State.Paused || remote.State.Paused => "paused",
+                    _ => "mismatch"
+                };
+                monitor(new(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null));
+            }
             if (synchronized && !compare)
             {
                 var peer = remote!;
@@ -209,7 +225,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log)
                     long now = Environment.TickCount64;
                     if (now - (received == 0 ? start : received) > 8000) throw new TimeoutException("Peer timed out");
                     Step(now);
-                    frame = new(now, remote?.Tick ?? 0, local.State == null ? default : local.Pad, local.State);
+                    frame = new(now, remote?.Tick ?? 0, local.State is { Paused: false } ? local.Pad : default, local.State);
                 }
                 if (last != null && (frame.Tick == last.Tick || (frame.Tick - last.Tick < 40 &&
                     frame.Pad == last.Pad && frame.State?.Text == last.State?.Text))) continue;

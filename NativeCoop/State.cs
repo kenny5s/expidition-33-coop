@@ -11,6 +11,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public const int MaxSize = 4096;
     public sealed record BattleAction(string Phase, string Owner, string Skill, int Effect);
     public BattleAction? Action { get; private init; }
+    public bool Paused { get; private init; }
 
     static bool Name(string s) => s.Length is > 0 and <= 160 &&
         s.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
@@ -19,7 +20,15 @@ internal sealed record State(string Text, string Context, double[]? Position)
     {
         if (text.Length > MaxSize) throw new InvalidDataException("Oversize state");
         string[] f = text.Split(' ');
-        if (f.Length < 3 || !Name(f[0])) throw new InvalidDataException("Bad map");
+        if (f.Length < 3) throw new InvalidDataException("Bad map");
+        // A load can recreate the same map and party at nearly the same coordinates.
+        // Include the load number in the context used for every match and correction.
+        var map = f[0].Split('@');
+        if (!Name(map[0]) || map.Length > 2 || (map.Length == 2 &&
+            (!int.TryParse(map[1], NumberStyles.None, CultureInfo.InvariantCulture, out int epoch)
+            || epoch <= 0 || map[1][0] == '0'))) throw new InvalidDataException("Bad map or load number");
+        if (f[1] == "M" && f.Length == 3 && f[2] is "pause" or "loading")
+            return new(text, text, null) { Paused = true };
         if (f[1] == "W" && f.Length == 11 && Name(f[2]))
         {
             var pos = new double[3];
@@ -66,7 +75,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
 
     public bool Matches(State? other)
     {
-        if (Context != other?.Context || Action != other.Action || Action?.Phase == "wait") return false;
+        if (Paused || Context != other?.Context || Action != other.Action || Action?.Phase == "wait") return false;
         if (Position is not { } a) return true;
         var b = other.Position!;
         double dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
@@ -77,6 +86,15 @@ internal sealed record State(string Text, string Context, double[]? Position)
     {
         var a = Context.Split(' ');
         var b = other.Context.Split(' ');
+        if (Paused || other.Paused)
+        {
+            if (a[2] == "loading" && Paused || b[2] == "loading" && other.Paused)
+                return "loading a level. Wait for both games";
+            if (Paused && other.Paused) return "both games paused. Choose matching checkpoints locally";
+            return Paused ? "local game paused" : "other game paused. Menus are controlled locally";
+        }
+        if (a[0].Split('@').ElementAtOrDefault(1) != b[0].Split('@').ElementAtOrDefault(1))
+            return $"different loads ({a[0]} / {b[0]}). Load the same checkpoint on both PCs, then re-arm F8 on both";
         if (a[0] != b[0]) return $"different maps ({a[0]} / {b[0]})";
         if (a[1] != b[1]) return "one PC is in battle";
         if (Position != null) return a[2] != b[2] ? "different exploration leaders" : "players over 25 m apart";
@@ -100,6 +118,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
 
 internal sealed class Bridge(string directory)
 {
+    internal string Folder => directory;
     long lastTick, lastSeen, applied;
     State? latest;
     string? invalid;
@@ -115,6 +134,7 @@ internal sealed class Bridge(string directory)
         if (pause != null) return "Bridge paused. " + pause;
         if (idle) return "Standby. Load a checkpoint and press F8. Check UE4SS.log if already armed.";
         if (latest == null) return "Waiting for the next game frame.";
+        if (latest.Paused) return $"Input suspended. {latest.Context}";
         if (latest.Action is not { } a) return "Exploration  " + latest.Context;
         return $"Battle  {latest.Context.Split(' ')[0]}  turn {latest.Context.Split(' ')[2]}  {a.Phase}  {a.Owner}  {a.Skill}  hit {a.Effect}";
     }
@@ -154,7 +174,8 @@ internal sealed class Bridge(string directory)
         }
         var paths = new List<string> { executable,
             Path.Combine(dir, "Scripts", "main.lua"), Path.Combine(dir, "Scripts", "sync.lua"),
-            Path.Combine(dir, "Scripts", "probe.lua"), Path.Combine(bin, "ue4ss", "UE4SS.dll") };
+            Path.Combine(dir, "Scripts", "probe.lua"), Path.Combine(dir, "Scripts", "menu.lua"),
+            Path.Combine(bin, "ue4ss", "UE4SS.dll") };
         foreach (var stem in new[] { "expedition33_coop_P", "expedition33_coop_rebinduibuttons_P" })
         {
             var files = Directory.GetFiles(mods, stem + ".*", SearchOption.AllDirectories);

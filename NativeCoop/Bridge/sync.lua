@@ -43,6 +43,7 @@ end
 
 function Sync.packet(frame)
     local head = frame.map .. " " .. frame.mode
+    if frame.mode == "M" then return head .. " " .. frame.reason end
     if frame.mode == "W" then
         local pos, rot, aim = frame.pos, frame.rot, frame.aim
         return string.format("%s %s %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f",

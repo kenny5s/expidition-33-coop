@@ -59,7 +59,9 @@ try {
         Copy-Item -LiteralPath "$source\$item" -Destination "$target\$item" -Recurse
     }
     Set-Content -LiteralPath "$target\Mods\mods.txt" -Value 'NativeCoop : 1' -Encoding ascii
-    Copy-Item -LiteralPath "$PSScriptRoot\Bridge\main.lua","$PSScriptRoot\Bridge\sync.lua","$PSScriptRoot\Bridge\probe.lua" -Destination $scripts
+    foreach ($script in 'main.lua','sync.lua','probe.lua','menu.lua') {
+        Copy-Item -LiteralPath "$PSScriptRoot\Bridge\$script" -Destination $scripts
+    }
     $config = "return {folder=[[$mod\]], role='$Role'}"
     [IO.File]::WriteAllText("$scripts\bridge_config.lua", $config)
     Set-Content -LiteralPath "$target\Mods\NativeCoop\role.txt" -Value $Role -Encoding ascii
@@ -68,7 +70,8 @@ try {
     # Enable the loader only after every script and configuration file is in place.
     [IO.Directory]::Move($target, $loader)
     [IO.File]::Move("$stage\unpacked\dwmapi.dll", $proxy)
-    Write-Output "Installed for $Role. F8 toggles sync after both players load the same checkpoint."
+    if ($View) { Write-Output 'Private bridge ready. Choose Host or Join under Multiplayer.' }
+    else { Write-Output "Installed for $Role. F8 toggles sync after both players load the same checkpoint." }
 } finally {
     if ([IO.Path]::GetDirectoryName($stage) -eq $bin -and [IO.Path]::GetFileName($stage) -match '^NativeCoop-stage-[a-f0-9]{32}$') {
         Remove-Item -LiteralPath $stage -Force -Recurse
