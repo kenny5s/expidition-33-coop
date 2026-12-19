@@ -136,7 +136,23 @@ internal sealed class Bridge(string directory)
         string mods = Path.Combine(sandfall, "Content", "Paks", "~mods");
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData("NativeCoop-v2"u8);
-        var paths = new List<string> { Path.Combine(bin, "SandFall-Win64-Shipping.exe"),
+        // The private view owns all bridge I/O. Only read the game binary from Steam.
+        string executable = Path.Combine(bin, "SandFall-Win64-Shipping.exe");
+        string marker = Path.Combine(game, "NativeCoop.view.json");
+        if (File.Exists(marker))
+        {
+            using var view = System.Text.Json.JsonDocument.Parse(File.ReadAllText(marker));
+            var root = view.RootElement;
+            string? source = root.GetProperty("game").GetString();
+            if (root.GetProperty("kind").GetString() != "NativeCoop-Steam-1" ||
+                !string.Equals(root.GetProperty("view").GetString(), Path.TrimEndingDirectorySeparator(Path.GetFullPath(game)),
+                    StringComparison.OrdinalIgnoreCase) ||
+                source is not [_, ':', '\\', ..] || !char.IsAsciiLetter(source[0]) ||
+                !File.Exists(Path.Combine(source, "Expedition33_Steam.exe")))
+                throw new InvalidDataException("Invalid private view. Prepare a fresh folder.");
+            executable = Path.Combine(source, "Sandfall", "Binaries", "Win64", "SandFall-Win64-Shipping.exe");
+        }
+        var paths = new List<string> { executable,
             Path.Combine(dir, "Scripts", "main.lua"), Path.Combine(dir, "Scripts", "sync.lua"),
             Path.Combine(dir, "Scripts", "probe.lua"), Path.Combine(bin, "ue4ss", "UE4SS.dll") };
         foreach (var stem in new[] { "expedition33_coop_P", "expedition33_coop_rebinduibuttons_P" })

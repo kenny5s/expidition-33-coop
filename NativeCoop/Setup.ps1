@@ -3,12 +3,22 @@ param(
     [Parameter(Mandatory)][string]$Game,
     [ValidateSet('host','join')][string]$Role,
     [string]$LoaderZip,
+    [string]$View,
     [switch]$Remove
 )
 $ErrorActionPreference = 'Stop'
 $bin = (Resolve-Path -LiteralPath (Join-Path $Game 'Sandfall\Binaries\Win64')).Path
 if (!(Test-Path -LiteralPath "$bin\SandFall-Win64-Shipping.exe")) { throw 'Wrong game folder' }
 if (Get-Process -Name SandFall-Win64-Shipping -ErrorAction SilentlyContinue) { throw 'Close the game first.' }
+if ($PSBoundParameters.ContainsKey('View')) {
+    if (!$View -or $Remove -or (Test-Path -LiteralPath $View)) { throw 'Expected a new private view folder.' }
+    if (![IO.Path]::IsPathRooted($View) -or !$Role -or !$LoaderZip -or
+        (Get-FileHash -LiteralPath $LoaderZip).Hash -ne '7d0bd7bd9f7a36a481664635b34e59b4f10cd7911d4fb515209a63995968f5f7') {
+        throw 'Use Overlay.ps1 Prepare with the bundled UE4SS archive.'
+    }
+    New-Item -ItemType Directory -Path $View | Out-Null
+    $bin = [IO.Directory]::CreateDirectory("$View\Sandfall\Binaries\Win64").FullName
+}
 $loader = "$bin\ue4ss"
 $proxy = "$bin\dwmapi.dll"
 $mod = "$loader\Mods\NativeCoop"

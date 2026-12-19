@@ -1,5 +1,7 @@
 # NativeCoop host · player 1
 
+**Overlay ZIP** users should follow [START-HERE.md](START-HERE.md) instead. This guide installs the loader in Steam.
+
 You run the server and supply the reference state for one guest. Each PC runs the game and the original local co-op mod. **Use matching disposable saves.** Both games can autosave.
 
 ## Install and check

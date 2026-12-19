@@ -1,0 +1,138 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory,Position=0)][ValidateSet('Prepare','Mount','Launch','Unmount')][string]$Action,
+    [string]$Game,
+    [ValidateSet('host','join')][string]$Role,
+    [string]$View = "$PSScriptRoot\Play",
+    [string]$ModSource,
+    [string]$LoaderZip = "$PSScriptRoot\ue.zip"
+)
+$ErrorActionPreference = 'Stop'
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Use an ordinary PowerShell window. Only BindAssets.ps1 needs elevation.'
+}
+if (Get-Process -Name SandFall-Win64-Shipping,Expedition33_Steam -ErrorAction SilentlyContinue) { throw 'Close the game first.' }
+$View = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($View).TrimEnd('\')
+$marker = "$View\NativeCoop.view.json"
+$paks = 'Sandfall\Content\Paks'
+$shipping = 'Sandfall\Binaries\Win64\SandFall-Win64-Shipping.exe'
+$launcher = 'Expedition33_Steam.exe'
+function Assert-OrdinaryPath([string]$Path) {
+    if ($Path -notmatch '^[a-z]:\\' -or $Path -match '[\[\]"]|[. ](\\|$)' -or [IO.Path]::GetFullPath($Path) -ne $Path) {
+        throw "Use a simple, absolute local path. Found $Path"
+    }
+    $item = Get-Item -LiteralPath $Path -Force
+    while ($item) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link $item" }
+        if ($item.PSIsContainer) { $item = $item.Parent } else { $item = $item.Directory }
+    }
+}
+
+function Get-ModFiles([string]$Folder) {
+    foreach ($item in Get-ChildItem -LiteralPath $Folder) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link $item" }
+        if ($item.PSIsContainer) { Get-ModFiles $item.FullName }
+        elseif ($item.Name -match '^expedition33_coop(_rebinduibuttons)?_P\.(pak|utoc|ucas)$') { $item }
+    }
+}
+
+if ($Action -eq 'Prepare') {
+    if (!$Game -or !$Role) { throw 'Prepare requires -Game and -Role host or join.' }
+    $Game = (Resolve-Path -LiteralPath $Game).ProviderPath.TrimEnd('\')
+    Assert-OrdinaryPath $Game
+    Assert-OrdinaryPath (Split-Path -Parent $View)
+    if ((Test-Path -LiteralPath $View) -or $View.StartsWith("$Game\",[StringComparison]::OrdinalIgnoreCase) -or
+        $View -match '[\[\]"]|[. ](\\|$)' -or $View.Substring(2).Contains(':')) {
+        throw 'Choose a new -View outside the Steam game folder. For an existing view use Mount.'
+    }
+    if (!$ModSource) { $ModSource = "$Game\$paks\~mods" }
+    if (!(Test-Path -LiteralPath $ModSource -PathType Container)) {
+        throw 'Supply -ModSource with the extracted original co-op mod folder. See START-HERE.md.'
+    }
+    $ModSource = (Resolve-Path -LiteralPath $ModSource).ProviderPath
+    Assert-OrdinaryPath $ModSource
+    $mods = @(Get-ModFiles $ModSource)
+    foreach ($stem in 'expedition33_coop_P','expedition33_coop_rebinduibuttons_P') {
+        if ($stem -like '*rebind*' -and !($mods | Where-Object BaseName -eq $stem)) { continue }
+        foreach ($ext in 'pak','ucas','utoc') {
+            if (@($mods | Where-Object Name -eq "$stem.$ext").Count -ne 1) {
+                throw "Expected one $stem.$ext. Supply -ModSource with one extracted copy of the co-op mod."
+            }
+        }
+    }
+    Assert-OrdinaryPath "$Game\$launcher"
+    Assert-OrdinaryPath "$Game\$shipping"
+    Assert-OrdinaryPath "$Game\$paks"
+    & "$PSScriptRoot\Setup.ps1" -Game $Game -View $View -Role $Role -LoaderZip $LoaderZip
+    [IO.Directory]::CreateDirectory("$View\$paks\~mods") | Out-Null
+    foreach ($file in $mods) { [IO.File]::Copy($file.FullName, "$View\$paks\~mods\$($file.Name)") }
+    $id = [guid]::NewGuid().ToString('N')
+    foreach ($rel in "$paks\~mods",'Sandfall\Binaries\Win64\ue4ss') {
+        [IO.File]::WriteAllText("$View\$rel\NativeCoop-$id.view", $id)
+    }
+    [ordered]@{kind='NativeCoop-Steam-1';view=$View;game=$Game;role=$Role;id=$id} |
+        ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
+    Write-Output "Prepared $View. Mount before play. Keep this folder private."
+    return
+}
+
+Assert-OrdinaryPath $marker
+$info = Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($info.kind -cne 'NativeCoop-Steam-1' -or $info.view -ne $View -or $info.game -eq $View -or
+    $info.id -cnotmatch '\A[a-f0-9]{32}\z') { throw 'Invalid or moved view.' }
+$Game = $info.game
+$bin = 'Sandfall\Binaries\Win64'
+$ue = "$bin\ue4ss"
+$mods = "$paks\~mods"
+Assert-OrdinaryPath "$Game\$shipping"
+Assert-OrdinaryPath "$Game\$paks"
+function Test-Mounted {
+    $loader = Test-Path -LiteralPath "$Game\$ue\NativeCoop-$($info.id).view"
+    $localMods = Test-Path -LiteralPath "$Game\$mods\NativeCoop-$($info.id).view"
+    if ($loader -ne $localMods) { throw 'Incomplete overlay. Restart Windows to clear the links.' }
+    return $loader
+}
+$mounted = Test-Mounted
+if ($Action -eq 'Launch') {
+    if (!$mounted) { throw 'Run Mount first.' }
+    if (!(Get-Process -Name steam -ErrorAction SilentlyContinue)) { throw 'Sign in to Steam first.' }
+    $state = "$View\$ue\Mods\NativeCoop\state.txt"
+    $started = [DateTime]::UtcNow
+    Start-Process -FilePath 'steam://rungameid/1903340'
+    for ($i=0; $i -lt 120; $i++) {
+        Start-Sleep -Milliseconds 750
+        $proc = Get-Process -Name SandFall-Win64-Shipping -ErrorAction SilentlyContinue
+        if (!$proc) { continue }
+        if ($proc.Path -ne "$Game\$shipping") { throw 'Steam opened another installation. Close it and stop the companion.' }
+        if ([IO.File]::GetLastWriteTimeUtc($state) -gt $started) {
+            Write-Output "Private bridge active in $View."
+            return
+        }
+    }
+    throw 'Private bridge has not reported in 90 seconds. Close the game and check the private UE4SS.log.'
+}
+if ($mounted -eq ($Action -eq 'Mount')) { Write-Output "No change needed for $Action."; return }
+if ($Action -eq 'Mount') {
+    if (!(Test-Path -LiteralPath ([IO.Path]::Combine([Environment]::SystemDirectory,'bindfltapi.dll')))) {
+        throw 'This Windows build does not support the tested Bind Link API.'
+    }
+    foreach ($rel in $ue,$mods) {
+        if (Test-Path -LiteralPath "$Game\$rel") {
+            Assert-OrdinaryPath "$Game\$rel"
+            if ([IO.Directory]::GetFiles("$Game\$rel",'NativeCoop-*.view').Length) { throw 'Unmount the other view first.' }
+        }
+    }
+    if ((Test-Path -LiteralPath "$Game\$bin\dwmapi.dll") -or (Test-Path -LiteralPath "$Game\$ue")) {
+        Write-Output 'An existing loader will be temporarily hidden until unmount.'
+    }
+    if (Test-Path -LiteralPath "$Game\$mods") { Write-Output 'Only the private co-op mods will be visible in ~mods until unmount.' }
+}
+$helper = "$PSScriptRoot\BindAssets.ps1"
+Assert-OrdinaryPath $helper
+$shell = if ($PSVersionTable.PSEdition -eq 'Core') { "$PSHOME\pwsh.exe" } else { "$PSHOME\powershell.exe" }
+$argsList = @('-NoProfile','-NonInteractive','-File',('"{0}"' -f $helper),$Action,('"{0}"' -f $View))
+$worker = Start-Process -FilePath $shell -ArgumentList $argsList -Verb RunAs -WindowStyle Hidden -WorkingDirectory ([Environment]::SystemDirectory) -Wait -PassThru
+if ($worker.ExitCode -ne 0) { throw "$Action failed (exit $($worker.ExitCode)). Check Windows Bind Link support. Restart Windows to clear partial links." }
+if ((Test-Mounted) -ne ($Action -eq 'Mount')) { throw 'Unexpected mount result. Restart Windows to clear links.' }
+Write-Output "$Action succeeded. Game folder: $Game. Private files: $View."

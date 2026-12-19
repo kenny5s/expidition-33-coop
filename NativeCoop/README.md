@@ -1,5 +1,7 @@
 # NativeCoop v2 for two Windows PCs
 
+**Have a NativeCoop overlay ZIP?** Follow [START-HERE.md](START-HERE.md) for the bundled loader and temporary Steam overlay. The manual installation below changes the game folder.
+
 **Experimental. Use a disposable checkpoint on each PC.** Each player runs their own copy of Expedition 33. Both games can autosave and their progress can diverge. NativeCoop never transfers saves.
 
 | Your role | What you do | Open this guide |
@@ -81,13 +83,15 @@ This moves the managed loader and proxy into an inactive, uniquely named directo
 
 - The server accepts one peer over TCP with TLS, an invitation-pinned certificate and a random session secret. Only private IPv4 or loopback addresses are accepted. Both sides send bounded input and state frames with monotonic timestamps. There is no video stream or remote script execution.
 - A local UE4SS Lua bridge samples gameplay on the game thread about every 50 ms. The companion polls XInput on an 8 ms timer and mirrors changes into the other machine's dedicated virtual slot. A separate watchdog releases held controls on stale data. The local physical controller also feeds its own game directly.
-- In exploration the guest estimates near-future position from two host samples, capped at 75 ms of lead. It corrects position, orientation and view against the host. It does not rewind or replay movement. Inputs can arrive late, especially over long distances.
+- In exploration the guest estimates movement from two host samples using the recent low round-trip time, capped at 75 ms of lead. It skips position samples over 100 ms behind the recent fastest delivery. The bridge leaves drift up to 12 cm alone, closes a quarter of larger gaps and limits each correction to 30 cm and each rotation axis to 12 degrees. Link stalls can still pause movement. The game does not rewind or replay inputs.
 - In battle the host supplies current HP, AP and initiative by character class, slot and identity. The companion and Lua bridge both check the roster, turn owner, phase, skill, effect number and KO state before applying a correction. During turn transitions without a known owner, both sides release the virtual pads.
 - If a peer is exactly one hit ahead in the same identified skill, the receiver can retain a new face or shoulder tap for up to 120 ms. The tap plays only if the receiving game catches up. A 24 ms minimum press helps the game see a tap even if its press and release arrive together. This cannot reverse a hit already resolved.
 - Direct corrections may leave a HUD or a scripted effect out of date. Enemy AI, targeting, RNG, KO/revival events, loot, quests, inventory, cutscenes, load transitions and saves still execute independently. Different outcomes can require a manual reload. The host cannot prevent the guest's game from acting locally.
 - **Next work for parries** is to record attack IDs and timing windows on the host, estimate clock offset from several round trips, validate each timestamped dodge or parry against that history, and apply the resulting event once on both PCs. This needs game-side event hooks and two-PC timing tests. Whole-game rollback also requires repeatable state restoration and simulation. See [Epic's networked movement guide](https://dev.epicgames.com/documentation/en-us/unreal-engine/understanding-networked-movement-in-the-character-movement-component-for-unreal-engine) and [GGPO's rollback model](https://github.com/pond3r/ggpo/blob/master/doc/README.md).
 
 ## Build and test from the repository root
+
+For the [overlay packages](START-HERE.md), obtain the pinned Expedition 33 loader ZIP linked above and build into a fresh directory with `./NativeCoop/Pack-Overlay.ps1 -LoaderZip $LoaderZip -Output ./dist/overlay`. This includes the verified loader archive and its license. Use the commands below for the original manual setup.
 
 Only the person preparing packages needs the .NET 10 SDK. From a checkout that contains `NativeCoop`, open PowerShell at the repository root. The companion builds independently of the Unreal mod project. Use fresh output folders for each build.
 
