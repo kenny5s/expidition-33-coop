@@ -445,6 +445,16 @@ if (OperatingSystem.IsWindows())
     }
     finally { Environment.SetEnvironmentVariable("PSModulePath", original); }
 }
+int gameChecks = 0, steamChecks = 0;
+Check(await Launcher.WaitForShutdown(name => name switch
+{
+    "SandFall-Win64-Shipping" => ++gameChecks < 3,
+    "Expedition33_Steam" => ++steamChecks < 2,
+    _ => throw new Exception("Unexpected process name")
+}, 0) && gameChecks >= 3 && steamChecks >= 2, "unmount waits for both process listings to disappear after exit");
+foreach (string running in new[] { "SandFall-Win64-Shipping", "Expedition33_Steam" })
+    Check(!await Launcher.WaitForShutdown(name => name == running, 0), $"keep the mount while {running} is active");
+
 var mailbox = new MenuMailbox(scratch);
 string choice = $"1000 {mailbox.Id} 1 home multi\n";
 Check(mailbox.Accept(1003, "home", choice) == null &&

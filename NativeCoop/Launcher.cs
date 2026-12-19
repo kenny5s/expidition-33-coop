@@ -50,6 +50,25 @@ internal static class Launcher
         }
     }
 
+    static bool Listed(string name)
+    {
+        var processes = Process.GetProcessesByName(name);
+        foreach (var process in processes) process.Dispose();
+        return processes.Length != 0;
+    }
+
+    // Windows can still list a process briefly after HasExited. Overlay.ps1
+    // checks both names again before it permits the elevated unmount.
+    internal static async Task<bool> WaitForShutdown(Func<string, bool> listed, int intervalMs = 500)
+    {
+        for (int i = 0; ; i++)
+        {
+            if (!listed("SandFall-Win64-Shipping") && !listed("Expedition33_Steam")) return true;
+            if (i == 20) return false;
+            await Task.Delay(intervalMs);
+        }
+    }
+
     public static async Task Run(string? path, CancellationToken ct)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The Steam launcher requires Windows.");
@@ -93,12 +112,9 @@ internal static class Launcher
                 if (!existing)
                 {
                     // Do not tear down a live game's view or a user's pre-existing mount.
-                    for (int i = 0; i < 20 && Process.GetProcessesByName("Expedition33_Steam").Length > 0 &&
-                        Process.GetProcessesByName("SandFall-Win64-Shipping").Length == 0; i++)
-                        await Task.Delay(500);
-                    if (Process.GetProcessesByName("SandFall-Win64-Shipping").Length == 0)
+                    if (await WaitForShutdown(Listed))
                         await Overlay("Unmount", view);
-                    else Console.WriteLine("Game is open. After exit run Overlay.ps1 Unmount for " + view);
+                    else Console.WriteLine("Game or Steam launcher is still open. After exit run Overlay.ps1 Unmount for " + view);
                 }
             }
         }
