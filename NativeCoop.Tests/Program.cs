@@ -425,6 +425,26 @@ foreach (var role in new[] { "host", "join" })
     Check(true, $"{role} menu arms on pairing, resets on exit and fails closed after launcher loss");
 }
 
+if (OperatingSystem.IsWindows())
+{
+    // Simulate a caller with a different PowerShell installation. Exercise
+    // the same child process as first launch, without mounting or elevating.
+    var original = Environment.GetEnvironmentVariable("PSModulePath");
+    try
+    {
+        Environment.SetEnvironmentVariable("PSModulePath", scratch);
+        var command = Launcher.OverlayCommand("Mount", scratch);
+        command.ArgumentList.Clear();
+        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-Command",
+            "Get-Command Get-FileHash,Get-ExecutionPolicy,Expand-Archive -ErrorAction Stop | Out-Null" })
+            command.ArgumentList.Add(arg);
+        using var child = System.Diagnostics.Process.Start(command)!;
+        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+        Check(child.ExitCode == 0 && command.Environment["PSModulePath"] != scratch,
+            "launcher resolves built-in Windows PowerShell modules independently of its parent");
+    }
+    finally { Environment.SetEnvironmentVariable("PSModulePath", original); }
+}
 var mailbox = new MenuMailbox(scratch);
 string choice = $"1000 {mailbox.Id} 1 home multi\n";
 Check(mailbox.Accept(1003, "home", choice) == null &&

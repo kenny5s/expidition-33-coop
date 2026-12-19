@@ -5,7 +5,7 @@ namespace NativeCoop;
 
 internal static class Launcher
 {
-    static async Task Overlay(string action, string view)
+    internal static ProcessStartInfo OverlayCommand(string action, string view)
     {
         var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var script = Path.Combine(AppContext.BaseDirectory, "Overlay.ps1");
@@ -14,6 +14,9 @@ internal static class Launcher
             UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
             WorkingDirectory = AppContext.BaseDirectory, RedirectStandardOutput = true, RedirectStandardError = true
         };
+        // A parent running pwsh can supply incompatible PowerShell 7 modules.
+        // The overlay only needs modules bundled with this Windows PowerShell.
+        start.Environment["PSModulePath"] = Path.Combine(Path.GetDirectoryName(shell)!, "Modules");
         foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
                      "-File", script, action, "-View", view })
             start.ArgumentList.Add(arg);
@@ -23,7 +26,12 @@ internal static class Launcher
             start.ArgumentList.Add("-Role");
             start.ArgumentList.Add("join");
         }
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start Overlay.ps1");
+        return start;
+    }
+
+    static async Task Overlay(string action, string view)
+    {
+        using var process = Process.Start(OverlayCommand(action, view)) ?? throw new InvalidOperationException("Cannot start Overlay.ps1");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
