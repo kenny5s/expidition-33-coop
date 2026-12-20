@@ -61,7 +61,7 @@ def exercise : IO Unit := do
   check (blocked (defend #[] individual {} t ready parries 20) .unmatchedPrompt) "forged verdict"
   let (_,splitResult) ← expect (defend #[] individual {} t ready vs 20)
   check (!counter splitResult true && splitResult.arena.roster[1]?.any (·.hp == 5)) "split results"
-  let effects : Book := #[some ⟨.death,.others,.shield,3,.always⟩,some ⟨.death,.owner,.revive,100,.battle⟩]
+  let effects : Book := #[some ⟨.death,.others,.shield,3,.always,[]⟩,some ⟨.death,.owner,.revive,100,.battle,[]⟩]
   let groupScene := scene.put 0 {hero with equipped := [0,1]}
   let hit := fun i => Event.hit ⟨2,i,{amount := 100}⟩
   let b ← expect (resolve effects 60 groupScene [hit 0,hit 1,hit 0])
@@ -73,7 +73,7 @@ def exercise : IO Unit := do
   let withBuff ← expect (resolve #[] 20 scene [.effect 0 0 .shell 2,.effect 0 0 .burn 2,
     .effect 0 0 .burn 3,.endTurn 0,.endTurn 0])
   check (withBuff.roster[0]?.any (·.statuses == [⟨.burning,5,none⟩])) "duration and stacks"
-  let bomb : Book := #[some ⟨.death,.enemies,.bomb,1,.always⟩]
+  let bomb : Book := #[some ⟨.death,.enemies,.bomb,1,.always,[]⟩]
   let loaded := t.arena.put 0 {hero with equipped := [0]}
   check (blocked (resolve bomb 50 loaded [hit 0]) (.missingDamage 0 2)) "no guessed bomb damage"
   let settled ← expect (resolve bomb 50 {loaded with blasts := [⟨0,2,{amount := 50}⟩]} [hit 0])

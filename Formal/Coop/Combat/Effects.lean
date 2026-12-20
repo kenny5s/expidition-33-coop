@@ -1,32 +1,9 @@
-import Coop.Combat.Kernel
+import Coop.Combat.Modifiers
 
 /-! Deterministic replay of a supplied callback order. One event expands
 before its siblings. The order, final hits and chosen targets are inputs.
 No prefix of an incomplete reaction chain is returned as a settled state. -/
 namespace Coop.Combat
-open Lean (FromJson)
-
-inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
-inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
-inductive Op
-  | addCharge | breakTarget | grantGradient | shieldIfEmpty | shieldIfSun | doubleShields
-  | ap | heal | revive | shield | burn | shell | rush | powerful | regen | slow
-  | agile | balanced | caster | heavy | almighty | virtuose | offensiveIfNone | defensiveIfNone
-  | earthStain | fireStain | iceStain | lightningStain | lightStain
-  | sun | moon | apPerMoon | burnPerSun | burnPerFire | loseAP
-  | mark | defenseless | foretell | cleanse | recharge | play | bomb | suicide | setOne | survivor
-  deriving DecidableEq, Repr, FromJson
-
-structure Rule where
-  trigger : Signal
-  scope : Scope
-  op : Op
-  amount : Nat
-  limit : Limit
-  deriving Repr, DecidableEq, FromJson
-
-abbrev Book := Array (Option Rule)
-
 def claim (u : Fighter) (id : Nat) : Limit → Option Fighter
   | .always => some u
   | .battle => if id ∈ u.spent then none else some {u with spent := id :: u.spent}
@@ -52,9 +29,11 @@ structure Strike where
 
 inductive Event
   | hit (s : Strike)
+  | status (src target : Actor) (condition : Condition) (stack : Bool)
   | signal (owner target : Actor) (sig : Signal)
   | callback (owner target : Actor) (sig : Signal) (id : Nat)
   | effect (owner target : Actor) (op : Op) (amount : Nat)
+  | generateStain (actor : Actor) (stain : Stain)
   | consume (actor : Actor) (stains : List Stain)
   | spendCharge (actor : Actor) (sun : Bool)
   | finishSkill (actor : Actor)
@@ -67,6 +46,7 @@ structure Arena where
   blasts : List Strike := []
   pendingRevives : Nat := 0
   gauge : Option Gauge := none
+  stacking : Option Stacking := none
   trace : List Event := []
   deriving Repr
 
@@ -102,7 +82,8 @@ def deathEvents (i : Actor) (killer : Option Actor) : List Event :=
 abbrev Expansion := Except Err (Arena × List Event)
 
 def applyHit (a : Arena) (s : Strike) : Expansion := do
-  let _ ← a.get s.source
+  if !s.hit.consistent then throw .stale
+  let attacker ← a.get s.source
   let u ← a.get s.target
   let (v,outcome) := damage u s.hit
   let next := a.put s.target v
@@ -114,8 +95,13 @@ def applyHit (a : Arena) (s : Strike) : Expansion := do
     let crossed := u.hp*2 ≥ u.maxHP && v.hp*2 < v.maxHP
     let marks := if u.has .mark then [Event.signal s.source s.target .hitMarked] else []
     let stuns := if u.has .stunned then [Event.signal s.source s.target .hitStunned] else []
-    return (next,[send .damaged] ++ (if crossed then [send .belowHalf] else []) ++ marks ++ stuns)
-  | .absorbed => return (next,[send .shieldLost])
+    let onHit := fun (tag : Status) sig =>
+      if u.has tag then [Event.signal s.source s.target sig] else []
+    let skill := if attacker.activeSkill then onHit .stunned .hitSkillStunned else []
+    let children := [send .damaged] ++ (if crossed then [send .belowHalf] else []) ++ marks ++
+      stuns ++ skill ++ onHit .burning .hitBurning ++ onHit .frozen .hitFrozen
+    return (next,children)
+  | .absorbed => return (next,[send .shieldLost,.signal s.source s.target .brokeShield])
   | .ignored => return (next,[])
 
 /-- The cleanse set is an explicit modeling assumption. -/
@@ -155,11 +141,11 @@ theorem consume_exact {xs ys zs} (ok : consume xs ys = some zs) :
 
 /-- Percentages use floor division, with a minimum of one HP on revival.
 Sun and Moon count deltas before any host-specific phase transition. -/
-def applyEffect (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := do
+def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := do
   let fromUnit ← a.get src
   let u ← a.get i
   let set := fun v => (a.put i v, ([] : List Event))
-  let buff := fun tag => u.applyStatus ⟨tag,1,some n⟩ false
+  let buff := fun tag => inflict book u ⟨tag,1,some n⟩ false
   let notify := fun v sig => (a.put i v,[Event.signal src i sig])
   let switchMask := fun m sig =>
     if u.style.mask == some m then (a,[]) else
@@ -172,8 +158,15 @@ def applyEffect (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := d
       | .defensive => [Event.signal i i .defensive]
       | .none => []
     (a.put i {u with style.stance := stance},Event.signal i i .stanceChange :: entered)
-  let applyBurn := fun amount => if amount == 0 then (a,[]) else
-    notify (u.applyStatus ⟨.burning,amount,none⟩ true) .appliedBurn
+  let applyBurn := fun amount => do
+    if amount == 0 || immune book u .burning then return (a,[])
+    let increases ← adjustments book .burnStacks fromUnit u {mode := .other}
+    let count ← scaled amount increases a.stacking
+    return notify (inflict book u ⟨.burning,count,none⟩ true) .appliedBurn
+  let grant := fun amount => do
+    if amount == 0 then return set u
+    let extra ← adjustments book .extraAP u u {mode := .other}
+    return set (u.gain (amount+extra.sum.toNat))
   if op == .revive then
     if n == 0 then throw .invalidLife
     let some v := u.revive (max 1 (u.maxHP*n/100)) | throw .invalidLife
@@ -186,6 +179,9 @@ def applyEffect (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := d
   | .heavy => return switchMask .heavy .heavy
   | .almighty => return switchMask .almighty .almighty
   | .virtuose => return switchStance .virtuose
+  | .offensive => return switchStance .offensive
+  | .defensive => return switchStance .defensive
+  | .stanceless => return switchStance .none
   | .offensiveIfNone | .defensiveIfNone =>
     if u.style.stance != .none then return (a,[])
     return switchStance (if op == .offensiveIfNone then .offensive else .defensive)
@@ -196,13 +192,33 @@ def applyEffect (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := d
   | .lightStain => return set (← generate u .light)
   | .sun => return set {u with style.sun := u.style.sun+n}
   | .moon => return set {u with style.moon := u.style.moon+n}
-  | .apPerMoon => return set (u.gain (n*fromUnit.style.moon))
-  | .burnPerSun => return applyBurn (n*fromUnit.style.sun)
-  | .burnPerFire => return applyBurn (n*fromUnit.style.stains.count .fire)
+  | .apPerMoon => grant (n*fromUnit.style.moon)
+  | .burnPerSun => applyBurn (n*fromUnit.style.sun)
+  | .burnPerFire => applyBurn (n*fromUnit.style.stains.count .fire)
   | .loseAP => return set {u with ap := u.ap-n}
-  | .ap => return set (u.gain n)
+  | .ap => grant n
+  | .modifier => throw .unverified
+  | .powerless => return set (buff .powerless)
+  | .clearShields =>
+    if u.shields == 0 then return (a,[])
+    return (a.put i {u with shields := 0},[.signal i src .shieldLost,.signal src i .brokeShield])
+  | .clearForetell => return set (u.remove .foretell)
+  | .loseForetell =>
+    let left := (u.stacks .foretell) - n
+    if left == 0 then return set (u.remove .foretell)
+    return set (u.applyStatus ⟨.foretell,left,none⟩ false)
+  | .thaw =>
+    if !u.has .frozen then return (a,[])
+    return (a.put i (u.remove .frozen),[.effect i i .heal n])
+  | .heavyAP =>
+    if u.style.mask == some .heavy then grant n else return (a,[])
+  | .stancelessPower =>
+    if u.style.stance != .none then return (a,[])
+    return (a,[.effect src i .powerful n])
   | .heal =>
-    let v := u.heal (u.maxHP*n/100)
+    let bonuses ← adjustments book .healReceived u fromUnit {mode := .other}
+    let percentage ← scaled (u.maxHP*n) bonuses a.stacking
+    let v := u.heal (percentage/100)
     if src != i && fromUnit.team == u.team && v.hp > u.hp then
       return notify v .healingAlly
     return set v
@@ -221,7 +237,7 @@ def applyEffect (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := d
     if count == 0 then return (a,[])
     return notify {u with shields := u.shields + count} .appliedShield
   | .shield => return notify {u with shields := u.shields+n} .appliedShield
-  | .burn => return applyBurn n
+  | .burn => applyBurn n
   | .shell => return notify (buff .shell) .appliedShell
   | .powerful => return notify (buff .powerful) .appliedPowerful
   | .rush => return notify (buff .rush) .appliedRush
@@ -244,17 +260,30 @@ def applyEffect (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := d
 
 def expand (book : Book) (a : Arena) : Event → Expansion
   | .hit s => applyHit a s
-  | .effect src i op n => applyEffect a src i op n
+  | .status src i condition stack => do
+    let _ ← a.get src
+    let u ← a.get i
+    if condition.stacks == 0 || condition.remaining == some 0 then throw .unverified
+    if condition.tag == .burning then
+      if condition.remaining.isSome || !stack then throw .unverified
+      applyEffect book a src i .burn condition.stacks
+    else
+      return (a.put i (inflict book u condition stack),[])
+  | .effect src i op n => applyEffect book a src i op n
   | .signal i target sig => do
     let u ← a.get i
     return (a,u.equipped.map (.callback i target sig ·))
   | .callback i target sig id => do
     let u ← a.get i
     let some (some r) := book[id]? | throw (.unknownPassive id)
-    if sig != r.trigger then return (a,[])
+    if r.op == .modifier || sig != r.trigger then return (a,[])
     let some v := claim u id r.limit | return (a,[])
     let ids := recipients a u.team i target r.scope
     return (a.put i v, ids.map fun j => .effect i j r.op r.amount)
+  | .generateStain i stain => do
+    let u ← a.get i
+    if !u.alive then throw .invalidLife
+    return (a.put i (← generate u stain),[])
   | .consume i stains => do
     let u ← a.get i
     if stains.isEmpty || !u.alive then throw .invalidCost

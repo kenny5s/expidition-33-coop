@@ -15,6 +15,7 @@ inductive Life | ready | queued | dead deriving Repr, DecidableEq
 inductive Status
   | shell | powerful | rush | regen | slow | powerless | defenseless | frozen
   | mark | curse | inverted | stunned | burning | foretell | poison | charm
+  | blight | bound | dizzy | exhaust | silenced
   deriving Repr, DecidableEq, FromJson
 
 inductive Mask | agile | balanced | caster | heavy | almighty deriving Repr, DecidableEq
@@ -40,6 +41,7 @@ inductive Signal
   | agile | balanced | caster | heavy | almighty | virtuose | perfectionLoss | upgraded
   | offensive | defensive | gradientSpent | stainSpent | belowHalf | hitMarked | hitStunned
   | stainUse | earthUse | lightUse | chargeUse | twilight | sunSkill | moonSkill
+  | hitBurning | hitFrozen | hitSkillStunned | brokeShield | healingSkill | gradientCast
   | rankUp | rankDown | maskChange | stanceChange | lethal | other
   deriving Repr, DecidableEq, FromJson
 
@@ -150,9 +152,16 @@ structure Hit where
   shieldable : Bool := true
   shieldsRemoved : Nat := 1
   /-- Host observations, independent of final damage or shield consumption. -/
+  connected : Option Bool := none
+  /-- Observed engine action number. Separate from the hit ordinal. -/
+  actionEffect : Option Nat := none
   criticalHit : Option Bool := none
   brokeTarget : Option Bool := none
   deriving Repr, DecidableEq
+
+def Hit.consistent (h : Hit) : Bool :=
+  h.connected != some false ||
+    (h.amount == 0 && h.criticalHit != some true && h.brokeTarget != some true)
 
 inductive Impact | ignored | absorbed | hurt | survived | deferred | lethal
   deriving Repr, DecidableEq
@@ -167,6 +176,11 @@ def damage (u : Fighter) (h : Hit) : Fighter × Impact :=
   else if u.activeSkill then ({u with hp := 0, life := .queued}, .deferred)
   else if u.survivor then ({u with hp := 1, survivor := false}, .survived)
   else ({u with hp := 0, life := .dead}, .lethal)
+
+theorem confirmed_miss (u : Fighter) (h : Hit) (miss : h.connected = some false)
+    (ok : h.consistent = true) : damage u h = (u,.ignored) := by
+  simp [Hit.consistent,miss] at ok
+  simp [damage,ok.1.1]
 
 def finish (u : Fighter) : Fighter × Bool :=
   if u.life = .queued then ({u with activeSkill := false, life := .dead}, true)

@@ -15,6 +15,8 @@ inductive Program
   | energy | revitalize
   | sanctuary | tree | guardDown | intervention | speedUp | damageOnly
   | criticalCharge | lightningBreak | recovery | powerful | mezzo
+  | omen | firing | wave | finalPath | shadowMark | strip | phantom | spark
+  | replayAttack | shellParty | perfectShield | partyAP
   deriving DecidableEq, Repr, FromJson
 
 structure Setting where
@@ -49,6 +51,7 @@ structure Skill where
   program : Program
   value : Nat
   bonus : Option Nat
+  triggerEffect : Option Nat
   conflict : Bool
   hitHint : Option Nat
   qte : Bool
@@ -227,11 +230,20 @@ def Evidence.valid (c : Catalog) (e : Evidence) : Bool :=
 def Catalog.valid (c : Catalog) : Bool :=
   c.handlers.all (fun f => f.sequences.all (· < c.sequences.size) &&
     f.settings.all (· < c.settings.size)) &&
-  c.passives.all (fun p => p.evidence.valid c && (!p.conflict || p.rule.isNone)) &&
+  c.passives.all (fun p => p.evidence.valid c && (!p.conflict || p.rule.isNone) &&
+    p.rule.all (fun r => (r.op == .modifier) == !r.modifiers.isEmpty &&
+      (r.op != .modifier || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
+      r.modifiers.all (fun m => m.delta != 0 &&
+        (m.axis != .immunity || (m.gate == .always && m.delta == 1 && m.units == .one)) &&
+        (![Axis.extraAP,.extraShieldsBroken,.criticalChance,.discount].contains m.axis || m.delta > 0) &&
+        ((m.axis == .immunity || m.gate == .targetStatus || m.gate == .selfStatus) == m.status.isSome) &&
+        ((m.gate == .element || m.gate == .skillElement) == m.element.isSome)))) &&
   c.pictos.all (fun p => p.passive.all (· < c.passives.size)) &&
   c.weapons.all (fun w => (w.slots.toList.map Prod.fst).Nodup &&
     w.slots.all (·.2 < c.passives.size)) &&
-  c.skills.all (fun s => s.evidence.valid c && (!s.conflict || s.program == .native)) &&
+  c.skills.all (fun s => s.evidence.valid c && (!s.conflict || s.program == .native) &&
+    (s.triggerEffect.isNone || s.program == .shot ||
+      (s.program == .damageOnly && s.evidence.calls.contains "TryPerformBreakStun"))) &&
   c.enemies.all (fun e => e.sequences.all (· < c.sequences.size) && e.actions.all (· < c.moves.size)) &&
   c.moves.all (fun m => m.evidence.valid c) &&
   c.sequences.all (fun s => s.hz > 0 && s.startTick ≤ s.endTick &&

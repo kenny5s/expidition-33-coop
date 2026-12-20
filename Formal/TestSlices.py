@@ -1,9 +1,11 @@
 """Synthetic checks for data-flow boundaries. Requires no game or atlas."""
+from decimal import Decimal
 from pathlib import Path
 import runpy
 import unittest
 
 decoder = runpy.run_path(str(Path(__file__).with_name("Slices.py")))
+encoder = runpy.run_path(str(Path(__file__).with_name("Encode.py")))
 sites = decoder["sites"]
 compile_value = decoder["compile_value"]
 
@@ -69,6 +71,37 @@ class Slices(unittest.TestCase):
         for expr in [call("UnknownFunction"), call("BooleanAND", ["bool", True]), ["unknown"],
                      ["context", local("other"), ["field", "hp"]]]:
             self.assertEqual(compile_value(expr, 1, {})[0]["op"], "unknown")
+
+
+class ActionEvidence(unittest.TestCase):
+    def test_action_number_and_hit_guard(self):
+        check = encoder["check_action"]
+        index = ["int", 2]
+        eq = call("EqualEqual_IntInt",
+                  ["context", ["field", "CurrentCharacter"], ["field", "CurrentActionEffectNumber"]], index)
+        both = call("BooleanAND", local("CallFunc_DealDamages_HasHit"), local("eq"))
+        steps = [[n, "PopExecutionFlowIfNot" if n == 3 else "Let", None, None, [op]]
+                 for n, op in enumerate(["DealDamages", "EqualEqual_IntInt", "BooleanAND", "", "ActivateBuff"])]
+        operands = {"1": ["assign", local("eq"), eq], "2": ["assign", local("both"), both],
+                    "3": ["guard", local("both")]}
+        script = {"steps": steps, "operands": operands}
+        self.assertEqual(check("ChapelierAxeSlash", script), 2)
+        index[1] = 1
+        with self.assertRaises(ValueError):
+            check("ChapelierAxeSlash", script)
+        index[1] = 2
+        operands["3"] = ["guard", local("eq")]
+        with self.assertRaises(ValueError):
+            check("ChapelierAxeSlash", script)
+
+    def test_units(self):
+        check = encoder["verify_adjustments"]
+        for key, good, bad in [("DoubleThird", "2", "1"), ("APDiscount", "-1", "1"),
+                               ("AntiBurn", "100", "1"), ("BurnAffinity", "0.25", "1.25")]:
+            with self.subTest(key=key):
+                check(key, ["field"], {"field": Decimal(good)})
+                with self.assertRaises(ValueError):
+                    check(key, ["field"], {"field": Decimal(bad)})
 
 
 if __name__ == "__main__":

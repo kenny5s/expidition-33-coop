@@ -1,0 +1,257 @@
+import Coop.Combat.Kernel
+
+/-! Conditional adjustments are evaluated against the pre-hit snapshot.
+These projections take unmodified inputs. The existing hit reducer always
+consumes final host values and never reapplies these multipliers. -/
+namespace Coop.Combat
+open Lean (FromJson)
+
+inductive Axis
+  | dealt | taken | breakPower | criticalChance | discount | healReceived
+  | immunity | burnStacks | extraAP | extraShieldsBroken
+  deriving Repr, DecidableEq, FromJson
+
+inductive Element | physical | fire | ice | lightning | earth | light | dark | void
+  deriving Repr, DecidableEq, FromJson
+
+inductive Mode | base | aim | counter | skill | gradient | burn | other
+  deriving Repr, DecidableEq
+
+inductive Gate
+  | always | base | aim | counter | skill | gradient | burn
+  | upgraded | critical | weakness | thirdHit | healing | support | sunSkill
+  | element | skillElement | targetStatus | selfStatus | fullHP | belowTen | belowThirty
+  | balancedCrit | heavy | almighty | agile | caster | balanced | casterSupport
+  | aimAlmighty | aimOtherMask | offensive | defensive | stanceless | virtuose
+  | virtuoseBurn | fullStains | solo | teamAlive
+  | requiresAgile | requiresHeavy | requiresBalanced | requiresAlmighty
+  deriving Repr, DecidableEq, FromJson
+
+inductive Units
+  | one | shields | sun | moon | ice | lightning | earth | fire | light
+  | foretell | burn | statuses | previousHits | turns
+  deriving Repr, DecidableEq, FromJson
+
+structure Modifier where
+  axis : Axis
+  gate : Gate
+  units : Units
+  /-- Signed percentage points, or a flat number for AP and shields. -/
+  delta : Int
+  status : Option Status
+  element : Option Element
+  deriving Repr, DecidableEq, FromJson
+
+inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
+inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
+inductive Op
+  | modifier | thaw | powerless | heavyAP | stancelessPower
+  | loseForetell | clearForetell | clearShields | offensive | defensive | stanceless
+  | addCharge | breakTarget | grantGradient | shieldIfEmpty | shieldIfSun | doubleShields
+  | ap | heal | revive | shield | burn | shell | rush | powerful | regen | slow
+  | agile | balanced | caster | heavy | almighty | virtuose | offensiveIfNone | defensiveIfNone
+  | earthStain | fireStain | iceStain | lightningStain | lightStain
+  | sun | moon | apPerMoon | burnPerSun | burnPerFire | loseAP
+  | mark | defenseless | foretell | cleanse | recharge | play | bomb | suicide | setOne | survivor
+  deriving DecidableEq, Repr, FromJson
+
+structure Rule where
+  trigger : Signal
+  scope : Scope
+  op : Op
+  amount : Nat
+  limit : Limit
+  modifiers : List Modifier := []
+  deriving Repr, DecidableEq, FromJson
+
+abbrev Book := Array (Option Rule)
+
+structure Tags where
+  element : Option Element := none
+  healing : Option Bool := none
+  support : Option Bool := none
+  sunSkill : Option Bool := none
+  requiredMask : Option Mask := none
+  deriving Repr, DecidableEq
+
+structure Context where
+  mode : Mode
+  tags : Tags := {}
+  critical : Option Bool := none
+  weakness : Option Bool := none
+  upgraded : Option Bool := none
+  /-- One-based skill-hit ordinal, independent of the number of victims. -/
+  ordinal : Option Nat := none
+  completedTurns : Option Nat := none
+  livingParty : Option Nat := none
+  allAlive : Option Bool := none
+  deriving Repr, DecidableEq
+
+def Context.skill (c : Context) := c.mode == .skill || c.mode == .gradient
+
+def ordinal (c : Context) : Option Nat := c.ordinal.filter (· > 0)
+
+def active (m : Modifier) (u v : Fighter) (c : Context) : Option Bool := do
+  match m.gate with
+  | .always => return true
+  | .base => return c.mode == .base
+  | .aim => return c.mode == .aim
+  | .counter => return c.mode == .counter
+  | .skill => return c.skill
+  | .gradient => return c.mode == .gradient
+  | .burn => return c.mode == .burn
+  | .critical => c.critical
+  | .weakness => c.weakness
+  | .upgraded => if c.skill then c.upgraded else return false
+  | .thirdHit => if !c.skill then return false else return (← ordinal c) % 3 == 0
+  | .healing => c.tags.healing
+  | .support => c.tags.support
+  | .sunSkill => c.tags.sunSkill
+  | .element | .skillElement =>
+    if m.gate == .skillElement && !c.skill then return false
+    return (← c.tags.element) == (← m.element)
+  | .targetStatus => return v.has (← m.status)
+  | .selfStatus => return u.has (← m.status)
+  | .fullHP => return u.hp == u.maxHP
+  | .belowTen => return u.hp * 10 < u.maxHP
+  | .belowThirty => return u.hp * 10 < 3 * u.maxHP
+  | .balancedCrit => if u.style.mask == some .balanced then c.critical else return false
+  | .heavy => return u.style.mask == some .heavy
+  | .almighty => return u.style.mask == some .almighty
+  | .agile => return u.style.mask == some .agile
+  | .caster => return u.style.mask == some .caster
+  | .balanced => return u.style.mask == some .balanced
+  | .casterSupport => if u.style.mask == some .caster then c.tags.support else return false
+  | .aimAlmighty => return c.mode == .aim && u.style.mask == some .almighty
+  | .aimOtherMask => return c.mode == .aim && u.style.mask.isSome && u.style.mask != some .almighty
+  | .offensive => return u.style.stance == .offensive
+  | .defensive => return u.style.stance == .defensive
+  | .stanceless => return u.style.stance == .none
+  | .virtuose => return u.style.stance == .virtuose
+  | .virtuoseBurn => return u.style.stance == .virtuose && c.mode == .burn
+  | .fullStains => return u.style.stains.length == 4
+  | .requiresAgile => return (← c.tags.requiredMask) == .agile
+  | .requiresHeavy => return (← c.tags.requiredMask) == .heavy
+  | .requiresAlmighty => return (← c.tags.requiredMask) == .almighty
+  | .requiresBalanced => return (← c.tags.requiredMask) == .balanced
+  | .solo => return (← c.livingParty) == 1
+  | .teamAlive => c.allAlive
+
+def Fighter.stacks (u : Fighter) (tag : Status) : Nat :=
+  ((u.statuses.find? (·.tag == tag)).map Condition.stacks).getD 0
+
+def quantity (u v : Fighter) (c : Context) : Units → Option Nat
+  | .one => some 1
+  | .shields => some u.shields
+  | .sun => some u.style.sun
+  | .moon => some u.style.moon
+  | .earth => some (u.style.stains.count .earth)
+  | .fire => some (u.style.stains.count .fire)
+  | .lightning => some (u.style.stains.count .lightning)
+  | .ice => some (u.style.stains.count .ice)
+  | .light => some (u.style.stains.count .light)
+  | .foretell => some (v.stacks .foretell)
+  | .burn => some (v.stacks .burning)
+  | .statuses => some u.statuses.length
+  | .previousHits => (ordinal c).map (· - 1)
+  | .turns => c.completedTurns.map (min 5)
+
+def evaluate (m : Modifier) (u v : Fighter) (c : Context) : Option Int := do
+  if !(← active m u v c) then return 0
+  return m.delta * (← quantity u v c m.units : Nat)
+
+theorem inactive {m u v c} (h : active m u v c = some false) :
+    evaluate m u v c = some 0 := by simp [evaluate,h]
+
+theorem missing_gate {m u v c} (h : active m u v c = none) :
+    evaluate m u v c = none := by simp [evaluate,h]
+
+def adjustments (book : Book) (axis : Axis) (u v : Fighter) (c : Context) :
+    Except Err (List Int) := do
+  let mut changes := []
+  for id in u.equipped do
+    let some (some r) := book[id]? | throw (.unknownPassive id)
+    for m in r.modifiers do
+      if m.axis == axis then
+        let some n := evaluate m u v c | throw .missingBranch
+        if n != 0 then changes := n :: changes
+  return changes.reverse
+
+inductive Stacking | additive | compound deriving Repr, DecidableEq
+
+/-- Preserve the full product until the final division. No guessed policy
+when multiple percentage effects are active. -/
+def scaled (base : Nat) (changes : List Int) (policy : Option Stacking) : Except Err Nat :=
+  match changes with
+  | [] => .ok base
+  | [x] => .ok (base * (100+x).toNat / 100)
+  | _ :: _ :: _ =>
+    match policy with
+    | none => .error .missingBranch
+    | some .additive => .ok (base * (100+changes.sum).toNat / 100)
+    | some .compound =>
+      let factor := changes.foldl (fun n x => n * (100+x).toNat) base
+      .ok (factor / 100^changes.length)
+
+theorem ambiguity_holds (n x y xs) :
+    scaled n (x :: y :: xs) none = .error .missingBranch := rfl
+
+theorem single_independent (n x a b) : scaled n [x] a = scaled n [x] b := rfl
+
+def discounted (cost : Nat) (deltas : List Int) : Nat := cost - deltas.sum.toNat
+
+theorem discount_bounded (cost deltas) : discounted cost deltas ≤ cost :=
+  Nat.sub_le _ _
+
+theorem discount_conserves (cost ds) :
+    discounted cost ds + min cost ds.sum.toNat = cost := by
+  unfold discounted
+  omega
+
+def immune (book : Book) (u : Fighter) (tag : Status) : Bool :=
+  u.equipped.any fun id => (book[id]?.join).any fun r =>
+    r.modifiers.any fun m => m.axis == .immunity && m.status == some tag
+
+def inflict (book : Book) (u : Fighter) (status : Condition) (stack : Bool) : Fighter :=
+  if immune book u status.tag then u else u.applyStatus status stack
+
+theorem immune_unchanged {book u status stack} (h : immune book u status.tag = true) :
+    inflict book u status stack = u := by simp [inflict,h]
+
+structure BaseValues where
+  damage : Nat
+  breakPower : Nat
+  criticalChance : Nat
+  shieldsRemoved : Nat := 1
+  deriving Repr, DecidableEq
+
+/-- Evaluate a candidate hit. Critical chance is a percentage. The caller
+supplies any actual critical result and never rolls a new outcome here. -/
+def projectValues (book : Book) (u v : Fighter) (ctx : Context) (raw : BaseValues)
+    (policy : Option Stacking := none) : Except Err BaseValues := do
+  if !u.valid || !v.valid || !u.alive || !v.alive || u.team == v.team then throw .invalidTarget
+  let out ← adjustments book .dealt u v ctx
+  let incoming ← adjustments book .taken v u ctx
+  let gauge ← adjustments book .breakPower u v ctx
+  if raw.criticalChance > 100 then throw .unverified
+  let chance ← adjustments book .criticalChance u v ctx
+  let extra ← adjustments book .extraShieldsBroken u v ctx
+  let damage ← scaled raw.damage (out ++ incoming) policy
+  let breakPower ← scaled raw.breakPower gauge policy
+  return ⟨damage,breakPower,min 100 (raw.criticalChance + chance.sum.toNat),
+    raw.shieldsRemoved + extra.sum.toNat⟩
+
+theorem compound_pair_symmetric (base : Nat) (a b : Int) :
+    scaled base [a,b] (some .compound) = scaled base [b,a] (some .compound) := by
+  simp [scaled,List.foldl,Nat.mul_assoc,Nat.mul_comm,Nat.mul_left_comm]
+
+theorem zero_cost (ds) : discounted 0 ds = 0 := by simp [discounted]
+
+theorem third_skill_hit (u v : Fighter) (n : Nat) (m : Modifier)
+    (gate : m.gate = .thirdHit) :
+    active m u v {mode := .skill,ordinal := some (3*(n+1))} = some true := by
+  simp [active,gate,Context.skill,ordinal,Option.filter]
+
+theorem damage_unchanged (n) (p) : scaled n [] p = .ok n := rfl
+
+end Coop.Combat

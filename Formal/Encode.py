@@ -18,7 +18,7 @@ def add(keys, trigger, op, amount, scope="owner", limit="always"):
     for key in keys.split():
         if key in RULES:
             raise ValueError("Duplicate rule " + key)
-        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit)
+        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[])
 
 
 add("AutoDeath", "battle", "suicide", 1)
@@ -166,6 +166,167 @@ add("ShieldOnShell", "appliedShell", "shield", 1, "target")
 add("Foretell_ShieldOnTurnStartWhenSunCharge", "turn", "shieldIfSun", 1)
 add("Foretell_ApplyForetellOnShieldBreakPerSunCharge", "shieldLost", "foretell", 5, "target")
 
+# Incoming effects, conditional hits and support reactions. The conditions
+# are applied to the pre-hit target, before a status can be removed.
+add("PowerfulHeal", "healingAlly", "powerful", 1, "target")
+add("ProtectingHeal", "healingAlly", "shell", 1, "target")
+add("HealingMark", "hitMarked", "heal", 25, limit="turn")
+add("HealingFire", "hitBurning", "heal", 25, limit="turn")
+add("HealOnBurn", "hitBurning", "heal", 2)
+add("HealOnHitIfFrozen", "hitFrozen", "heal", 20)
+add("HealOnWeakness", "weakness", "heal", 2)
+add("HealingStun", "hitStunned", "heal", 5)
+add("StunEnergy", "hitSkillStunned", "ap", 1)
+add("DefreezeAndHealOnTurnStart", "turn", "thaw", 60)
+add("SlowingAttack", "base", "slow", 1, "target")
+add("PowerlessStrike", "base", "powerless", 1, "target")
+add("BurnOnCrit", "critical", "burn", 1, "target")
+add("WeakSpotMark", "weakPoint", "mark", 1, "target")
+add("BreakMomentum", "breakEnemy", "play", 1)
+add("AttackPlayAgain", "base", "play", 1)
+add("BaseAttackToHeavy", "base", "heavy", 1)
+add("Masks_GainAPOnDMGTakenOnHeavy", "damaged", "heavyAP", 1)
+add("Masks_SwitchToAlmightyOnBreak", "breakEnemy", "almighty", 1)
+add("Stance_VirtuoseHealAllies", "virtuose", "heal", 20, "others")
+add("Stance_VirtuoseOnShieldBreak", "brokeShield", "virtuose", 1)
+add("Stance_StancelessPowerful", "turn", "stancelessPower", 3)
+add("Stains_GenerateStainsOnGradientAttack", "gradientCast", "lightStain", 1)
+add("Stains_+RandomStainOnHeal", "healingSkill", "lightStain", 1)
+
+
+def adjust(keys, axis, delta, gate="always", units="one", *, status=None, element=None):
+    """Signed percentages, or flat points for cost, shield and resource channels."""
+    for key in keys.split():
+        if key not in RULES:
+            add(key, "other", "modifier", 0)
+        mods = RULES[key]["modifiers"]
+        if any(m["axis"] == axis and m["gate"] == gate for m in mods):
+            raise ValueError("Duplicate adjustment " + key)
+        mods.append(dict(axis=axis, gate=gate, units=units, delta=delta, status=status, element=element))
+
+
+for suffix, tag in {"Burn": "burning", "Stun": "stunned", "Blight": "blight", "Bound": "bound",
+                    "Charm": "charm", "Curse": "curse", "Dizzy": "dizzy", "Exhaust": "exhaust",
+                    "Frozen": "frozen", "Inverted": "inverted", "Silenced": "silenced"}.items():
+    adjust("Anti" + suffix, "immunity", 1, status=tag)
+
+adjust("DoubleAP", "extraAP", 1)
+adjust("EffectiveHeal", "healReceived", 100)
+adjust("Stance_Heal+OnDStance", "healReceived", 30, "defensive")
+adjust("Stance_OffensiveBurnStacks", "burnStacks", 100, "offensive")
+adjust("Stance_VirtuoseDoubleBurn", "burnStacks", 100, "virtuose")
+adjust("ShieldBreaker", "extraShieldsBroken", 1)
+adjust("APDiscount", "discount", 1)
+adjust("HealAPCost-", "discount", 1, "healing")
+adjust("SunAPDiscount", "discount", 1, "sunSkill")
+adjust("SupportSkillsCostReduced", "discount", 1, "support")
+adjust("Mask_APCost-1OnCaster Masks_CasterAPCost-1", "discount", 1, "caster")
+adjust("Masks_SupportSkillsCostReducedOnCaster", "discount", 2, "casterSupport")
+for style in ("Agile", "Balanced", "Heavy", "Almighty"):
+    key = "Masks_APCost-1IfAlmighty" if style == "Almighty" else "Masks_" + style + "APCost-1"
+    adjust(key, "discount", 1, "requires" + style)
+for element in ("Fire", "Ice", "Lightning", "Earth", "Physical", "Light", "Dark", "Void"):
+    adjust("Skills" + element + "DMG+", "dealt", 20, "skillElement", element=element.lower())
+    if element in ("Fire", "Ice", "Lightning", "Earth", "Physical"):
+        adjust(element + "APCost-", "discount", 1, "element", element=element.lower())
+
+adjust("AugmentedAttack AugmentedAttack_Weapon SniperWorlf", "dealt", 50, "base")
+adjust("SniperWorlf", "dealt", -50, "aim")
+adjust("AugmentedAim AugmentedAim_Weapon", "dealt", 50, "aim")
+adjust("BackAtYou CounterUpdragdeB DMG+CounterAttack IncreaseCounterDamage", "dealt", 50, "counter")
+adjust("CounterUpdragdeA", "dealt", 25, "counter")
+adjust("CounterUpdragdeC", "dealt", 75, "counter")
+adjust("CounterDamagePerShield", "dealt", 50, "counter", "shields")
+adjust("PowerfulShield", "dealt", 10, units="shields")
+adjust("BurnDamage", "dealt", 50, "burn")
+adjust("GradientFighter", "dealt", 25, "gradient")
+adjust("DoubleThird", "dealt", 100, "thirdHit")
+adjust("LastStand", "dealt", 50, "belowTen")
+adjust("Stand", "dealt", 25, "fullHP")
+adjust("SoloFighter", "dealt", 50, "solo")
+adjust("Teamwork", "dealt", 10, "teamAlive")
+adjust("Warming", "dealt", 5, units="turns")
+adjust("Tainted", "dealt", 15, units="statuses")
+adjust("DamagePerSunCharge", "dealt", 20, units="sun")
+adjust("Foretell_DMG+PerMoonCharge", "dealt", 25, units="moon")
+adjust("Foretell_AttackDMG+PerForetell", "dealt", 30, "base", "foretell")
+adjust("Masks_DMG+OverchargedSkills", "dealt", 30, "upgraded")
+adjust("Masks_CritDMG+OnBalanced", "dealt", 30, "balancedCrit")
+adjust("DoubleFreeAimDamageAlmighty", "dealt", 100, "aimAlmighty")
+adjust("Masks_DMG+FreeAimIfNotAlmighty", "dealt", 100, "aimOtherMask")
+adjust("ReducedDamageOnHeavy", "taken", -50, "heavy")
+adjust("Stance_VirtuoseDoubleDMG", "dealt", 100, "virtuoseBurn")
+adjust("Stains_IncreaseDMGPerLightStain", "dealt", 20, "skill", "light")
+adjust("Stains_IncreaseBurnDMGPerFireStain", "dealt", 30, "burn", "fire")
+for suffix, element in [("Fire", "fire"), ("Earth", "earth"), ("ICE", "ice"), ("Thunder", "lightning")]:
+    adjust("Stains_" + suffix + "DMGUp", "dealt", 10, "element", element, element=element)
+for key, tag, rate in [("FrozenAffinity", "frozen", 25), ("BurnAffinity", "burning", 25),
+                       ("StunBoost", "stunned", 30)]:
+    adjust(key, "dealt", rate, "targetStatus", status=tag)
+adjust("ExhaustAffinity", "dealt", 50, "selfStatus", status="exhaust")
+adjust("CursedPower", "dealt", 30, "selfStatus", status="curse")
+adjust("BreakDMG+ BreakSpecialist", "breakPower", 50)
+adjust("BreakSpecialist", "dealt", -20)
+adjust("Breaker", "breakPower", 25)
+adjust("SimpleBreaker", "breakPower", 50, "base")
+adjust("BreakShot", "breakPower", 50, "aim")
+adjust("BreakingCounter", "breakPower", 50, "counter")
+adjust("GradientBreaker", "breakPower", 50, "gradient")
+adjust("BreakDamageOnBurn", "breakPower", 25, "targetStatus", status="burning")
+adjust("BreakDamageOnSlow", "breakPower", 25, "targetStatus", status="slow")
+adjust("BreakDamageOnCrit", "breakPower", 25, "critical")
+adjust("BreakDamageOnWeakness", "breakPower", 25, "weakness")
+adjust("Stance_DefensiveBreakDamage", "breakPower", 100, "defensive")
+adjust("Masks_DoubleBreakDMGOnAlmighty", "breakPower", 100, "almighty")
+adjust("Stains_IncreaseBreakDMGPerEarthStain", "breakPower", 30, units="earth")
+adjust("AlwaysCritOnCounterDamage", "criticalChance", 100, "counter")
+adjust("CritChanceBurn", "criticalChance", 25, "targetStatus", status="burning")
+adjust("CritChanceOnDefenseless", "criticalChance", 25, "targetStatus", status="defenseless")
+adjust("CritChanceOnStunned CriticalBreak", "criticalChance", 100, "targetStatus", status="stunned")
+adjust("CritPerBurn", "criticalChance", 5, units="burn")
+adjust("CriticalCursedPower", "criticalChance", 25, "selfStatus", status="curse")
+adjust("CritCHanceOnWeak", "criticalChance", 25, "weakness")
+adjust("CriticalMoment", "criticalChance", 50, "belowThirty")
+adjust("LastStandCritical", "criticalChance", 100, "solo")
+adjust("Stains_FullCritIfFullStain", "criticalChance", 100, "fullStains")
+adjust("Masks_AlwaysCritOnAlmighty", "criticalChance", 100, "almighty")
+adjust("Masks_CritChanceOnAgile", "criticalChance", 50, "agile")
+adjust("Stance_FullCritIfStanceless", "criticalChance", 100, "stanceless")
+adjust("Stance_CritChanceOffensive", "criticalChance", 50, "offensive")
+adjust("Stance_CritChanceDefensive", "criticalChance", 50, "defensive")
+
+# The source stores some increases as a multiplier and others as a delta.
+# Validate each linked setting in its explicitly reviewed unit.
+MULTIPLIERS = set("""
+SoloFighter EffectiveHeal Stance_Heal+OnDStance Masks_DMG+FreeAimIfNotAlmighty
+Masks_CritDMG+OnBalanced GradientBreaker BreakDamageOnBurn BreakDamageOnCrit
+BreakDamageOnWeakness BreakDamageOnSlow IncreaseCounterDamage DoubleFreeAimDamageAlmighty
+ReducedDamageOnHeavy DoubleThird BreakSpecialist
+""".split())
+
+
+def verify_adjustments(name, keys, settings):
+    mods = RULES.get(name, {}).get("modifiers", [])
+    if not mods or not keys:
+        return
+    if name == "Warming":
+        if settings["Warming_MaxStack"] != 5:
+            raise ValueError("Review warming cap")
+        keys = [k for k in keys if k != "Warming_MaxStack"]
+    for key, m in zip(keys, mods, strict=True):
+        raw = settings[key]
+        if m["axis"] == "immunity":
+            expected = 100
+        elif m["axis"] in ("extraAP", "extraShieldsBroken"):
+            expected = m["delta"]
+        elif m["axis"] == "discount":
+            expected = -m["delta"]
+        else:
+            expected = Decimal(m["delta"]) / 100 + int(name in MULTIPLIERS)
+        if raw != expected:
+            raise ValueError(f"{name}: review {key} = {raw}, expected {expected}")
+
+
 # Value is percentage, AP amount, or number of final damage inputs per target.
 SKILLS = {
     "HealingLight": ("light", 30), "Revitalization": ("revitalize", 40),
@@ -179,7 +340,17 @@ SKILLS = {
     "RadiantStrike": ("damageOnly", 1),
     "Combo1_Gustave": ("criticalCharge", 5), "StrikeStorm_Gustave": ("criticalCharge", 6),
     "PerfectBreak_Gustave": ("lightningBreak", 1), "PerfectRecovery_Gustave": ("recovery", 50),
-    "Powerful_Gustave": ("powerful", 3), "MezzoForte": ("mezzo", 2)
+    "Powerful_Gustave": ("powerful", 3), "MezzoForte": ("mezzo", 2),
+    "BadOmen": ("omen", 2), "FiringShadow": ("firing", 3), "DarkWave": ("wave", 3),
+    "FinalPath": ("finalPath", 1), "ShadowTargeting": ("shadowMark", 2),
+    "Tremor": ("strip", 1), "CrustalCrush": ("damageOnly", 5), "Earthquake": ("damageOnly", 1),
+    "PhantomStrike": ("phantom", 4), "Spark": ("spark", 1),
+    "AbbestMelee": ("replayAttack", 1), "BoucheclierShield": ("shellParty", 3),
+    "BrulerAnchorSmash": ("damageOnly", 3), "ChapelierAxeSlash": ("shot", 3),
+    "CrulerShield": ("perfectShield", 1), "StormBlood": ("damageOnly", 4),
+    "PortierCrashingDown": ("damageOnly", 1), "PotierBuff": ("partyAP", 1),
+    "RocherHammering": ("damageOnly", 4), "StalactCombo": ("damageOnly", 4),
+    "Striker": ("damageOnly", 1), "RadiantSlash": ("damageOnly", 1)
 }
 for level, amount in enumerate((3, 5, 7)):
     SKILLS[f"Consumable_Energy_Level{level}"] = ("energy", amount)
@@ -221,8 +392,73 @@ def scaled(value, factor):
     return int((Decimal(str(value)) * factor).to_integral_value(rounding=ROUND_CEILING))
 
 
-def charge_bonuses(raw):
-    """Read the immediate charge gain at the reviewed per-hit call site."""
+# Guarded effects use the engine's action number, which need not equal the
+# last hit index. Reject an updated branch or a different recipient call.
+CONTACT_GATES = {
+    "BrulerAnchorSmash": (2, "TryPerformBreakStun"),
+    "ChapelierAxeSlash": (2, "ActivateBuff"),
+    "StormBlood": (3, "TryPerformBreakStun"),
+    "RocherHammering": (2, "TryPerformBreakStun"),
+}
+
+
+def check_action(skill, script):
+    """Pin reviewed call sites and operand chains, without inferring reachability."""
+    steps, expr = script["steps"], script["operands"]
+
+    def require(condition):
+        if not condition:
+            raise ValueError("Review action evidence for " + skill)
+
+    def site(name):
+        found = [row[0] for row in steps if name in row[4]]
+        require(len(found) == 1)
+        return found[0]
+
+    if skill in CONTACT_GATES:
+        index, effect = CONTACT_GATES[skill]
+        eq, both = site("EqualEqual_IntInt"), site("BooleanAND")
+        require(site("DealDamages") < eq < both < site(effect))
+        lhs, rhs = expr[str(eq)][2][2]
+        require(lhs == ["context", ["field", "CurrentCharacter"], ["field", "CurrentActionEffectNumber"]])
+        require(rhs == ["int", index])
+        require(expr[str(both)][2][2] == [["local", "CallFunc_DealDamages_HasHit"], expr[str(eq)][1]])
+        guard = next(row for row in steps if row[0] > both)
+        require(guard[1] == "PopExecutionFlowIfNot" and expr[str(guard[0])] == ["guard", expr[str(both)][1]])
+        return rhs[1]
+    if skill == "FiringShadow":
+        consume = site("ConsumeForetell")
+        require(consume < site("DealDamages") and expr[str(consume)][2][2][1] == ["int", 1])
+    elif skill == "DarkWave":
+        consume = site("ConsumeForetell")
+        require(site("GetForetellCountOnCharacter") < site("DealDamages") < 1741 < 1787 < consume)
+        require(expr["1741"][2][2][:2] == ["call", "IsLastActionEffectOfSkill"])
+        require(expr["1787"] == ["guard", expr["1741"][1]])
+        require(expr[str(consume)][2][2][1] == expr["861"][1] and
+                expr["861"][2] == expr[str(site("GetForetellCountOnCharacter"))][1])
+    elif skill == "CrulerShield":
+        require(site("GetLastSkillComboInfo") < 618 < 655 < 710 < site("AddShieldPoints"))
+        require(expr["618"][2] == ["call", "Conv_IntToDouble", [["local", "CallFunc_GetLastSkillComboInfo_PerfectCount"]]])
+        require(expr["655"][2][:2] == ["call", "Add_DoubleDouble"] and expr["655"][2][2][1] == expr["618"][1])
+        require(expr["710"][2] == ["call", "FTrunc", [expr["655"][1]]])
+        require(expr[str(site("AddShieldPoints"))][2][2][0] == expr["710"][1])
+    elif skill == "PotierBuff":
+        require(site("GetAllAliveHeroes") < site("GetLastSkillComboInfo") < 663 < site("GainAP"))
+        require(expr["663"][2] == ["call", "Add_IntInt", [
+            ["local", "CallFunc_GetLastSkillComboInfo_SuccessCount"],
+            ["local", "CallFunc_GetLastSkillComboInfo_PerfectCount"]]])
+    elif skill == "Tremor":
+        strip = site("TryConsumeShieldPoints")
+        require(strip < site("DealDamages") and expr[str(strip)][2][2][0] == expr["1029"][2][2][0])
+    else:
+        raise ValueError("Missing evidence check for " + skill)
+
+
+def action_evidence(raw, skills):
+    """Read the immediate charge gain and validate reviewed skill branches."""
+    checked = set(CONTACT_GATES) | {"FiringShadow", "DarkWave", "CrulerShield", "PotierBuff", "Tremor"}
+    scripts = {r["script"]: r["id"] for r in skills if r["id"] in checked}
+    observed = {}
     wanted = {"BP_Battle_SkillScript_Gustave_Combo1": 1627,
               "BP_Battle_SkillScript_Gustave_StrikeStorm": 1642,
               "BP_Battle_SkillScript_Gustave_PerfectBreak": 1482}
@@ -231,9 +467,15 @@ def charge_bonuses(raw):
         for line in stream:
             pkg = json.loads(line)
             owner = pkg["path"].rsplit("/", 1)[-1]
-            if owner not in wanted:
+            if owner not in wanted and owner not in scripts:
                 continue
             (script,) = [f for f in pkg["items"] if f.get("name") == "OnActionEffect"]
+            if owner in scripts:
+                skill = scripts[owner]
+                if skill in observed:
+                    raise ValueError("Duplicate source for " + skill)
+                observed[skill] = check_action(skill, script)
+                continue
             expr = script["operands"][str(wanted[owner])]
             if expr[0] != "context" or expr[2][:2] != ["call", "ChangeCharge"]:
                 raise ValueError("Review charge call for " + owner)
@@ -243,11 +485,12 @@ def charge_bonuses(raw):
             bonuses[owner] = arg[1]
     if bonuses.keys() != wanted.keys():
         raise ValueError("Missing charge source")
-    return bonuses
+    if checked != observed.keys():
+        raise ValueError('Missing action source')
+    return bonuses, observed
 
 
 def encode(db, raw):
-    bonuses = charge_bonuses(raw)
     db.row_factory = sqlite3.Row
 
     def rows(table, order="rowid"):
@@ -268,7 +511,13 @@ def encode(db, raw):
                       if r["group"] == "MainCharacterSkills"}
     for key, expected in {"PerfectRecovery_Gustave_BaseHeal": "0.5", "PerfectRecovery_Gustave_PerfectionPerQte": "1",
                           "Powerful_PerfectionPerQte": "1", "MezzoForte_BaseAPGain": "2",
-                          "MezzoForte_APGainPerQTE": "1"}.items():
+                          "MezzoForte_APGainPerQTE": "1", "BadOmen_BaseForetell": "2",
+                          "FinalPath_BaseForetell": "10", "ShadowTargeting_BaseForetell": "3",
+                          "Spark_BaseBurnStacks": "3", "Spark_OverchargeBurnStacks": "5",
+                          "PhantomStrike_GradientChargeAmount": "0.35", "CrulerShield_APGain": "2",
+                          "BoucheclierShield_OverchargeShields": "1", "CrulerShield_ShieldToApply": "1",
+                          "PotierBuff_BaseApPerHeroes": "1", "PotierBuff_BonusApOnOvercharge": "1",
+                          "PotierBuff_BonusApPerQte": "1"}.items():
         if skills_balance[key] != Decimal(expected):
             raise ValueError("Review QTE parameters for " + key)
     by_setting = defaultdict(list)
@@ -306,6 +555,14 @@ def encode(db, raw):
     pids = index(passive_rows, "id")
     if missing := (RULES.keys() | CONFLICTS.keys()) - pids.keys():
         raise ValueError(f"Missing passives: {sorted(missing)}")
+    checked_modifiers = 0
+    for p in passive_rows:
+        keys = parts(p["balance_keys"])
+        if RULES.get(p["id"], {}).get("modifiers") and keys:
+            verify_adjustments(p["id"], keys, luminas)
+            checked_modifiers += 1
+    if checked_modifiers != 59:
+        raise ValueError("Review modifier balance coverage")
     passives = [dict(key=p["id"], rule=RULES.get(p["id"]), conflict=p["id"] in CONFLICTS,
                      triggers=parts(p["event_folders"]) + parts(p["handlers"]),
                      evidence=evidence(p, "Luminas", by_asset[p["asset"]])) for p in passive_rows]
@@ -315,6 +572,7 @@ def encode(db, raw):
                for key, effects in group(rows("weapon_effects", "id, slot"), "id").items()]
     skills = []
     skill_rows = rows("skills", "id")
+    bonuses, observed = action_evidence(raw, skill_rows)
     if missing := SKILLS.keys() - index(skill_rows, "id").keys():
         raise ValueError(f"Missing skills: {sorted(missing)}")
     for r in skill_rows:
@@ -326,7 +584,7 @@ def encode(db, raw):
         if program in {"criticalCharge", "lightningBreak"} and r["script"] not in bonuses:
             raise ValueError("Missing skill charge bonus")
         skills.append(dict(key=r["id"], bonus=bonuses.get(r["script"]), character=r["character"], cost=cost, price=r["ap"],
-                           target=TARGETS[r["target"]], program=program, value=value,
+                           triggerEffect=observed.get(r["id"]), target=TARGETS[r["target"]], program=program, value=value,
                            conflict=conflict, hitHint=int(hits[0]) if len(hits) == 1 else None,
                            qte="GetLastSkillComboInfo" in ev["calls"], evidence=ev))
 
@@ -436,6 +694,12 @@ def export_flow(raw, db, output):
         f.write("]")
 
 
+def model(rule):
+    if not rule:
+        return "needs host"
+    return "modifier" if rule["modifiers"] else "callback"
+
+
 def report(c, path):
     path.parent.mkdir(exist_ok=True, parents=True)
     with path.open("w", encoding="utf-8", newline="") as f:
@@ -444,7 +708,7 @@ def report(c, path):
         for p in c["passives"]:
             r = p["rule"]
             note = CONFLICTS.get(p["key"], " / ".join(p["triggers"]))
-            out.writerow(["passive", p["key"], "callback" if r else "needs host",
+            out.writerow(["passive", p["key"], model(r),
                           str(r) if r else note])
         for s in c["skills"]:
             out.writerow(["skill", s["key"], s["program"],
@@ -455,7 +719,7 @@ def report(c, path):
         for w in c["weapons"]:
             for slot, idx in w["slots"]:
                 p = c["passives"][idx]
-                out.writerow(["weapon", f"{w['key']} / {slot}", "callback" if p["rule"] else "needs host", p["key"]])
+                out.writerow(["weapon", f"{w['key']} / {slot}", model(p["rule"]), p["key"]])
         for e in c["enemies"]:
             out.writerow(["boss" if e["boss"] else "enemy", e["key"], "candidate moves",
                           f"{len(e['actions'])} handlers / {len(e['sequences'])} sequences"])
@@ -475,4 +739,6 @@ if __name__ == "__main__":
         export_flow(raw, db, flow)
     output.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
     report(data, coverage)
-    print(f"Exported build {data['build']}: {len(RULES)} callback and {len(SKILLS)} skill programs")
+    mods = sum(r["op"] == "modifier" for r in RULES.values())
+    print(f"Exported build {data['build']}: {len(RULES)-mods} callback, {mods} modifier "
+          f"and {len(SKILLS)} skill programs")
