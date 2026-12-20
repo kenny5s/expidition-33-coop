@@ -1,3 +1,4 @@
+import Coop.Combat.Perfection
 import Coop.Presentation
 import Coop.Survival
 import Lean.Data.Json
@@ -23,6 +24,7 @@ inductive Stance | none | offensive | defensive | virtuose deriving Repr, Decida
 inductive Stain | earth | fire | ice | lightning | light | dark deriving Repr, DecidableEq
 
 structure Style where
+  meter : Option Meter := none
   mask : Option Mask := none
   stance : Stance := .none
   stains : List Stain := []
@@ -64,7 +66,11 @@ def age (c : Condition) : Option Condition :=
   | some 0 | some 1 => none
   | some (n+2) => some {c with remaining := some (n+1)}
 
+inductive Windup | charging | ready deriving Repr, DecidableEq
+
 structure Fighter where
+  windup : Option Windup := none
+  aureole : Bool := false
   team : Team
   hp : Nat
   maxHP : Nat
@@ -92,6 +98,7 @@ def Fighter.valid (u : Fighter) : Bool := decide (
   0 < u.maxHP ∧ u.hp ≤ u.maxHP ∧ u.ap ≤ u.maxAP ∧
   (u.life = .ready ↔ 0 < u.hp) ∧ (u.life = .queued → u.activeSkill = true) ∧
   u.style.stains.length ≤ 4 ∧ u.style.charges ≤ u.style.chargeCap.getD 0 ∧
+  u.style.meter.all Meter.valid = true ∧
   u.equipped.Nodup ∧ (u.statuses.map Condition.tag).Nodup ∧
   ∀ c ∈ u.statuses, 0 < c.stacks ∧ c.remaining ≠ some 0)
 
@@ -122,7 +129,7 @@ def Fighter.pay (u : Fighter) (cost : Nat) : Option Fighter :=
 
 def Fighter.revive (u : Fighter) (amount : Nat) : Option Fighter :=
   if u.life = .dead ∧ 0 < amount ∧ 0 < u.maxHP then
-    some {u with hp := min u.maxHP amount, life := .ready, activeSkill := false}
+    some {u with hp := min u.maxHP amount, windup := none, life := .ready, activeSkill := false}
   else none
 
 /-- Hundredths of a party Gradient charge. The host supplies the current
@@ -155,6 +162,12 @@ structure Hit where
   connected : Option Bool := none
   /-- Observed engine action number. Separate from the hit ordinal. -/
   actionEffect : Option Nat := none
+  /-- Observed ordinary gain, excluding explicit bonuses in the skill script. -/
+  gain : Option Gain := none
+  /-- Unmodified loss on damage. If protection changes at a threshold,
+  the host must establish when the lethal check samples the rank. -/
+  loss : Option Nat := none
+  lossBeforeGuard : Option Bool := none
   criticalHit : Option Bool := none
   brokeTarget : Option Bool := none
   deriving Repr, DecidableEq

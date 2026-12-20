@@ -45,9 +45,10 @@ structure Modifier where
 inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
 inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
 inductive Op
+  | aureole | aureoleOnS | extendStun | defiantCost | rankRule | setRank | raiseRank | lowerRank | rankBurn | healAtD | addPerfection
   | modifier | thaw | powerless | heavyAP | stancelessPower
   | loseForetell | clearForetell | clearShields | offensive | defensive | stanceless
-  | addCharge | breakTarget | grantGradient | shieldIfEmpty | shieldIfSun | doubleShields
+  | resetCharges | addCharge | breakTarget | grantGradient | shieldIfEmpty | shieldIfSun | doubleShields
   | ap | heal | revive | shield | burn | shell | rush | powerful | regen | slow
   | agile | balanced | caster | heavy | almighty | virtuose | offensiveIfNone | defensiveIfNone
   | earthStain | fireStain | iceStain | lightningStain | lightStain
@@ -62,6 +63,7 @@ structure Rule where
   amount : Nat
   limit : Limit
   modifiers : List Modifier := []
+  perk : Option Perk := none
   deriving Repr, DecidableEq, FromJson
 
 abbrev Book := Array (Option Rule)
@@ -166,9 +168,70 @@ theorem inactive {m u v c} (h : active m u v c = some false) :
 theorem missing_gate {m u v c} (h : active m u v c = none) :
     evaluate m u v c = none := by simp [evaluate,h]
 
+def hasMeter (u : Fighter) : Bool := u.style.meter.isSome
+
+/-- Multiple overrides of a native value require an observed precedence. -/
+def perks (book : Book) (u : Fighter) : Except Err (List Perk) := do
+  let mut ps := []
+  for id in u.equipped do
+    let some (some r) := book[id]? | throw (.unknownPassive id)
+    if let some p := r.perk then ps := p :: ps
+  if !ps.isEmpty && !hasMeter u then throw .missingBranch
+  if !ps.Nodup then throw .missingBranch
+  if (ps.filter fun p => [Perk.defense,.noLoss,.onlyD].contains p).length > 1 ||
+      (ps.contains .oneLost && ps.contains .halfLost) then throw .missingBranch
+  return ps
+
+def rankAdjust (ps : List Perk) (m : Meter) (ctx : Context) (axis : Axis) : Int :=
+  let r := m.rank
+  match axis with
+  | .taken => if ps.contains .defense then -20 * ((r.code : Int)-1) else 0
+  | .criticalChance => if ps.contains .critS && r == .s then 100 else 0
+  | .dealt =>
+    if ctx.mode == .burn then
+      if ps.contains .burnPower then 50 * ((r.code : Int)-1) else 0
+    else if ps.contains .defense || ps.contains .noLoss then 0
+    else if ps.contains .onlyD then (if r == .d then 50 else 0)
+    else r.bonus
+  | _ => 0
+
+/-- The ordinary engine gain is supplied independently of the explicit
+AddPerfection calls in a skill. A missing critical result is not a miss. -/
+def gainPoints (ps : List Perk) (g : Gain) (u v : Fighter) (crit : Option Bool) :
+    Except Err Nat := do
+  let base := match g.kind with
+    | .base => if ps.contains .base then 4 else g.amount
+    | .aim => if ps.contains .aim then 2 else g.amount
+    | .counter => if ps.contains .counter then 2*g.amount else g.amount
+    | .parry => if ps.contains .parry then 2 else g.amount
+    | .dodge => if ps.contains .dodge then 2 else g.amount
+    | .turn => if ps.contains .turn then 2 else g.amount
+    | _ => g.amount
+  let hit := [GainKind.base,.aim,.counter,.skill].contains g.kind
+  let mut additions := 0
+  if hit && ps.contains .critical then
+    let some result := crit | throw .missingBranch
+    if result then additions := additions+1
+  if hit && ps.contains .burning && v.has .burning then additions := additions+1
+  if hit && ps.contains .powerless && v.has .powerless then additions := additions+1
+  if ps.contains .powerful && u.has .powerful && base > 0 then additions := additions+1
+  let separate := if g.kind == .base && ps.contains .perBurn then v.stacks .burning else 0
+  -- These callbacks override the same pending value. Do not stack them
+  -- until the native ordering is known.
+  if additions > 1 || ((additions > 0 || separate > 0) && ps.contains .twice) then throw .missingBranch
+  return (if ps.contains .twice then 2*base else base) + additions + separate
+
+theorem defensive_no_damage_bonus (ps : List Perk) (m : Meter) (ctx : Context)
+    (has : ps.contains .defense = true) (direct : ctx.mode ≠ .burn) :
+    rankAdjust ps m ctx .dealt = 0 := by
+  simp only [rankAdjust,has,Bool.true_or,if_true]
+  simp [direct]
+
 def adjustments (book : Book) (axis : Axis) (u v : Fighter) (c : Context) :
     Except Err (List Int) := do
-  let mut changes := []
+  let ps ← perks book u
+  let rankDelta := u.style.meter.map (fun m => rankAdjust ps m c axis) |>.getD 0
+  let mut changes := if rankDelta == 0 then [] else [rankDelta]
   for id in u.equipped do
     let some (some r) := book[id]? | throw (.unknownPassive id)
     for m in r.modifiers do

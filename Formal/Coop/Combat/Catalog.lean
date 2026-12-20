@@ -16,6 +16,10 @@ inductive Program
   | sanctuary | tree | guardDown | intervention | speedUp | damageOnly
   | criticalCharge | lightningBreak | recovery | powerful | mezzo
   | omen | firing | wave | finalPath | shadowMark | strip | phantom | spark
+  | unleash | oldLight
+  | angels | burden | endBringer | fromFire | blitz
+  | versoCritical | versoBreak | quick | defiant | cleanseSelf | leadership | overcharge
+  | versoRecovery | versoPower | lightHolder | phantomStars | steeled
   | replayAttack | shellParty | perfectShield | partyAP
   deriving DecidableEq, Repr, FromJson
 
@@ -52,6 +56,7 @@ structure Skill where
   value : Nat
   bonus : Option Nat
   triggerEffect : Option Nat
+  costOverride : Option Nat
   conflict : Bool
   hitHint : Option Nat
   qte : Bool
@@ -231,7 +236,10 @@ def Catalog.valid (c : Catalog) : Bool :=
   c.handlers.all (fun f => f.sequences.all (· < c.sequences.size) &&
     f.settings.all (· < c.settings.size)) &&
   c.passives.all (fun p => p.evidence.valid c && (!p.conflict || p.rule.isNone) &&
-    p.rule.all (fun r => (r.op == .modifier) == !r.modifiers.isEmpty &&
+    p.rule.all (fun r =>
+      (r.perk.isSome == (r.op == .rankRule || (r.op == .setRank && r.perk == some .sealed))) &&
+      (r.op != .rankRule || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
+      (r.op == .modifier) == !r.modifiers.isEmpty &&
       (r.op != .modifier || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
       r.modifiers.all (fun m => m.delta != 0 &&
         (m.axis != .immunity || (m.gate == .always && m.delta == 1 && m.units == .one)) &&

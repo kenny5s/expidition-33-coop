@@ -29,6 +29,11 @@ structure Strike where
 
 inductive Event
   | hit (s : Strike)
+  | testAureole (actor : Actor) (eligible : Bool)
+  | transfer (donor receiver : Actor) (effect : Condition)
+  | checkBurn (source target : Actor)
+  | finishFire (source : Actor)
+  | gain (actor target : Actor) (g : Gain) (crit : Option Bool)
   | status (src target : Actor) (condition : Condition) (stack : Bool)
   | signal (owner target : Actor) (sig : Signal)
   | callback (owner target : Actor) (sig : Signal) (id : Nat)
@@ -45,6 +50,9 @@ structure Arena where
   /-- One entry per Death Bomb victim in actual order, after all modifiers. -/
   blasts : List Strike := []
   pendingRevives : Nat := 0
+  /-- Ordered host reports, with insertion index in the equipped callback list. -/
+  aureoleChecks : List (Actor × Nat × Bool) := []
+  burningContact : Option Actor := none
   gauge : Option Gauge := none
   stacking : Option Stacking := none
   trace : List Event := []
@@ -81,16 +89,88 @@ def deathEvents (i : Actor) (killer : Option Actor) : List Event :=
 
 abbrev Expansion := Except Err (Arena × List Event)
 
-def applyHit (a : Arena) (s : Strike) : Expansion := do
+/-- One notification of a given kind per mutation. An in-band loss and a
+rank demotion are distinct. Direct changes use the supplied band starts. -/
+def rankEvents (i : Actor) (before after : Meter) : List Event :=
+  let signal := fun sig => Event.signal i i sig
+  let lost := if after.points < before.points then [signal .perfectionLoss] else []
+  if after.rank.code > before.rank.code then [signal .rankUp]
+  else if after.rank.code < before.rank.code then signal .rankDown :: lost
+  else lost
+
+theorem no_rank_change (i m) : rankEvents i m m = [] := by simp [rankEvents]
+
+def Arena.setMeter (a : Arena) (i : Actor) (u : Fighter) (m : Meter) : Expansion := do
+  let some old := u.style.meter | throw .missingBranch
+  if !m.valid || old.bands != m.bands then throw .unverified
+  return (a.put i {u with style.meter := some m},rankEvents i old m)
+
+def applyGain (book : Book) (a : Arena) (i target : Actor) (g : Gain) (crit : Option Bool) :
+    Expansion := do
+  let u ← a.get i
+  let v ← a.get target
+  let some m := u.style.meter | throw .missingBranch
+  if !u.alive then throw .invalidLife
+  let n ← gainPoints (← perks book u) g u v crit
+  a.setMeter i u (m.gain n)
+
+def sampleProtection (before after : Bool) (lossFirst : Option Bool) : Except Err Bool :=
+  if before == after then .ok before else
+    match lossFirst with
+    | none => .error .missingBranch
+    | some true => .ok after
+    | some false => .ok before
+
+theorem uncertain_lethal (before after : Bool) (changed : before ≠ after) :
+    sampleProtection before after none = .error .missingBranch := by
+  simp [sampleProtection,changed]
+
+theorem stable_lethal (value : Bool) (order : Option Bool) :
+    sampleProtection value value order = .ok value := by simp [sampleProtection]
+
+/-- Rank protection is separate from one-shot Survivor. Only decide a
+lethal crossing with evidence for the native protection check. -/
+def rankedDamage (ps : List Perk) (attacker u : Fighter) (h : Hit) (i : Actor) :
+    Except Err (Fighter × Impact × List Event) := do
+  let (v,impact) := damage u h
+  if impact == .ignored || impact == .absorbed then
+    if h.loss.getD 0 != 0 then throw .stale
+    return (v,impact,[])
+  let some m := u.style.meter | do
+    if h.loss.isSome || h.lossBeforeGuard.isSome then throw .stale
+    return (v,impact,[])
+  let some loss := h.loss | throw .missingBranch
+  let next := m.damageLoss ps loss (attacker.has .powerless)
+  let events := rankEvents i m next
+  let before := m.rank.saves ps
+  let after := next.rank.saves ps
+  if h.amount ≥ u.hp && (before || after) then
+    if ← sampleProtection before after h.lossBeforeGuard then
+      if u.survivor || u.activeSkill then throw .missingBranch
+      return ({u with hp := 1,style.meter := some next},.survived,events)
+  return ({v with style.meter := some next},impact,events)
+
+def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
   if !s.hit.consistent then throw .stale
   let attacker ← a.get s.source
   let u ← a.get s.target
-  let (v,outcome) := damage u s.hit
+  let mut gain := []
+  if attacker.alive && attacker.style.meter.isSome && u.alive && attacker.team != u.team then
+    let some connected := s.hit.connected | throw .missingBranch
+    if connected then
+      let some g := s.hit.gain | throw .missingBranch
+      if ![GainKind.base,.aim,.counter,.skill].contains g.kind ||
+          (attacker.activeSkill && g.kind != .skill) then throw .stale
+      gain := [.gain s.source s.target g s.hit.criticalHit]
+    else if s.hit.gain.isSome then throw .stale
+  else if s.hit.gain.isSome then throw .stale
+  let (v,outcome,changes) ← rankedDamage (← perks book u) attacker u s.hit s.target
+  let v := if v.hp < u.hp then {v with windup := none} else v
   let next := a.put s.target v
   let send := fun sig => Event.signal s.target s.source sig
   match outcome with
-  | .lethal => return (next,deathEvents s.target (some s.source))
-  | .deferred => return (a.put s.target {v with killer := some s.source},[])
+  | .lethal => return (next,gain ++ changes ++ deathEvents s.target (some s.source))
+  | .deferred => return (a.put s.target {v with killer := some s.source},gain ++ changes)
   | .survived | .hurt =>
     let crossed := u.hp*2 ≥ u.maxHP && v.hp*2 < v.maxHP
     let marks := if u.has .mark then [Event.signal s.source s.target .hitMarked] else []
@@ -100,9 +180,9 @@ def applyHit (a : Arena) (s : Strike) : Expansion := do
     let skill := if attacker.activeSkill then onHit .stunned .hitSkillStunned else []
     let children := [send .damaged] ++ (if crossed then [send .belowHalf] else []) ++ marks ++
       stuns ++ skill ++ onHit .burning .hitBurning ++ onHit .frozen .hitFrozen
-    return (next,children)
-  | .absorbed => return (next,[send .shieldLost,.signal s.source s.target .brokeShield])
-  | .ignored => return (next,[])
+    return (next,gain ++ changes ++ children)
+  | .absorbed => return (next,gain ++ [send .shieldLost,.signal s.source s.target .brokeShield])
+  | .ignored => return (next,gain)
 
 /-- The cleanse set is an explicit modeling assumption. -/
 def negative : Status → Bool
@@ -139,6 +219,13 @@ theorem consume_exact {xs ys zs} (ok : consume xs ys = some zs) :
       omega
     · contradiction
 
+def afterDefiant (hp : Nat) : Nat := max 1 ((7*hp+5)/10)
+
+theorem defiant_safe {hp : Nat} (living : 0 < hp) :
+    1 ≤ afterDefiant hp ∧ afterDefiant hp ≤ hp := by
+  unfold afterDefiant
+  omega
+
 /-- Percentages use floor division, with a minimum of one HP on revival.
 Sun and Moon count deltas before any host-specific phase transition. -/
 def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := do
@@ -172,6 +259,8 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     let some v := u.revive (max 1 (u.maxHP*n/100)) | throw .invalidLife
     return (a.put i {v with killer := none},[.signal i i .revived])
   if !u.alive then return (a,[])
+  if [Op.shield,.doubleShields,.shieldIfEmpty,.shieldIfSun,.heal].contains op &&
+      (← perks book u).contains .sealed then return (a,[])
   match op with
   | .agile => return switchMask .agile .agile
   | .balanced => return switchMask .balanced .balanced
@@ -197,7 +286,35 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .burnPerFire => applyBurn (n*fromUnit.style.stains.count .fire)
   | .loseAP => return set {u with ap := u.ap-n}
   | .ap => grant n
-  | .modifier => throw .unverified
+  | .aureole =>
+    if u.aureole then throw .missingBranch
+    return set {u with aureole := true}
+  | .aureoleOnS =>
+    let some m := u.style.meter | throw .missingBranch
+    if m.rank != .s then return (a,[])
+    return (a,[.effect i i .setRank 1,.effect i i .aureole 1])
+  | .extendStun =>
+    let some stun := u.statuses.find? (·.tag == .stunned) | return (a,[])
+    let some turns := stun.remaining | throw .missingBranch
+    return set (u.applyStatus {stun with remaining := some (turns+1)} false)
+  | .defiantCost => return set {u with hp := afterDefiant u.hp}
+  | .modifier | .rankRule => throw .unverified
+  | .setRank | .raiseRank | .lowerRank =>
+    let some m := u.style.meter | throw .missingBranch
+    if op == .setRank then
+      let some r := Rank.read n | throw .unverified
+      a.setMeter i u (m.select r)
+    else
+      if n != 1 then throw .unverified
+      if op == .lowerRank && m.rank == .d then throw .invalidCost
+      a.setMeter i u (m.step (op == .raiseRank))
+  | .addPerfection => applyGain book a i i ⟨.bonus,n⟩ none
+  | .rankBurn =>
+    let some m := fromUnit.style.meter | throw .missingBranch
+    applyBurn (n*m.rank.code)
+  | .healAtD =>
+    let some m := u.style.meter | throw .missingBranch
+    if m.rank == .d then return (a,[.effect i i .heal n]) else return (a,[])
   | .powerless => return set (buff .powerless)
   | .clearShields =>
     if u.shields == 0 then return (a,[])
@@ -222,6 +339,9 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     if src != i && fromUnit.team == u.team && v.hp > u.hp then
       return notify v .healingAlly
     return set v
+  | .resetCharges =>
+    if u.style.chargeCap.isNone then throw .missingBranch
+    return set {u with style.charges := 0}
   | .addCharge =>
     let some cap := u.style.chargeCap | throw .missingBranch
     return set {u with style.charges := min cap (u.style.charges+n)}
@@ -251,15 +371,51 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .play => return set {u with immediateTurn := true}
   | .survivor => return set {u with survivor := true}
   | .setOne => return set {u with hp := 1}
-  | .suicide => return (a.put i {u with life := .dead, hp := 0},deathEvents i none)
+  | .suicide => return (a.put i {u with life := .dead, hp := 0,windup := none},deathEvents i none)
   | .bomb =>
     let b :: rest := a.blasts | throw (.missingDamage src i)
     if b.source != src || b.target != i then throw .stale
     return ({a with blasts := rest},[.hit b])
   | .revive => throw .invalidLife
 
+def tryAureole (u : Fighter) (eligible : Bool) : Except Err Fighter :=
+  if !u.aureole then .error .stale
+  else if !eligible then .ok u
+  else match u.revive u.maxHP with
+    | none => .error .invalidLife
+    | some v => .ok {v with aureole := false,killer := none}
+
+theorem aureole_consumed {u v} (success : tryAureole u true = .ok v) :
+    v.aureole = false ∧ tryAureole v true = .error .stale := by
+  cases h : u.aureole <;> cases r : u.revive u.maxHP <;> simp [tryAureole,h,r] at success
+  subst v
+  simp [tryAureole]
+
 def expand (book : Book) (a : Arena) : Event → Expansion
-  | .hit s => applyHit a s
+  | .testAureole i eligible => do
+    let u ← a.get i
+    let v ← tryAureole u eligible
+    return (a.put i v, if eligible then [.signal i i .revived] else [])
+  | .transfer donor receiver status => do
+    let u ← a.get donor
+    let v ← a.get receiver
+    let some old := u.statuses.find? (·.tag == status.tag) | throw .stale
+    if donor == receiver || u.team != v.team || !u.alive || !v.alive then throw .invalidTarget
+    if !negative status.tag || status.remaining != old.remaining || status.stacks == 0 then throw .stale
+    if v.has status.tag then throw .missingBranch
+    let cleared := a.put donor (u.remove status.tag)
+    return (cleared.put receiver (inflict book v status false),[])
+  | .checkBurn src i => do
+    let u ← a.get i
+    if u.has .burning then return ({a with burningContact := some src},[])
+    return (a,[])
+  | .finishFire src => do
+    if let some i := a.burningContact then
+      if i != src then throw .stale
+      return ({a with burningContact := none},[.effect src src .heal 20])
+    return (a,[])
+  | .hit s => applyHit book a s
+  | .gain i target g crit => applyGain book a i target g crit
   | .status src i condition stack => do
     let _ ← a.get src
     let u ← a.get i
@@ -272,11 +428,20 @@ def expand (book : Book) (a : Arena) : Event → Expansion
   | .effect src i op n => applyEffect book a src i op n
   | .signal i target sig => do
     let u ← a.get i
-    return (a,u.equipped.map (.callback i target sig ·))
+    let a := if sig == .turn && u.windup == some .charging && u.alive then
+      a.put i {u with windup := some .ready} else a
+    let events := u.equipped.map (.callback i target sig ·)
+    if sig == .death && u.aureole then
+      let (actor,index,canRevive) :: rest := a.aureoleChecks | throw .missingBranch
+      if actor != i || index > events.length then throw .stale
+      return ({a with aureoleChecks := rest},
+        events.take index ++ [.testAureole i canRevive] ++ events.drop index)
+    return (a,events)
   | .callback i target sig id => do
     let u ← a.get i
     let some (some r) := book[id]? | throw (.unknownPassive id)
-    if r.op == .modifier || sig != r.trigger then return (a,[])
+    if r.op == .modifier || r.op == .rankRule || sig != r.trigger then return (a,[])
+    if r.op == .revive && sig == .death && u.alive then return (a,[])
     let some v := claim u id r.limit | return (a,[])
     let ids := recipients a u.team i target r.scope
     return (a.put i v, ids.map fun j => .effect i j r.op r.amount)
@@ -319,7 +484,7 @@ def drain (book : Book) : Nat → Arena → List Event → Except Err Arena
     drain book n {b with trace := e :: b.trace} (children ++ rest)
 
 def supported (book : Book) (a : Arena) : Bool :=
-  a.roster.all fun u => u.equipped.all fun id => (book[id]?.join).isSome
+  a.roster.all fun u => (perks book u).toOption.isSome
 
 def resolve (book : Book) (fuel : Nat) (a : Arena) (events : List Event) : Except Err Arena :=
   if a.valid && supported book a then
@@ -348,13 +513,19 @@ theorem no_partial (book a e es) : drain book 0 a (e :: es) = .error .overflow :
 
 inductive Outcome | wait | fighting | victory | defeat | simultaneous deriving Repr, DecidableEq
 
+def Arena.pendingAureole (a : Arena) :=
+  a.roster.any (fun u => u.life == .dead && u.aureole)
+
 def outcome (a : Arena) : Outcome :=
-  if a.pendingRevives > 0 || a.roster.any (·.life == .queued) then .wait
+  if a.pendingRevives > 0 || a.pendingAureole || a.roster.any (·.life == .queued) then .wait
   else match (a.members .expedition).isEmpty, (a.members .enemy).isEmpty with
     | false,false => .fighting
     | false,true => .victory
     | true,false => .defeat
     | true,true => .simultaneous
+
+theorem aureole_blocks (a : Arena) (pending : a.pendingAureole = true) :
+    outcome a = .wait := by simp [outcome,pending]
 
 theorem pending_blocks (a : Arena) (h : 0 < a.pendingRevives) : outcome a = .wait := by
   simp [outcome,h]

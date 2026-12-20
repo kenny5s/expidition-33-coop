@@ -54,20 +54,29 @@ def legalTargets (a : Arena) (team : Team) (sk : Skill) (ids : List Actor) : Boo
     match sk.target with
     | .oneAlly =>
       let multi := sk.program == .speedUp || sk.program == .revitalize ||
-        sk.program == .powerful || sk.program == .shellParty
+        sk.program == .powerful || sk.program == .versoPower || sk.program == .shellParty
       ids.length ≤ (if multi then 3 else 1) && ids.all (allies.contains ·)
     | .fallen => ids.length == 1 && ids.all ((a.members team .dead).contains ·)
     | .oneFoe => ids.length == 1 && ids.all (foes.contains ·)
     | .allies => exactSet allies
     | .foes => exactSet foes
-    | .unspecified => (sk.program == .recovery || sk.program == .mezzo) && ids.length == 1
+    | .unspecified => [.recovery,.mezzo,.versoRecovery,.overcharge].contains sk.program && ids.length == 1
 
 structure Pool where
   /-- Count for this item ID only. -/
   stock : Nat := 0
   deriving DecidableEq, Repr
 
+inductive Forced | prepare | release | cancel deriving DecidableEq, Repr
+
 structure Cast where
+  forced : Option Forced := none
+  /-- Host verdict after Blitz's archetype exclusions. -/
+  executionEligible : Option Bool := none
+  /-- Burden recreates instances with copied duration. Host supplies the
+  resulting stack counts and the transfer order. -/
+  transfers : Option (List (Actor × Condition)) := none
+  exactRank : Option Rank := none
   actor : Actor
   targets : List Actor
   overcharge : Bool := false
@@ -100,6 +109,12 @@ def charge (book : Book) (u : Fighter) (sk : Skill) (c : Cast) (gauge : Option G
     return (u,c.pool,some paid,spent)
   | .ap =>
     let some price := sk.price | throw .invalidCost
+    let override ← if sk.program == .phantomStars then do
+      let some exact := c.exactRank | throw .missingBranch
+      let some meter := u.style.meter | throw .missingBranch
+      pure (meter.rank == exact)
+    else pure c.overcharge
+    let price := if override then sk.costOverride.getD price else price
     let free := c.overcharge && (sk.program == .light || sk.program == .rebirth || sk.program == .replayAttack)
     let cuts ← if free then pure [] else
       adjustments book .discount u u {mode := .skill,tags := c.tags}
@@ -108,10 +123,12 @@ def charge (book : Book) (u : Fighter) (sk : Skill) (c : Cast) (gauge : Option G
 
 def Program.damages (p : Program) : Bool :=
   [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak,
+   .unleash,.oldLight,.angels,.endBringer,.blitz,.fromFire,
+   .versoCritical,.versoBreak,.quick,.defiant,.cleanseSelf,.lightHolder,.phantomStars,.steeled,
    .omen,.firing,.wave,.finalPath,.shadowMark,.strip,.phantom,.spark,.replayAttack].contains p
 
 def Program.needsContact (p : Program) : Bool :=
-  [.spark,.omen,.finalPath,.shadowMark,.shot,.tsunami].contains p
+  [.unleash,.angels,.endBringer,.blitz,.fromFire,.spark,.omen,.finalPath,.shadowMark,.shot,.tsunami,.defiant,.versoCritical,.versoBreak,.quick,.phantomStars].contains p
 
 /-- A qualifying contact is necessary for the guarded effect. It never
 proves that an attempted Break succeeded. -/
@@ -121,6 +138,24 @@ def qualifies (index : Nat) (h : Hit) : Bool :=
 theorem guarded_contact {index h} (ok : qualifies index h = true) :
     h.actionEffect = some index ∧ h.connected = some true := by
   simpa [qualifies] using ok
+
+/-- Exact rational coefficients at the damage-builder boundary. Neither
+function supplies the final HP deduction. The full-charge switch is opaque
+in the extracted expressions, so its selected value is an explicit input. -/
+def unleashRatio (u : Fighter) (q : Nat) (fullBonus : Option Bool) : Except Err (Nat × Nat) := do
+  let some cap := u.style.chargeCap | throw .missingBranch
+  let some boosted := fullBonus | throw .missingBranch
+  if cap == 0 || u.style.charges > cap || (boosted && u.style.charges != cap) then throw .stale
+  return (3 * (10+q) * (5+u.style.charges) * (if boosted then 5 else 4),400)
+
+def oldLightRatio (u : Fighter) : Nat × Nat :=
+  (3*u.maxHP + 5*u.hp,10*u.maxHP)
+
+theorem old_light_bounds (u : Fighter) (ok : u.hp ≤ u.maxHP) :
+    3*u.maxHP ≤ (oldLightRatio u).1 ∧ (oldLightRatio u).1 ≤ 8*u.maxHP := by
+  unfold oldLightRatio
+  simp only
+  omega
 
 def maskOp : Mask → Op
   | .agile => .agile | .balanced => .balanced | .heavy => .heavy
@@ -170,11 +205,14 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
     for target in c.targets do
       let group := c.hits.filter (fun h => h.source == src && h.target == target)
       if group.length != n then throw (.missingDamage src target)
+      if sk.program == .oldLight && group.map (·.hit.actionEffect) != (List.range n).map some then
+        throw .missingBranch
       if let some k := sk.triggerEffect then
         let indices := group.filterMap (·.hit.actionEffect)
         if indices.length != n || !indices.contains k then throw .missingBranch
         if !indices.Nodup then throw .stale
     let mut seen : List Actor := []
+    let mut touched := false
     for h in c.hits do
       if (sk.program.needsContact || sk.triggerEffect.isSome) && h.hit.connected.isNone then
         throw .missingBranch
@@ -187,23 +225,38 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
       hits := Event.hit h :: hits
       if let some k := sk.triggerEffect then
         if sk.program == .shot && qualifies k h.hit then hits := .effect src h.target .mark 1 :: hits
+      if sk.program == .oldLight && c.overcharge then hits := self .ap 2 :: hits
+      if sk.program == .phantomStars then
+        seen := h.target :: seen
+        if h.hit.brokeTarget == some true && seen.count h.target != n then throw .stale
       if sk.program == .wave then
         seen := h.target :: seen
         if seen.count h.target == n then hits := .effect src h.target .clearForetell 1 :: hits
       if h.hit.connected == some true then
+        if sk.program == .unleash then hits := self .resetCharges 1 :: hits
+        if sk.program == .angels then hits := self .addPerfection 1 :: hits
+        if sk.program == .fromFire then hits := .checkBurn src h.target :: hits
+        if sk.program == .endBringer && c.overcharge && !touched then
+          hits := .effect src h.target .extendStun 1 :: hits
+          touched := true
+        if sk.program == .quick && c.overcharge then hits := self .addPerfection 10 :: hits
         if sk.program == .omen then hits := .effect src h.target .foretell 2 :: hits
         if sk.program == .finalPath then hits := .effect src h.target .foretell 10 :: hits
         if sk.program == .spark then
           hits := .effect src h.target .burn (if c.overcharge then 5 else 3) :: hits
-      if sk.program == .criticalCharge && h.hit.criticalHit.isNone then throw .missingBranch
+      if [.criticalCharge,.versoCritical].contains sk.program && h.hit.criticalHit.isNone then throw .missingBranch
       if sk.program == .lightningBreak && h.hit.brokeTarget.isNone then throw .missingBranch
       if h.hit.criticalHit == some true then
         hits := .signal src h.target .skillCritical :: .signal src h.target .critical :: hits
+        if sk.program == .versoCritical then
+          let some bonus := sk.bonus | throw .unverified
+          hits := self .addPerfection bonus :: hits
         if sk.program == .criticalCharge then
           let some bonus := sk.bonus | throw .unverified
           hits := self .addCharge bonus :: hits
       if h.hit.brokeTarget == some true then
         hits := .signal src h.target .breakEnemy :: .effect src h.target .breakTarget 1 :: hits
+        if sk.program == .versoBreak then hits := self .setRank 5 :: hits
         if sk.program == .lightningBreak then
           let some bonus := sk.bonus | throw .unverified
           hits := self .addCharge bonus :: hits
@@ -213,6 +266,55 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
     (connected.map Strike.target).eraseDups.map (fun id => Event.effect src id op amount)
   match sk.program with
   | .native => throw .unverified
+  | .unleash | .oldLight => return hits
+  | .angels => return hits ++ [self .aureole 1]
+  | .endBringer => return hits
+  | .blitz =>
+    let [h] := c.hits | throw .missingBranch
+    let victim ← a.get h.target
+    if victim.hp*10 < victim.maxHP then
+      let some eligible := c.executionEligible | throw .missingBranch
+      if eligible && h.hit.connected == some true && (damage victim h.hit).2 != .lethal then
+        throw .missingBranch
+    return hits ++ [self .play 1]
+  | .fromFire =>
+    if a.burningContact.isSome then throw .stale
+    return hits ++ [.finishFire src]
+  | .burden =>
+    let some moved := c.transfers | throw .missingBranch
+    let mut expected := []
+    for i in c.targets.erase src do
+      let donor ← a.get i
+      for condition in donor.statuses do
+        if negative condition.tag then expected := (i,condition.tag) :: expected
+    if expected.isEmpty then throw .invalidTarget
+    let actual := moved.map fun entry => (entry.1,entry.2.tag)
+    if !actual.Nodup || expected.length != actual.length || !expected.all (actual.contains ·) then
+      throw .stale
+    return (moved.map (fun entry => Event.transfer entry.1 src entry.2)) ++ [self .raiseRank 1]
+  | .versoCritical | .versoBreak | .quick | .phantomStars | .steeled => return hits
+  | .cleanseSelf => return self .cleanse 1 :: hits
+  | .defiant =>
+    let some last := c.hits.getLast? | throw .missingBranch
+    let mark := if last.hit.connected == some true then all .mark 1 else []
+    return hits ++ mark ++ [self .defiantCost 1]
+  | .lightHolder =>
+    return hits ++ (if c.overcharge then [self .ap 2] else []) ++ [self .raiseRank 1]
+  | .leadership =>
+    if q > 2 then throw .unmatchedPrompt
+    let others := c.targets.erase src
+    if others.isEmpty then throw .invalidTarget
+    let amount := n + q + (if c.overcharge then 1 else 0)
+    return self .lowerRank 1 :: others.map fun i => .effect src i .ap amount
+  | .overcharge => return [self .setOne 1,self .setRank 4,self .ap 9]
+  | .versoRecovery =>
+    if q > 2 then throw .unmatchedPrompt
+    return [self .heal (if c.overcharge then 100 else n),self .addPerfection q,self .cleanse 1]
+  | .versoPower =>
+    let some perfect := c.perfectCount | throw .missingBranch
+    if q > 2 || perfect > q then throw .unmatchedPrompt
+    if c.targets.length != min (a.members team).length (1+q-perfect) then throw .invalidTarget
+    return all .powerful (if c.overcharge then 5 else n) ++ [self .addPerfection perfect]
   | .light =>
     if q > 4 then throw .unmatchedPrompt
     return all .heal (n+5*q) ++ all .cleanse 1
@@ -276,14 +378,43 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
   | .intervention => return all .play 1 ++ all .ap n
   | .speedUp => return all .rush n
 
+/-- Preparation charges AP once. The native next-turn callback supplies
+the release or cancellation verdict, including any randomly chosen target. -/
+def stage (book : Book) (a : Arena) (sk : Skill) (c : Cast) (u : Fighter)
+    (q fuel : Nat) : Except Err (Arena × Pool) := do
+  if sk.program != .steeled || !u.alive || u.activeSkill || !hasMeter u then throw .wrongPhase
+  if !c.hits.isEmpty || q != 0 then throw .stale
+  match c.forced,u.windup with
+  | some .prepare,none =>
+    if !legalTargets a u.team sk c.targets then throw .invalidTarget
+    let (paid,pool,_,_) ← charge book u sk c a.gauge
+    let ready := a.put c.actor {paid with windup := some .charging}
+    return (← resolve book fuel ready [],pool)
+  | some .cancel,some .ready =>
+    let cleared := a.put c.actor {u with windup := none}
+    return (← resolve book fuel cleared [],c.pool)
+  | _,_ => throw .wrongPhase
+
+def isRelease (u : Fighter) (c : Cast) : Bool :=
+  u.alive && !u.activeSkill && u.windup == some .ready && c.forced == some .release
+
+theorem no_early_release (u : Fighter) (c : Cast) (h : u.windup ≠ some .ready) :
+    isRelease u c = false := by simp [isRelease,h]
+
 def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
     Except Err (Arena × Pool) := do
   if sk.conflict || sk.program == .native then throw .unverified
+  if a.pendingAureole then throw .pending
   if !sk.qte && q != 0 then throw .unmatchedPrompt
   let u ← a.get c.actor
+  if sk.character.endsWith "Verso" && !hasMeter u then throw .missingBranch
+  if sk.program == .steeled then
+    if c.forced != some .release then return ← stage book a sk c u q fuel
+    if !isRelease u c then throw .wrongPhase
+  else if c.forced.isSome || u.windup.isSome then throw .wrongPhase
   if !legalTargets a u.team sk c.targets then throw .invalidTarget
   if sk.target == .unspecified && c.targets != [c.actor] then throw .invalidTarget
-  if [.criticalCharge,.lightningBreak,.powerful,.recovery].contains sk.program &&
+  if [.unleash,.criticalCharge,.lightningBreak,.powerful,.recovery].contains sk.program &&
       u.style.chargeCap.isNone then throw .missingBranch
   -- An equipped conditional callback cannot be silently lost if the caller
   -- omitted a per-hit observation on another skill.
@@ -292,11 +423,13 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
       if (r.trigger == .critical || r.trigger == .skillCritical) &&
           c.hits.any (·.hit.criticalHit.isNone) then throw .missingBranch
       if r.trigger == .breakEnemy && c.hits.any (·.hit.brokeTarget.isNone) then throw .missingBranch
-  let (v,pool,gauge,spent) ← charge book u sk c a.gauge
+  let (v,pool,gauge,spent) ← if sk.program == .steeled then
+    pure ({u with windup := none},c.pool,a.gauge,[])
+  else charge book u sk c a.gauge
   let (pre,post) ← resources sk c
   let effects ← program a u.team sk c q
   let start := a.put c.actor {v with activeSkill := true}
-  let healing := [.light,.revitalize,.tree,.recovery].contains sk.program
+  let healing := [.light,.revitalize,.tree,.recovery,.versoRecovery].contains sk.program
   let castSignals := if sk.cost == .gradient then [Event.signal c.actor c.actor .gradientCast] else []
   let afterCast := if healing then [Event.signal c.actor c.actor .healingSkill] else []
   let settled ← resolve book fuel {start with gauge}
@@ -307,7 +440,8 @@ def playSkill (cat : Catalog) (id : Nat) (a : Arena) (c : Cast) (s : Room.State)
     (l : Log) (windows : List Window) (cues : List Cue) (fuel : Nat) :
     Except Err (Log × Arena × Pool) := do
   let some sk := cat.skills[id]? | throw .unverified
-  if sk.qte == windows.isEmpty then throw .unmatchedPrompt
+  let prompt := sk.qte && (sk.program != .steeled || c.forced == some .release)
+  if prompt == windows.isEmpty then throw .unmatchedPrompt
   let (next,q) ← combo s l c.actor windows cues
   let (b,pool) ← project cat.book a sk c q fuel
   return (next,b,pool)

@@ -18,7 +18,7 @@ def add(keys, trigger, op, amount, scope="owner", limit="always"):
     for key in keys.split():
         if key in RULES:
             raise ValueError("Duplicate rule " + key)
-        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[])
+        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None)
 
 
 add("AutoDeath", "battle", "suicide", 1)
@@ -194,6 +194,74 @@ add("Stains_GenerateStainsOnGradientAttack", "gradientCast", "lightStain", 1)
 add("Stains_+RandomStainOnHeal", "healingSkill", "lightStain", 1)
 
 
+# Perfection gain/loss policies, dealt and received modifiers, and lethal
+# guards are evaluated by the meter reducer instead of signal callbacks.
+for key, perk in {
+    "PerfectDefense": "defense", "PerfectDefenseB": "defense",
+    "Perfection_IncreasedDamageOnRankD": "onlyD", "Perfection_AlwaysCritOnRankS": "critS",
+    "Perfection_BurnDamagePerRank": "burnPower", "Perfection_SurvivorRankA": "surviveA",
+    "Perfection_ImmortalRankS": "surviveS", "Perfection_MinC": "minC",
+    "Perfection_NoPerfectionLossButNoDamageIncrease": "noLoss",
+    "Perfection_RankLossOneByOne": "oneLost", "Perfection_HalfLostOnHit": "halfLost",
+    "Perfection_NoPerfectionLossOnPowerlessEnemy": "powerlessGuard",
+    "Perfection_CountersPerfection+": "counter", "Perfection_Attackx2": "base",
+    "Perfection_DoubleOnFreeAimShots": "aim", "Perfection_Parryx2": "parry",
+    "Perfection_Dodgex2": "dodge", "Perfection_OnTurnStart": "turn", "Perfection_x2": "twice",
+    "Perfection_DoublePerfectionVSBurn": "perBurn", "Perfection_Perfection+1OnCrit": "critical",
+    "Perfection_Perfection+1OnBurn": "burning", "Perfection_Perfection+1OnPowerful": "powerful",
+    "Perfection_Perfection+1OnPowerlessEnemy": "powerless",
+}.items():
+    add(key, "other", "rankRule", 0)
+    RULES[key]["perk"] = perk
+
+for rank, code in zip("CBAS", range(2, 6), strict=True):
+    add("Perfection_StartRank" + rank, "battle", "setRank", code)
+add("Perfection_StartRankSButNoHeal", "battle", "setRank", 5)
+RULES["Perfection_StartRankSButNoHeal"]["perk"] = "sealed"
+add("AureoleRankSToD", "rankUp", "aureoleOnS", 1)
+add("StartD", "turn", "setRank", 1)
+add("Perfection_RankUpOnCounter", "counter", "raiseRank", 1)
+add("Perfection_RankUpOnMark", "appliedMark", "raiseRank", 1)
+add("Perfection_SwitchRankSOnBreak", "breakEnemy", "setRank", 5)
+add("Perfection_BurnOnBaseAtkPerRank", "base", "rankBurn", 2, "target")
+add("Perfection_AttackLifestealOnD", "base", "healAtD", 20)
+
+
+def verify_ranks(luminas, skills):
+    def require(table, key, expected):
+        if table.get(key) != Decimal(str(expected)):
+            raise ValueError("Review rank balance for " + key)
+
+    for i, rank in enumerate("DCBAS"):
+        require(skills, "Verso_Perfection_Rank" + rank + "Multiplier", [1, 1.25, 1.5, 2, 3][i])
+        require(luminas, "Perfection_BurnOnBaseAtkPerRank_BurnAmountOnRank" + rank, 2 * (i + 1))
+        require(luminas, "Perfection_BurnDamagePerRank_BurnDamageMultiplierOnRank" + rank, 1 + i / 2)
+        for variant in ("PerfectDefense", "PerfectDefenseB"):
+            require(luminas, "Perfection_" + variant + "_RankDefense" + rank, Decimal(5-i) / 5)
+    for key, expected in {
+        "AttackLifestealOnD_PercentHeal": "0.2", "AttackPerfection+_NewPerfection": 4,
+        "CountersPerfection+_CounterPerfectionMultiplier": 2, "Dodgex2_NewPerfection": 2,
+        "DoubleOnFreeAimShots_NewPerfection": 2, "Parryx2_newPerfection": 2,
+        "OnTurnStart_NewPerfectionOnTurnStart": 2, "StartRankSButNoHeal_HealNewAmount": 0,
+        "IncreasedDamageOnRankD_RankDMultiplier": "1.5", "DoublePerfectionVSBurn_BurnPerfectionIncrease": 1,
+        "NoPerfectionLossButNoDamageIncrease_RankDamageMultiplier": 1,
+        "PerfectDefense_RankDamageDealtMultiplier": 1, "PerfectDefenseB_RankDamageDealtMultiplier": 1,
+    }.items():
+        require(luminas, "Perfection_" + key, expected)
+    for tag in ("Crit", "Burn", "Powerful", "PowerlessEnemy"):
+        require(luminas, "Perfection_Perfection+1On" + tag + "_PerfectionBonus", 1)
+    require(luminas, "Survivor_SetHpValue", 1)
+    for key, expected in {
+        "Leadership_BaseApGain": 2, "Leadership_ApGainPerQTE": 1, "Leadership_OverchargeApGain": 1,
+        "Leadership_RankLossAmount": -1, "PerfectRecovery_BaseHeal": "0.5",
+        "PerfectRecovery_OverchargeHealMultiplier": 2, "PerfectRecovery_PerfectionPerQte": 1,
+        "Powerful_BasePowerfuLDuration": 3, "Powerful_IncreasedPowerfulDuration": 5,
+        "Powerful_PerfectionPerQte": 1, "QuickStrike_PerfectionBonus": 10,
+        "FromFire_HealPercentage": "0.2", "LightHolder_OverchargeAPGain": 2, "Overcharge_NewHpValue": 1, "DefiantStrike_HpPercentLoss": "0.3",
+    }.items():
+        require(skills, key, expected)
+
+
 def adjust(keys, axis, delta, gate="always", units="one", *, status=None, element=None):
     """Signed percentages, or flat points for cost, shield and resource channels."""
     for key in keys.split():
@@ -329,6 +397,18 @@ def verify_adjustments(name, keys, settings):
 
 # Value is percentage, AP amount, or number of final damage inputs per target.
 SKILLS = {
+    "UnleashCharge": ("unleash", 1), "OldLightHolder": ("oldLight", 6),
+    "Blitz": ("blitz", 1), "Burden": ("burden", 1), "AngelsEyes": ("angels", 8),
+    "EndBringer": ("endBringer", 6), "FromFire": ("fromFire", 3),
+    "Combo1": ("versoCritical", 5), "StrikeStorm": ("versoCritical", 5),
+    "PerfectBreak": ("versoBreak", 1), "MarkingShot": ("shot", 1),
+    "LightHolder": ("lightHolder", 5), "PerfectRecovery": ("versoRecovery", 50),
+    "Powerful": ("versoPower", 3), "DefiantStrike": ("defiant", 2),
+    "Leadership": ("leadership", 2), "Overcharge": ("overcharge", 1),
+    "Purification": ("cleanseSelf", 2), "QuickStrike": ("quick", 1),
+    "PhantomStars": ("phantomStars", 5), "SteeledStrike": ("steeled", 13),
+    "BerserkSlash": ("damageOnly", 3), "SpeedBurst": ("damageOnly", 5),
+    "FollowUp": ("damageOnly", 1), "AscendingAssault": ("damageOnly", 1),
     "HealingLight": ("light", 30), "Revitalization": ("revitalize", 40),
     "Rebirth": ("rebirth", 30), "PhoenixFlame": ("phoenix", 50),
     "MarkingShot_Gustave": ("shot", 1), "Sabotage": ("shot", 1),
@@ -415,6 +495,27 @@ def check_action(skill, script):
         require(len(found) == 1)
         return found[0]
 
+    if skill == "UnleashCharge":
+        require(site("DealDamages") < 1915 < site("ChangeCharge") < site("TryPerformBreakStun"))
+        require(expr["1915"] == ["guard", ["local", "CallFunc_DealDamages_HasHit"]])
+        require(expr["1976"][2][-1][1] == "GetCurrentChargeCount" and
+                expr["2030"][2] == ["call", "Multiply_IntInt", [expr["1976"][1], ["int", -1]]] and
+                expr["2072"][2][2] == [expr["2030"][1]])
+        require(expr["1577"][2][2][1] == ["unknown", "EX_SwitchValue"] and
+                expr["1734"][2][-1][2][2] == expr["1577"][1])
+        return None
+    if skill == "OldLightHolder":
+        # Check the switch separately from the HP coefficient actually used
+        # by MakeDamageBuilder. The six numbered branches set a different field.
+        for index, pc in enumerate((38, 108, 178, 248, 318, 388)):
+            lhs, rhs = expr[str(pc)][2][2]
+            require(lhs[-1] == ["field", "CurrentActionEffectNumber"] and rhs == ["int", index])
+        require(expr["942"][2][2][1] == ["decimal", "0.5"] and
+                expr["988"][2][2][1] == expr["942"][1] and
+                expr["1182"][2][-1][2][2] == expr["988"][1])
+        require(expr["1438"] == ["guard", ["context", ["field", "SkillState"], ["field", "IsOvercharged"]]]
+                and site("DealDamages") < site("GainAP"))
+        return None
     if skill in CONTACT_GATES:
         index, effect = CONTACT_GATES[skill]
         eq, both = site("EqualEqual_IntInt"), site("BooleanAND")
@@ -454,9 +555,129 @@ def check_action(skill, script):
         raise ValueError("Missing evidence check for " + skill)
 
 
+COST_OVERRIDES = {"PerfectBreak": 5, "PhantomStars": 5, "FollowUp": 2, "AscendingAssault": 2}
+CRIT_POINTS = {"Combo1": 1, "StrikeStorm": 2}
+RANK_SKILLS = {
+    "Combo1", "StrikeStorm", "PerfectBreak", "MarkingShot", "LightHolder", "PerfectRecovery",
+    "Powerful", "DefiantStrike", "Leadership", "Overcharge", "Purification", "QuickStrike",
+    "PhantomStars", "SteeledStrike", "BerserkSlash", "SpeedBurst", "FollowUp", "AscendingAssault",
+    "Blitz", "Burden", "AngelsEyes", "EndBringer", "FromFire",
+}
+
+
+def check_verso(key, package, action):
+    """Check the distinguishing operands in the reviewed Verso handlers."""
+    operands = action["operands"]
+    calls = [name for row in action["steps"] for name in row[4]]
+
+    def require(ok):
+        if not ok:
+            raise ValueError("Review skill evidence for " + key)
+
+    def args(call):
+        pc, = [row[0] for row in action["steps"] if call in row[4]]
+        return operands[str(pc)][2][2]
+
+    if key in COST_OVERRIDES:
+        cost, = [f for f in package["items"] if f.get("name") == "GetSkillCostOverride"]
+        changes = {v[1][1]: v[2] for v in cost["operands"].values()
+                   if v[0] == "assign" and v[1][0] == "out"}
+        require(changes["NewValue"] == ["int", COST_OVERRIDES[key]])
+        if key == "PhantomStars":
+            compare = cost["operands"]["486"]
+            require(compare[1] == changes["Override"] and compare[2][1] == "EqualEqual_ByteByte" and
+                    [arg[-1] for arg in compare[2][2]] == [["field", "OverchargeExactRank"], ["field", "CurrentRank"]])
+        else:
+            require(changes["Override"] == ["context", ["field", "SkillState"], ["field", "IsOvercharged"]])
+    if key in CRIT_POINTS:
+        require(args("AddPerfection")[0] == ["int", CRIT_POINTS[key]])
+        test, guard = ("1506", "1566") if key == "Combo1" else ("1521", "1581")
+        both = operands[test]
+        require(both[2][1] == "BooleanAND" and both[2][2][0] == ["local", "CallFunc_DealDamages_HasHit"]
+                and both[2][2][1][-1] == ["field", "IsCriticalHit"] and operands[guard] == ["guard", both[1]])
+    elif key == "Overcharge":
+        require(args("SetSpecificRank")[0] == ["int", 4] and args("GainAP")[0] == ["int", 9])
+    elif key == "PerfectBreak":
+        require(args("SetSpecificRank")[0] == ["int", 5] and
+                operands["1505"] == ["guard", ["local", "CallFunc_TryPerformBreakStun_Success"]])
+    elif key == "LightHolder":
+        require(args("IncreaseOrDecreaseRank")[0] == ["int", 1] and "GainAP" in calls)
+    elif key == "Powerful":
+        require(operands["458"][2][2] == [["local", "CallFunc_GetLastSkillComboInfo_PerfectCount_1"]] and
+                operands["1021"][2][2][1] == ["local", "CallFunc_GetLastSkillComboInfo_SuccessCount"] and
+                args("AddPerfection")[0] == ["local", "Local_PerfectionGain"])
+    elif key == "DefiantStrike":
+        require(operands["1880"][2][2][0][-1] == ["field", "CurrentHP"] and
+                operands["2069"][2][2][1] == ["decimal", "1.0"] and operands["2124"][2][1] == "Round")
+    elif key == "QuickStrike":
+        require(operands["1193"][2][2][1][-1] == ["field", "IsOvercharged"] and "AddPerfection" in calls)
+    elif key == "SteeledStrike":
+        graph, = [f for f in package["items"] if f.get("name", "").startswith("ExecuteUbergraph_")]
+        effects = {name for step in graph["steps"] for name in step[4]}
+        require({"ForceSkillOnNextTurn", "GetHasTakenDamage", "Array_Random"} <= effects and
+                operands["37"][2][2][1] == ["int", 0] and operands["85"][2][2][1] == ["int", 1])
+    elif key in {"PerfectRecovery", "Purification"}:
+        require(args("RemoveAllBuffsOfType") == [["int", 2]])
+    elif key == "Leadership":
+        require("IncreaseOrDecreaseRank" in calls and "GainAP" in calls)
+    elif key == "Burden":
+        require(args("IncreaseOrDecreaseRank")[0] == ["int", 1] and
+                operands["845"][2][1] == ["name", "TurnDuration"] and
+                operands["845"][2][2][-1] == ["field", "TurnDuration"] and
+                calls.index("ActivateBuff") < calls.index("MarkBuffForRemoval"))
+    elif key == "AngelsEyes":
+        require(args("AddPerfection")[0] == ["int", 1] and "ApplyBuff" in calls and
+                operands["1612"] == ["guard", ["local", "CallFunc_DealDamages_HasHit"]])
+    elif key == "EndBringer":
+        require(operands["1723"][2][2] == [["field", "HasHitOnce"]] and
+                operands["2202"][2][2][1] == ["int", 1] and operands["2288"][1][-1] == ["field", "TurnDuration"])
+    elif key == "FromFire":
+        require(operands["491"] == ["guard", ["field", "TargetWasBurn"]] and
+                operands["2287"][2][1] == "BooleanOR" and "RecoverHP" in calls)
+    elif key == "Blitz":
+        test, = [f for f in package["items"] if f.get("name") == "ShouldBeOneShot"]
+        require(test["operands"]["45"][2][2][1] == ["decimal", "0.1"] and
+                calls.index("SetAsDeathtouch") < calls.index("DealDamages") < calls.index("Force Play Again"))
+    if SKILLS[key][0] not in {"burden", "overcharge", "leadership", "versoPower", "versoRecovery", "lightHolder"}:
+        require("DealDamages" in calls)
+
+
+def check_rank_handlers(raw):
+    """Guard native rank numbers and resurrection eligibility on this build."""
+    wanted = {
+        "BP_LU_Perfection_AlwaysCritOnRankS": ("ProcessDealtDamageCriticalHitChance", "170", 5),
+        "BP_LU_Perfection_AttackLifestealOnD": ("ProcessDealtRawDamages", "281", 1),
+        "BP_LU_Perfection_SurviveRankA": ("ExecuteUbergraph_BP_LU_Perfection_SurviveRankA", "222", 4),
+    }
+    found = set()
+    with (raw / "passives.jsonl").open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            pkg = json.loads(line)
+            key = pkg["path"].rsplit("/", 1)[-1]
+            if key in wanted:
+                name, pc, expected = wanted[key]
+                fn, = [f for f in pkg["items"] if f.get("name") == name]
+                _, op, (left, right) = fn["operands"][pc][2]
+                if op != "EqualEqual_ByteByte" or left[-1] != ["field", "CurrentRank"] or right != ["int", expected]:
+                    raise ValueError("Review rank enum for " + key)
+                found.add(key)
+            elif key == "BP_LU_aureole":
+                fn, = [f for f in pkg["items"] if f.get("name") == "ExecuteUbergraph_" + key]
+                expr = fn["operands"]
+                if (expr["116"][2][2] != ["call", "CheckCanResurrect", [["bool", False]]] or expr["163"] != ["guard", expr["116"][1]]
+                        or expr["222"][2][1] != "Resurrect"
+                        or expr["222"][2][2][0] != ["local", "CallFunc_GetMaxHP_MaxHP"]):
+                    raise ValueError("Review Aureole revival predicate and HP")
+                found.add(key)
+    if missing := (wanted.keys() | {"BP_LU_aureole"}) - found:
+        raise ValueError(f"Missing Perfection handlers: {missing}")
+
+
 def action_evidence(raw, skills):
     """Read the immediate charge gain and validate reviewed skill branches."""
-    checked = set(CONTACT_GATES) | {"FiringShadow", "DarkWave", "CrulerShield", "PotierBuff", "Tremor"}
+    checked = RANK_SKILLS | set(CONTACT_GATES) | {
+        "FiringShadow", "DarkWave", "CrulerShield", "PotierBuff", "Tremor", "OldLightHolder", "UnleashCharge",
+    }
     scripts = {r["script"]: r["id"] for r in skills if r["id"] in checked}
     observed = {}
     wanted = {"BP_Battle_SkillScript_Gustave_Combo1": 1627,
@@ -474,7 +695,11 @@ def action_evidence(raw, skills):
                 skill = scripts[owner]
                 if skill in observed:
                     raise ValueError("Duplicate source for " + skill)
-                observed[skill] = check_action(skill, script)
+                if skill in RANK_SKILLS:
+                    check_verso(skill, pkg, script)
+                    observed[skill] = None
+                else:
+                    observed[skill] = check_action(skill, script)
                 continue
             expr = script["operands"][str(wanted[owner])]
             if expr[0] != "context" or expr[2][:2] != ["call", "ChangeCharge"]:
@@ -509,7 +734,11 @@ def encode(db, raw):
             raise ValueError("Review balance evidence for " + name)
     skills_balance = {r["setting"]: Decimal(str(r["value"])) for r in settings
                       if r["group"] == "MainCharacterSkills"}
-    for key, expected in {"PerfectRecovery_Gustave_BaseHeal": "0.5", "PerfectRecovery_Gustave_PerfectionPerQte": "1",
+    verify_ranks(luminas, skills_balance)
+    for key, expected in {"LightHolder_BaseDamage": "0.3", "UnleashCharge_BaseDamage": "1.5",
+                          "UnleashCharge_DamageIncreasePerCharge": "0.2", "Generic_DamageIncreaseForEachQTE": "0.1",
+                          "UnleashCharge_DamageMultiplierFullCharges": "1.25",
+                          "PerfectRecovery_Gustave_BaseHeal": "0.5", "PerfectRecovery_Gustave_PerfectionPerQte": "1",
                           "Powerful_PerfectionPerQte": "1", "MezzoForte_BaseAPGain": "2",
                           "MezzoForte_APGainPerQTE": "1", "BadOmen_BaseForetell": "2",
                           "FinalPath_BaseForetell": "10", "ShadowTargeting_BaseForetell": "3",
@@ -572,6 +801,7 @@ def encode(db, raw):
                for key, effects in group(rows("weapon_effects", "id, slot"), "id").items()]
     skills = []
     skill_rows = rows("skills", "id")
+    check_rank_handlers(raw)
     bonuses, observed = action_evidence(raw, skill_rows)
     if missing := SKILLS.keys() - index(skill_rows, "id").keys():
         raise ValueError(f"Missing skills: {sorted(missing)}")
@@ -583,7 +813,8 @@ def encode(db, raw):
         ev = evidence(r, "MainCharacterSkills", by_owner[r["script"]])
         if program in {"criticalCharge", "lightningBreak"} and r["script"] not in bonuses:
             raise ValueError("Missing skill charge bonus")
-        skills.append(dict(key=r["id"], bonus=bonuses.get(r["script"]), character=r["character"], cost=cost, price=r["ap"],
+        skills.append(dict(key=r["id"], bonus=bonuses.get(r["script"], CRIT_POINTS.get(r["id"])),
+                           costOverride=COST_OVERRIDES.get(r["id"]), character=r["character"], cost=cost, price=r["ap"],
                            triggerEffect=observed.get(r["id"]), target=TARGETS[r["target"]], program=program, value=value,
                            conflict=conflict, hitHint=int(hits[0]) if len(hits) == 1 else None,
                            qte="GetLastSkillComboInfo" in ev["calls"], evidence=ev))
@@ -697,6 +928,8 @@ def export_flow(raw, db, output):
 def model(rule):
     if not rule:
         return "needs host"
+    if rule["op"] == "rankRule":
+        return "perfection"
     return "modifier" if rule["modifiers"] else "callback"
 
 
@@ -740,5 +973,6 @@ if __name__ == "__main__":
     output.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
     report(data, coverage)
     mods = sum(r["op"] == "modifier" for r in RULES.values())
-    print(f"Exported build {data['build']}: {len(RULES)-mods} callback, {mods} modifier "
+    ranks = sum(r["op"] == "rankRule" for r in RULES.values())
+    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks} callback, {mods} modifier, {ranks} Perfection "
           f"and {len(SKILLS)} skill programs")

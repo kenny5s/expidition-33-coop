@@ -74,6 +74,32 @@ class Slices(unittest.TestCase):
 
 
 class ActionEvidence(unittest.TestCase):
+    def test_rank_cost_override(self):
+        skill = "FollowUp"
+        value = ["int", 2]
+        package = {"items": [{"name": "GetSkillCostOverride", "operands": {
+            "0": ["assign", ["out", "Override"], ["context", ["field", "SkillState"], ["field", "IsOvercharged"]]],
+            "1": ["assign", ["out", "NewValue"], value]}}]}
+        action = {"operands": {}, "steps": [[0, "Context", None, None, ["DealDamages"]]]}
+        encoder["check_verso"](skill, package, action)
+        value[1] = 3
+        with self.assertRaises(ValueError):
+            encoder["check_verso"](skill, package, action)
+
+    def test_critical_gain_guard(self):
+        critical = ["field", "IsCriticalHit"]
+        both = call("BooleanAND", local("CallFunc_DealDamages_HasHit"),
+                    ["context", local("damage"), critical])
+        action = {"steps": [[0, "Context", None, None, ["DealDamages"]],
+                            [1, "Context", None, None, ["AddPerfection"]]],
+                  "operands": {"1506": ["assign", local("ok"), both],
+                               "1566": ["guard", local("ok")],
+                               "1": ["context", local("meter"), call("AddPerfection", ["int", 1])]}}
+        encoder["check_verso"]("Combo1", {}, action)
+        critical[1] = "OtherCondition"
+        with self.assertRaises(ValueError):
+            encoder["check_verso"]("Combo1", {}, action)
+
     def test_action_number_and_hit_guard(self):
         check = encoder["check_action"]
         index = ["int", 2]

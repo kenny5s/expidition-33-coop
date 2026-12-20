@@ -44,7 +44,17 @@ def exercise : IO Unit := do
   let prompt := Prompt.defense [0,1] [0,1]
   let group := cue testRoom 0 prompt [(1,.party,.parry)]
   let t ← expect (start scene 2 7 42 [0,1])
-  let parries : List Verdict := [⟨0,.parry,.parry 1⟩,⟨1,.parry,.parry 1⟩]
+  let parries : List Verdict := [⟨0,.parry,.parry 1,none⟩,⟨1,.parry,.parry 1,none⟩]
+  let perk : Rule := {trigger := .other,scope := .owner,op := .rankRule,
+                       amount := 0,limit := .always,perk := some .parry}
+  let ranked := {hero with equipped := [0],style.meter := some ⟨⟨5,10,15,20,25⟩,4⟩}
+  let withMeter := {t with arena := t.arena.put 1 ranked}
+  check (blocked (defend #[some perk] testRoom {} withMeter group parries 60) .missingBranch)
+    "a shared defense still requires each meter result"
+  let reports := parries.map fun v => if v.target == 1 then {v with baseGain := some 1} else v
+  let (_,guarded) ← expect (defend #[some perk] testRoom {} withMeter group reports 60)
+  check (guarded.arena.roster[1]?.any (fun u => u.style.meter.any fun m => m.points == 6 && m.rank == .c))
+    "one authorized parry grants the recipient's own rank bonus"
   let (l,t') ← expect (defend #[] testRoom {} t group parries 20)
   check (counter t' true && !counter t' false && l.serial == 1) "parry chain"
   check (t'.arena.roster[0]?.any (·.ap == 6) && t'.arena.roster[1]?.any (·.ap == 6))
@@ -54,14 +64,14 @@ def exercise : IO Unit := do
   check (blocked (defend #[] testRoom l stopped group parries 20) .wrongPhase) "interruption"
   let individual := {testRoom with rules.defense := .individual}
   let inputs : List (Room.PC × Room.Role × Input) := [(0,.hero 0,.jump),(1,.hero 1,.closed)]
-  let vs : List Verdict := [⟨0,.jump,.jump⟩,⟨1,.closed,.connect {amount := 5}⟩]
+  let vs : List Verdict := [⟨0,.jump,.jump,none⟩,⟨1,.closed,.connect {amount := 5},none⟩]
   let late := cue individual 0 prompt (inputs.take 1)
   check (blocked (defend #[] individual {} t late vs 20) .pending) "silence never misses"
   let ready := cue individual 0 prompt inputs
   check (blocked (defend #[] individual {} t ready parries 20) .unmatchedPrompt) "forged verdict"
   let (_,splitResult) ← expect (defend #[] individual {} t ready vs 20)
   check (!counter splitResult true && splitResult.arena.roster[1]?.any (·.hp == 5)) "split results"
-  let effects : Book := #[some ⟨.death,.others,.shield,3,.always,[]⟩,some ⟨.death,.owner,.revive,100,.battle,[]⟩]
+  let effects : Book := #[some ⟨.death,.others,.shield,3,.always,[],none⟩,some ⟨.death,.owner,.revive,100,.battle,[],none⟩]
   let groupScene := scene.put 0 {hero with equipped := [0,1]}
   let hit := fun i => Event.hit ⟨2,i,{amount := 100}⟩
   let b ← expect (resolve effects 60 groupScene [hit 0,hit 1,hit 0])
@@ -73,7 +83,7 @@ def exercise : IO Unit := do
   let withBuff ← expect (resolve #[] 20 scene [.effect 0 0 .shell 2,.effect 0 0 .burn 2,
     .effect 0 0 .burn 3,.endTurn 0,.endTurn 0])
   check (withBuff.roster[0]?.any (·.statuses == [⟨.burning,5,none⟩])) "duration and stacks"
-  let bomb : Book := #[some ⟨.death,.enemies,.bomb,1,.always,[]⟩]
+  let bomb : Book := #[some ⟨.death,.enemies,.bomb,1,.always,[],none⟩]
   let loaded := t.arena.put 0 {hero with equipped := [0]}
   check (blocked (resolve bomb 50 loaded [hit 0]) (.missingDamage 0 2)) "no guessed bomb damage"
   let settled ← expect (resolve bomb 50 {loaded with blasts := [⟨0,2,{amount := 50}⟩]} [hit 0])

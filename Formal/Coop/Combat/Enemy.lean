@@ -17,6 +17,7 @@ structure Verdict where
   target : Actor
   input : Input
   reaction : Reaction
+  baseGain : Option Nat := none
   deriving Repr, DecidableEq
 
 /-- Final host hit can also mean a failed defense against a special attack. -/
@@ -45,6 +46,7 @@ structure Attack where
   deriving Repr
 
 def start (a : Arena) (caster enc seq : Nat) (possible : List Actor) : Except Err Attack := do
+  if a.pendingAureole then throw .pending
   let v ← a.get caster
   if !a.valid || !v.alive || v.team != .enemy || v.activeSkill then throw .invalidLife
   if possible.isEmpty || !possible.Nodup then throw .invalidTarget
@@ -56,7 +58,7 @@ def start (a : Arena) (caster enc seq : Nat) (possible : List Actor) : Except Er
 
 def defend (book : Book) (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
     (answers : List Verdict) (fuel : Nat) : Except Err (Log × Attack) := do
-  if t.phase != .awaiting || t.arena.pendingRevives != 0 then throw .wrongPhase
+  if t.phase != .awaiting || t.arena.pendingRevives != 0 || t.arena.pendingAureole then throw .wrongPhase
   let w := cue.expected
   let .defense potential affected := w.prompt | throw .unmatchedPrompt
   if w.encounter != t.encounter || w.sequence != t.sequence || w.beat != t.beat ||
@@ -72,6 +74,12 @@ def defend (book : Book) (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
     if result s (cue.batch.answers s) role != some v.input then throw .unmatchedPrompt
     let child ← interpret t.caster v
     events := events ++ child
+    let kind := match v.reaction with
+      | .parry _ => some GainKind.parry | .dodge _ => some GainKind.dodge | _ => none
+    if let some g := kind.filter (fun _ => u.style.meter.isSome) then
+      let some n := v.baseGain | throw .missingBranch
+      events := events ++ [.gain v.target t.caster ⟨g,n⟩ none]
+    else if v.baseGain.isSome then throw .stale
   let a ← resolve book fuel t.arena events
   return (next,{t with arena := a, phase := .deciding, beat := t.beat+1,
                        history := answers :: t.history})
@@ -98,10 +106,14 @@ def allParried (t : Attack) (hero : Actor) : Bool :=
     match v.reaction with | .parry _ => true | _ => false
 
 def counter (t : Attack) (hostEligible : Bool) : Bool :=
-  hostEligible && t.phase == .deciding && t.arena.pendingRevives == 0 &&
+  hostEligible && t.phase == .deciding && t.arena.pendingRevives == 0 && !t.arena.pendingAureole &&
   t.arena.roster[t.caster]?.any Fighter.alive &&
   !t.atStart.isEmpty && t.atStart.all (fun i =>
     t.arena.roster[i]?.any Fighter.alive && allParried t i)
+
+theorem no_counter_waiting_for_aureole (t : Attack) (eligible : Bool)
+    (pending : t.arena.pendingAureole = true) : counter t eligible = false := by
+  simp [counter,pending]
 
 theorem interrupt_stops (t : Attack) (h : t.phase = .deciding) :
     advance t .interrupt = .ok {t with phase := .stopped} ∧
@@ -115,6 +127,6 @@ theorem counter_requires_party {t ready} (h : counter t ready = true) :
     ready = true ∧ t.phase = .deciding ∧ t.arena.pendingRevives = 0 ∧
     ∀ hero ∈ t.atStart, allParried t hero = true := by
   simp [counter] at h
-  exact ⟨h.1.1.1.1.1,h.1.1.1.1.2,h.1.1.1.2,fun i mem => (h.2 i mem).2⟩
+  exact ⟨h.1.1.1.1.1.1,h.1.1.1.1.1.2,h.1.1.1.1.2,fun i mem => (h.2 i mem).2⟩
 
 end Coop.Combat

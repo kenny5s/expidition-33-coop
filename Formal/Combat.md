@@ -24,16 +24,30 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
-| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 45 ability projections and 3 Energy Tints. The remaining 126 programs require native resolution. |
-| 657 passives | Event folders, handlers, effects and settings | 170 event callbacks and 113 modifier rules. The remaining 374 block standalone resolution when equipped. |
+| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 70 ability projections and 3 Energy Tints. The remaining 101 programs require native resolution. |
+| 657 passives | Event folders, handlers, effects and settings | 182 event callbacks, 113 modifier rules and 24 Perfection rules. The remaining 338 block standalone resolution when equipped. |
 | 342 Pictos | 288 explicit links, 54 unresolved | 128 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 174 point to projected rules. Supply active slots and the host callback order. |
+| 117 weapons | 351 effect slots | 206 point to projected rules. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
 | 7,529 functions and 1,015 shared event graphs | 177,948 statements, 12,666 conditional jumps, 5,239 graph entries and 2,831 latent continuations | Stack, jumps, address-matched guard answers, dispatch and delayed work. Most expression operands and native calls require runtime evidence. |
 
 Counts describe this scan, which includes variants and test content. A linked asset supplies evidence of a potential relationship. Even a projected callback may have unobserved native listeners. A scripted operation can have different outcomes on different branches. A successful projection proves no claim of parity with the game.
+
+### Character coverage
+
+Each row includes shared skills. For example, 12 skill rows count toward both Gustave and Verso. The Maelle and Alicia tags refer to the same 27 rows. These labels come from the catalog and include legacy content. The counts cannot be summed across characters.
+
+| Character tag | Projected | Catalog rows |
+|---|---:|---:|
+| Verso | 27 | 27 |
+| Gustave | 22 | 22 |
+| Julie | 8 | 8 |
+| Lune | 8 | 25 |
+| Maelle and Alicia | 6 | 27 |
+| Sciel | 7 | 26 |
+| Monoco | 11 | 49 |
 
 ## Operand evidence
 
@@ -58,10 +72,44 @@ The order of the reported hits matters. Firing Shadow spends one available Foret
 
 Cruler Shield awards one shield plus the perfect count. Potier grants AP to all living allies using both ordinary and perfect successes. The host also supplies observed stain consumption and generation, mask and stance transitions and queued Sun and Moon increments where required. An observed empty resource change differs from an absent report. The importer checks selected call sites and operand chains. It cannot establish which path Unreal actually took.
 
+## Gustave's charge and legacy skills
+
+Unleash Charge uses the charge count before the hit. The script checks contact, reads the current count again, subtracts it and then attempts Break. A confirmed miss preserves charges. The optional `unleashRatio` calculation multiplies 1.5 by the QTE factor, the per-charge factor and the observed full-charge factor. The final switch expression is opaque, so the calculation holds if the selected branch is missing.
+
+The legacy Old Light Holder projection covers a sequence with observed action numbers 0 through 5 in order. Other sequences require investigation. The script sets a separate damage field in pairs of actions. The damage builder instead reads a coefficient equal to 0.3 plus half the caster's current HP fraction. The independent `oldLightRatio` calculation uses that expression. Each overcharged action grants two AP up to the character cap. Both skills still require final hit reports for HP changes.
+
+## Verso and Perfection
+
+All 27 skill rows whose character field includes Verso have a projection, including 12 shared rows. The model still needs the host's quantities, targets, native selections and final damage. For example, Speed Burst accepts the result after the speed differential has been applied. The importer checks selected rank codes, skill operands and balance settings on build 23765773.
+
+[Perfection](Coop/Combat/Perfection.lean) uses four strictly increasing positive point thresholds and a cap supplied by the host. The five-point spacing in [CombatCheck](CombatCheck.lean) is a synthetic fixture. The scan establishes rank multipliers but leaves the point thresholds unresolved.
+
+| Rank | Native code | Ordinary damage multiplier | Damage received with Perfect Defense | Burn applied by the rank-based base attack passive |
+|---|---:|---:|---:|---:|
+| D | 1 | 1× | 100% | 2 |
+| C | 2 | 1.25× | 80% | 4 |
+| B | 3 | 1.5× | 60% | 6 |
+| A | 4 | 2× | 40% | 8 |
+| S | 5 | 3× | 20% | 10 |
+
+Perfect Defense replaces the ordinary rank bonus. The optional value projection handles Burn damage through the separate Burn multiplier. Final host damage is never multiplied again.
+
+* An ordinary gain is a host-supplied event. A connected ranked attack carries its gain, including an explicit zero. Each ranked parry or dodge needs a separate base gain even under shared defense. The model adds explicit skill bonuses independently. Combo and Strike Storm require confirmed critical hits for the extra points. Verso's Powerful uses ordinary successes for the extra recipients and perfect successes for the points.
+* A direct rank change lands at the start of the destination band. Each change emits at most one rank transition. A decrease in points also emits a loss event even within a band. These are assumptions for the replay. Competing gain overrides with unresolved precedence block the projection. The rank C floor applies to damage loss.
+* For damage that crosses a survival threshold, `Hit.lossBeforeGuard` records whether the game sampled the new rank. If the answer can change a lethal outcome and the report is absent, replay holds. Overlap with one-shot Survivor or deferred active-caster death also requires separate evidence.
+* Steeled Strike pays once during preparation. A turn-start event arms the release, HP damage cancels it, and the host confirms either cancellation or the forced release and its target. Only a release accepts the 13 hits. Defiant Strike rounds 70% of current HP to the nearest whole HP with a minimum of one.
+* Burden transfers the modeled negative statuses of living teammates in host order. The report supplies the recreated stacks and must preserve durations. Duplicate target statuses require native merging. End Bringer extends a timed Stun once on an overcharged contact. Blitz requires the host's archetype eligibility below 10% HP and a consistent final hit for an execution.
+
+### Revival order
+
+Angel's Eyes and the rank S to D passive can grant Aureole. The extracted resurrection call uses maximum HP and is gated by `CheckCanResurrect`. The host supplies an entry in `Arena.aureoleChecks` for each death with Aureole. Each entry records the actor, how many equipped callbacks precede the check, and the eligibility result at that point.
+
+If Aureole revives first, Second Chance remains available. If Second Chance resolves first, the Aureole check must decline the duplicate revival. A successful revival consumes Aureole only when Aureole performed it. A failed check on a still-dead character leaves the outcome pending until the host supplies a later eligibility event. Pending Aureole blocks new casts, further defense decisions and counterattacks. Tests cover both callback orders, a delayed revival, duplicate rejection and Aegis Revival firing once.
+
 ## How a fight proceeds
 
 1. [Catalog](Coop/Combat/Catalog.lean) checks references and combines equipped Pictos, Luminas and active weapon slots. Duplicate references to the same passive require a single entry in the host order. The caller supplies valid equipment, actor identity and unlocked skills.
-2. [Actions](Coop/Combat/Actions.lean) accepts attack QTEs through the same host commit check as defense. Missing controllers, stale keys and early answers cannot award an outcome. The caller provides the authored prompt list, overcharge state and exact damage per target. AP, item stock and Gradient costs are separate. The party gauge tracks hundredths of a charge against a supplied cap. Each whole charge spent can trigger a callback. Gustave's personal charge meter uses its own cap. His multi-hit skills require confirmed per-hit critical results, and Perfect Break requires a successful break report for its charge bonus. Powerful requires the split between ordinary and perfect successes. Mezzo Forte needs the host to specify whether reapplying the stance emitted a switch notification. For example, two successes on Healing Light project 40% healing before the HP cap.
+2. [Actions](Coop/Combat/Actions.lean) accepts attack QTEs through the same host commit check as defense. Missing controllers, stale keys and early answers cannot award an outcome. The caller provides the authored prompt list, overcharge state and exact damage per target. AP, item stock and Gradient costs are separate. The party gauge tracks hundredths of a charge against a supplied cap. Each whole charge spent can trigger a callback. Gustave's personal charge meter uses its own cap. His multi-hit skills require confirmed per-hit critical results, and Perfect Break requires a successful break report for its charge bonus. Both versions of Powerful require the split between ordinary and perfect successes. Mezzo Forte needs the host to specify whether reapplying the stance emitted a switch notification. For example, two successes on Healing Light project 40% healing before the HP cap.
 3. [Enemy](Coop/Combat/Enemy.lean) retains the heroes alive at turn start. The default shared role can answer for the party, or each hero can answer individually. A host verdict must agree with the recorded input. Special attacks can still connect. A missing branch blocks progression and an interruption stops later hits. The all-parried counter policy also needs native eligibility.
 4. [Kernel](Coop/Combat/Kernel.lean) consumes final damage after difficulty, buffs, criticals and elemental modifiers. A shieldable hit can consume a shield. A lethal hit on the modeled active-caster path queues death until skill completion. An ordinary lethal hit on an inactive target can consume Survivor or cause notification. Special immunity and Last Stand paths require separate evidence.
 5. [Effects](Coop/Combat/Effects.lean) processes children before the next sibling. If Healing Death resolves before an ally takes damage, it can save them. If that ally is already dead, healing leaves them dead. Second Chance can revive once and trigger Aegis Revival. Death Bomb needs an ordered list of final hits. Pending revives block victory. A missing value, unknown passive or exhausted event budget yields no partially settled arena.
@@ -72,8 +120,8 @@ For Heavy Bounce, hit two occurs at tick 96,400. The next interruption check is 
 
 ## Proofs, examples and remaining assumptions
 
-[Audit.lean](Audit.lean) checks the transitive axiom dependencies of the library. Theorems cover resource conservation, discount bounds, immunity, confirmed misses, revival and trigger limits, damage bounds, branch and interruption behavior, and the timing implication for each declared consumer. [CombatDemo.lean](CombatDemo.lean) runs synthetic fights. [CombatCheck.lean](CombatCheck.lean) checks this build's references and exercises every listed projection. These executable tests do not prove that the scanner found every game path.
+[Audit.lean](Audit.lean) checks the transitive axiom dependencies of the library. Theorems cover resource conservation, discount bounds, rank thresholds, damage-loss floors, immunity, confirmed misses, revival and trigger limits, damage bounds, branch and interruption behavior, and the timing implication for each declared consumer. [CombatDemo.lean](CombatDemo.lean) runs synthetic fights. [CombatCheck.lean](CombatCheck.lean) checks this build's references and exercises every listed projection. These executable tests do not prove that the scanner found every game path.
 
-The projection assumes an ordered host callback stream, one application per passive ID, integral HP with percentage rounding down, minimum one HP on revival, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies rank changes, attack-specific conditions, other immunities, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events. Unverified target selectors on six Health and Revive Tints, the two-versus-three-turn duration on Revive With Regen and the five-versus-ten-percent gain on Gradient Counter Charge remain explicit blockers.
+The projection assumes an ordered host callback stream, one application per passive ID, integral HP with percentage rounding down, minimum one HP on revival, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies meter thresholds, ordinary Perfection events, attack-specific conditions, other immunities, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events. Unverified target selectors on six Health and Revive Tints, the two-versus-three-turn duration on Revive With Regen and the five-versus-ten-percent gain on Gradient Counter Charge remain explicit blockers.
 
 To add a rule, check the handler, settings, conditions and target policy on the pinned build. Record the projection in [Encode.py](Encode.py) and implement any new operation in Lean. Add a positive and a blocking scenario, update the expected coverage counts and rerun verification. Reassess the build pin and evidence after game updates.
