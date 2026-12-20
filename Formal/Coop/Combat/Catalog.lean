@@ -14,6 +14,7 @@ inductive Program
   | native | light | rebirth | phoenix | shot | tsunami | shift | fire
   | energy | revitalize
   | sanctuary | tree | guardDown | intervention | speedUp | damageOnly
+  | criticalCharge | lightningBreak | recovery | powerful | mezzo
   deriving DecidableEq, Repr, FromJson
 
 structure Setting where
@@ -47,6 +48,7 @@ structure Skill where
   target : Target
   program : Program
   value : Nat
+  bonus : Option Nat
   conflict : Bool
   hitHint : Option Nat
   qte : Bool

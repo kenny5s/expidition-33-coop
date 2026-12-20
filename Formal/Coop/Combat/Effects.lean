@@ -9,6 +9,7 @@ open Lean (FromJson)
 inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
 inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
 inductive Op
+  | addCharge | breakTarget | grantGradient | shieldIfEmpty | shieldIfSun | doubleShields
   | ap | heal | revive | shield | burn | shell | rush | powerful | regen | slow
   | agile | balanced | caster | heavy | almighty | virtuose | offensiveIfNone | defensiveIfNone
   | earthStain | fireStain | iceStain | lightningStain | lightStain
@@ -65,6 +66,7 @@ structure Arena where
   /-- One entry per Death Bomb victim in actual order, after all modifiers. -/
   blasts : List Strike := []
   pendingRevives : Nat := 0
+  gauge : Option Gauge := none
   trace : List Event := []
   deriving Repr
 
@@ -80,7 +82,8 @@ def Arena.members (a : Arena) (team : Team) (life : Life := .ready) : List Actor
   (List.range a.roster.size).filter fun i =>
     a.roster[i]?.any fun v => v.team == team && v.life == life
 
-def Arena.valid (a : Arena) : Bool := a.roster.all Fighter.valid
+def Arena.valid (a : Arena) : Bool :=
+  a.roster.all Fighter.valid && a.gauge.all (fun g => g.points ≤ g.cap)
 
 def Team.other : Team → Team | .expedition => .enemy | .enemy => .expedition
 
@@ -107,7 +110,11 @@ def applyHit (a : Arena) (s : Strike) : Expansion := do
   match outcome with
   | .lethal => return (next,deathEvents s.target (some s.source))
   | .deferred => return (a.put s.target {v with killer := some s.source},[])
-  | .survived | .hurt => return (next,[send .damaged])
+  | .survived | .hurt =>
+    let crossed := u.hp*2 ≥ u.maxHP && v.hp*2 < v.maxHP
+    let marks := if u.has .mark then [Event.signal s.source s.target .hitMarked] else []
+    let stuns := if u.has .stunned then [Event.signal s.source s.target .hitStunned] else []
+    return (next,[send .damaged] ++ (if crossed then [send .belowHalf] else []) ++ marks ++ stuns)
   | .absorbed => return (next,[send .shieldLost])
   | .ignored => return (next,[])
 
@@ -159,8 +166,12 @@ def applyEffect (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := d
     (a.put i {u with style.mask := some m},[Event.signal i i .maskChange,.signal i i sig])
   let switchStance := fun stance =>
     if u.style.stance == stance then (a,[]) else
-    (a.put i {u with style.stance := stance},[Event.signal i i .stanceChange] ++
-      (if stance == .virtuose then [.signal i i .virtuose] else []))
+    let entered := match stance with
+      | .virtuose => [Event.signal i i .virtuose]
+      | .offensive => [Event.signal i i .offensive]
+      | .defensive => [Event.signal i i .defensive]
+      | .none => []
+    (a.put i {u with style.stance := stance},Event.signal i i .stanceChange :: entered)
   let applyBurn := fun amount => if amount == 0 then (a,[]) else
     notify (u.applyStatus ⟨.burning,amount,none⟩ true) .appliedBurn
   if op == .revive then
@@ -195,6 +206,20 @@ def applyEffect (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := d
     if src != i && fromUnit.team == u.team && v.hp > u.hp then
       return notify v .healingAlly
     return set v
+  | .addCharge =>
+    let some cap := u.style.chargeCap | throw .missingBranch
+    return set {u with style.charges := min cap (u.style.charges+n)}
+  | .breakTarget => return set {u with broken := true,breakFull := false}
+  | .grantGradient =>
+    let some g := a.gauge | throw .missingBranch
+    if u.team != .expedition then throw .invalidTarget
+    return ({a with gauge := some (g.gain n)},[])
+  | .shieldIfEmpty | .shieldIfSun | .doubleShields =>
+    if op == .shieldIfEmpty && u.shields != 0 then return (a,[])
+    if op == .shieldIfSun && u.style.sun == 0 then return (a,[])
+    let count := if op == .doubleShields then u.shields else n
+    if count == 0 then return (a,[])
+    return notify {u with shields := u.shields + count} .appliedShield
   | .shield => return notify {u with shields := u.shields+n} .appliedShield
   | .burn => return applyBurn n
   | .shell => return notify (buff .shell) .appliedShell
@@ -239,7 +264,8 @@ def expand (book : Book) (a : Arena) : Event → Expansion
       | .earth => some (Event.signal i i .earthUse)
       | .light => some (Event.signal i i .lightUse)
       | _ => none
-    return (a.put i {u with style.stains := rest},.signal i i .stainUse :: more)
+    let spent := List.replicate stains.length (Event.signal i i .stainSpent)
+    return (a.put i {u with style.stains := rest},.signal i i .stainUse :: (more ++ spent))
   | .spendCharge i sun => do
     let u ← a.get i
     if !u.alive || (if sun then u.style.sun else u.style.moon) == 0 then throw .invalidCost

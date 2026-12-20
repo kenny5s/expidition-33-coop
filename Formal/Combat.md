@@ -24,10 +24,10 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
-| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 17 ability projections and 3 Energy Tints. Other programs require native resolution. |
-| 657 passives | Event folders, handlers, effects and settings | 122 callback projections. The other 535 block standalone resolution when equipped. |
-| 342 Pictos | 288 explicit links, 54 unresolved | 53 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 88 point to projected rules. Supply active slots and the host callback order. |
+| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 23 ability projections and 3 Energy Tints. Other programs require native resolution. |
+| 657 passives | Event folders, handlers, effects and settings | 146 callback projections. The other 511 block standalone resolution when equipped. |
+| 342 Pictos | 288 explicit links, 54 unresolved | 67 point to a projected rule. A missing link blocks the loadout. |
+| 117 weapons | 351 effect slots | 97 point to projected rules. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
@@ -35,10 +35,21 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 
 Counts describe this scan, which includes variants and test content. A linked asset supplies evidence of a potential relationship. Even a projected callback may have unobserved native listeners. A scripted operation can have different outcomes on different branches. A successful projection proves no claim of parity with the game.
 
+## Operand evidence
+
+[Slices.py](Slices.py) reads the scanner's operand records. It follows straight-line assignments and balancing-table reads within one basic block. It stops at jump targets, separate graph entries and unknown side effects. To inspect the source of a particular value, open the local `dist/combat-lean/operands.csv` and filter by owner, function and statement address. Argument positions start at zero. The expression column is in postfix order.
+
+| Site | Constant expression | Needs host input | Unsupported operation |
+|---|---:|---:|---:|
+| 12,666 branch conditions | 360 | 5,671 | 6,635 |
+| 10,978 arguments at selected combat calls | 5,293 | 4,364 | 1,321 |
+
+[Operands](Coop/Combat/Operands.lean) evaluates Boolean and integer expressions. It rejects missing or mistyped operands, signed 32-bit overflow, unsupported operations and fractional truncation. Each replay takes fresh observations for that branch occurrence. A constant argument says nothing about whether the call is reached. For example, Energy Death reads 4.0 from the Luminas table and truncates it to four AP. The affected allies and callback order still come from the host. The guard for Heavy Bounce is checked against the extracted instructions and replayed with a living hero count and two turn numbers.
+
 ## How a fight proceeds
 
 1. [Catalog](Coop/Combat/Catalog.lean) checks references and combines equipped Pictos, Luminas and active weapon slots. Duplicate references to the same passive require a single entry in the host order. The caller supplies valid equipment, actor identity and unlocked skills.
-2. [Actions](Coop/Combat/Actions.lean) accepts attack QTEs through the same host commit check as defense. Missing controllers, stale keys and early answers cannot award an outcome. The caller provides the authored prompt list, overcharge state and exact damage per target. AP, item stock and gradient costs are separate. For example, two successes on Healing Light project 40% healing before the HP cap.
+2. [Actions](Coop/Combat/Actions.lean) accepts attack QTEs through the same host commit check as defense. Missing controllers, stale keys and early answers cannot award an outcome. The caller provides the authored prompt list, overcharge state and exact damage per target. AP, item stock and Gradient costs are separate. The party gauge tracks hundredths of a charge against a supplied cap. Each whole charge spent can trigger a callback. Gustave's personal charge meter uses its own cap. His multi-hit skills require confirmed per-hit critical results, and Perfect Break requires a successful break report for its charge bonus. Powerful requires the split between ordinary and perfect successes. Mezzo Forte needs the host to specify whether reapplying the stance emitted a switch notification. For example, two successes on Healing Light project 40% healing before the HP cap.
 3. [Enemy](Coop/Combat/Enemy.lean) retains the heroes alive at turn start. The default shared role can answer for the party, or each hero can answer individually. A host verdict must agree with the recorded input. Special attacks can still connect. A missing branch blocks progression and an interruption stops later hits. The all-parried counter policy also needs native eligibility.
 4. [Kernel](Coop/Combat/Kernel.lean) consumes final damage after difficulty, buffs, criticals and elemental modifiers. A shieldable hit can consume a shield. A lethal hit on the modeled active-caster path queues death until skill completion. An ordinary lethal hit on an inactive target can consume Survivor or cause notification. Special immunity and Last Stand paths require separate evidence.
 5. [Effects](Coop/Combat/Effects.lean) processes children before the next sibling. If Healing Death resolves before an ally takes damage, it can save them. If that ally is already dead, healing leaves them dead. Second Chance can revive once and trigger Aegis Revival. Death Bomb needs an ordered list of final hits. Pending revives block victory. A missing value, unknown passive or exhausted event budget yields no partially settled arena.
@@ -51,6 +62,6 @@ For Heavy Bounce, hit two occurs at tick 96,400. The next interruption check is 
 
 [Audit.lean](Audit.lean) checks the transitive axiom dependencies of the library. Theorems cover resource conservation, revival and trigger limits, damage bounds, branch and interruption behavior, and the timing implication for each declared consumer. [CombatDemo.lean](CombatDemo.lean) runs synthetic fights. [CombatCheck.lean](CombatCheck.lean) checks this build's references and exercises every listed projection. These executable tests do not prove that the scanner found every game path.
 
-The projection assumes an ordered host callback stream, one application per passive ID, integral HP with percentage rounding down, minimum one HP on revival, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies rank changes, attack-specific conditions, immunity, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events. Unverified target selectors on six Health and Revive Tints and a two-versus-three-turn Regen discrepancy on Revive With Regen remain explicit blockers.
+The projection assumes an ordered host callback stream, one application per passive ID, integral HP with percentage rounding down, minimum one HP on revival, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies rank changes, attack-specific conditions, immunity, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events. Unverified target selectors on six Health and Revive Tints, the two-versus-three-turn duration on Revive With Regen and the five-versus-ten-percent gain on Gradient Counter Charge remain explicit blockers.
 
 To add a rule, check the handler, settings, conditions and target policy on the pinned build. Record the projection in [Encode.py](Encode.py) and implement any new operation in Lean. Add a positive and a blocking scenario, update the expected coverage counts and rerun verification. Reassess the build pin and evidence after game updates.

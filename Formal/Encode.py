@@ -126,6 +126,46 @@ add("Perfection_+APRankUp Perfection_GainAPOnRankUp", "rankUp", "ap", 1)
 add("Perfection_-APRankDown", "rankDown", "loseAP", 1)
 add("Perfection_APOnPerfectionLoss", "perfectionLoss", "ap", 1)
 
+# The combat gauge uses hundredths of a charge. Read the balance value
+# again at export time and reject unexplained drift rather than rounding.
+PERCENT_SETTINGS = {
+    "GradientBreak": ("GradientBreak_GradientCharges", 50),
+    "GradientStacker": ("GradientStacker_BaseAttackGradientCharges", 15),
+    "GradientChargesOnParry": ("GradientChargesOnParry_Charges", 5),
+    "GradientParry": ("GradientParry_GradientAmount", 5),
+    "GradientOnCrit": ("GradientOnCrit_GradientChargeOnCrit", 20),
+    "GradientOnBurn": ("GradientOnBurn_GradientChargeOnBurn", 20),
+    "GradientWeakness": ("GradientWeakness_GradientChargeOnWeakness", 15),
+    "GradientMark": ("GradientMark_GradientChargeOnMark", 20),
+    "GradientOnStun": ("GradientOnStun_GradientChargeOnStun", 5),
+    "Stains_GainGradientChargeOnStainConsumption":
+        ("Stains_GainGradientChargeOnStainConsumption_GradientChargeGainAmount", 5),
+    "GradientHeal": ("GradientHeal_PercentHealPerPoint", 10),
+}
+for name, event, limit in [
+    ("GradientBreak", "breakEnemy", "always"), ("GradientStacker", "base", "always"),
+    ("GradientChargesOnParry", "parry", "always"), ("GradientParry", "parry", "always"),
+    ("GradientOnCrit", "critical", "turn"), ("GradientOnBurn", "appliedBurn", "turn"),
+    ("GradientWeakness", "weakness", "turn"), ("GradientMark", "hitMarked", "turn"),
+    ("GradientOnStun", "hitStunned", "always"),
+    ("Stains_GainGradientChargeOnStainConsumption", "stainSpent", "always")
+]:
+    add(name, event, "grantGradient", PERCENT_SETTINGS[name][1], limit=limit)
+add("GradientHeal", "gradientSpent", "heal", PERCENT_SETTINGS["GradientHeal"][1])
+add("GradientEnergy", "gradientSpent", "ap", 1)
+add("GradientPointOnCrit", "critical", "grantGradient", 5)
+add("GradientTint", "item", "grantGradient", 5)
+add("BaseShield", "turn", "shieldIfEmpty", 1)
+add("Solidifying", "belowHalf", "shield", 2, limit="battle")
+add("SolidifyingMeditation", "skip", "shield", 1)
+add("Stance_ShieldDStance", "defensive", "shield", 1)
+add("Stance_ShieldOnOSstance", "offensive", "shield", 1)
+add("Stance_VirtuoseDoubleShields", "virtuose", "doubleShields", 1, "others")
+add("ShieldAllHeroesOnHeavy", "heavy", "shield", 1, "others")
+add("ShieldOnShell", "appliedShell", "shield", 1, "target")
+add("Foretell_ShieldOnTurnStartWhenSunCharge", "turn", "shieldIfSun", 1)
+add("Foretell_ApplyForetellOnShieldBreakPerSunCharge", "shieldLost", "foretell", 5, "target")
+
 # Value is percentage, AP amount, or number of final damage inputs per target.
 SKILLS = {
     "HealingLight": ("light", 30), "Revitalization": ("revitalize", 40),
@@ -136,12 +176,18 @@ SKILLS = {
     "Intervention": ("intervention", 4), "SpeedUp": ("speedUp", 3),
     "Sanctuary": ("sanctuary", 2), "TreeOfLife": ("tree", 50),
     "VirtuoseStrike": ("damageOnly", 5), "Combo1_Julie": ("damageOnly", 2),
-    "RadiantStrike": ("damageOnly", 1)
+    "RadiantStrike": ("damageOnly", 1),
+    "Combo1_Gustave": ("criticalCharge", 5), "StrikeStorm_Gustave": ("criticalCharge", 6),
+    "PerfectBreak_Gustave": ("lightningBreak", 1), "PerfectRecovery_Gustave": ("recovery", 50),
+    "Powerful_Gustave": ("powerful", 3), "MezzoForte": ("mezzo", 2)
 }
 for level, amount in enumerate((3, 5, 7)):
     SKILLS[f"Consumable_Energy_Level{level}"] = ("energy", amount)
 # Six Health/Revive rows have a conflicting raw enemy selector. Withhold them.
-CONFLICTS = {"ReviveWithRegen": "Regen duration: tooltip 3 turns vs setting 2"}
+CONFLICTS = {
+    "ReviveWithRegen": "Regen duration: tooltip 3 turns vs setting 2",
+    "GradientCounterCharge": "Counter gain: tooltip 10 percent vs setting 5 percent",
+}
 TARGETS = {"SingleEnemyAlive": "oneFoe", "AllEnemies": "foes", "AllEnemiesAlive": "foes",
            "SingleAllyAlive": "oneAlly", "SingleAllyDead": "fallen", "AllAllies": "allies",
            "": "unspecified"}
@@ -175,7 +221,33 @@ def scaled(value, factor):
     return int((Decimal(str(value)) * factor).to_integral_value(rounding=ROUND_CEILING))
 
 
-def encode(db):
+def charge_bonuses(raw):
+    """Read the immediate charge gain at the reviewed per-hit call site."""
+    wanted = {"BP_Battle_SkillScript_Gustave_Combo1": 1627,
+              "BP_Battle_SkillScript_Gustave_StrikeStorm": 1642,
+              "BP_Battle_SkillScript_Gustave_PerfectBreak": 1482}
+    bonuses = {}
+    with (raw / "actions.jsonl").open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            pkg = json.loads(line)
+            owner = pkg["path"].rsplit("/", 1)[-1]
+            if owner not in wanted:
+                continue
+            (script,) = [f for f in pkg["items"] if f.get("name") == "OnActionEffect"]
+            expr = script["operands"][str(wanted[owner])]
+            if expr[0] != "context" or expr[2][:2] != ["call", "ChangeCharge"]:
+                raise ValueError("Review charge call for " + owner)
+            (arg,) = expr[2][2]
+            if arg[0] != "int" or not 0 < arg[1] <= 10 or owner in bonuses:
+                raise ValueError("Ambiguous charge value for " + owner)
+            bonuses[owner] = arg[1]
+    if bonuses.keys() != wanted.keys():
+        raise ValueError("Missing charge source")
+    return bonuses
+
+
+def encode(db, raw):
+    bonuses = charge_bonuses(raw)
     db.row_factory = sqlite3.Row
 
     def rows(table, order="rowid"):
@@ -188,6 +260,17 @@ def encode(db):
     seq_id = index(seq, "sequence")
     index(seq, "asset")
     settings = rows("balance", "[group], setting")
+    luminas = {r["setting"]: Decimal(str(r["value"])) for r in settings if r["group"] == "Luminas"}
+    for name, (key, expected) in PERCENT_SETTINGS.items():
+        if luminas[key] * 100 != expected or RULES[name]["amount"] != expected:
+            raise ValueError("Review balance evidence for " + name)
+    skills_balance = {r["setting"]: Decimal(str(r["value"])) for r in settings
+                      if r["group"] == "MainCharacterSkills"}
+    for key, expected in {"PerfectRecovery_Gustave_BaseHeal": "0.5", "PerfectRecovery_Gustave_PerfectionPerQte": "1",
+                          "Powerful_PerfectionPerQte": "1", "MezzoForte_BaseAPGain": "2",
+                          "MezzoForte_APGainPerQTE": "1"}.items():
+        if skills_balance[key] != Decimal(expected):
+            raise ValueError("Review QTE parameters for " + key)
     by_setting = defaultdict(list)
     for i, r in enumerate(settings):
         by_setting[r["setting"]].append(i)
@@ -240,7 +323,9 @@ def encode(db):
         cost = {"Skill": "ap", "Item": "item", "GradientAttack": "gradient"}[r["type"]]
         hits = re.findall(r"\b(\d+) hits?\b", r["description"] or "", re.I)
         ev = evidence(r, "MainCharacterSkills", by_owner[r["script"]])
-        skills.append(dict(key=r["id"], character=r["character"], cost=cost, price=r["ap"],
+        if program in {"criticalCharge", "lightningBreak"} and r["script"] not in bonuses:
+            raise ValueError("Missing skill charge bonus")
+        skills.append(dict(key=r["id"], bonus=bonuses.get(r["script"]), character=r["character"], cost=cost, price=r["ap"],
                            target=TARGETS[r["target"]], program=program, value=value,
                            conflict=conflict, hitHint=int(hits[0]) if len(hits) == 1 else None,
                            qte="GetLastSkillComboInfo" in ev["calls"], evidence=ev))
@@ -386,7 +471,7 @@ def report(c, path):
 if __name__ == "__main__":
     directory, output, coverage, raw, flow = map(Path, sys.argv[1:])
     with sqlite3.connect((directory / "catalog.sqlite").resolve().as_uri() + "?mode=ro", uri=True) as db:
-        data = encode(db)
+        data = encode(db, raw)
         export_flow(raw, db, flow)
     output.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
     report(data, coverage)

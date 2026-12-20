@@ -27,6 +27,9 @@ structure Style where
   stains : List Stain := []
   sun : Nat := 0
   moon : Nat := 0
+  /-- Gustave's individual meter, in whole charges. -/
+  charges : Nat := 0
+  chargeCap : Option Nat := none
   deriving Repr, DecidableEq
 
 inductive Signal
@@ -35,6 +38,7 @@ inductive Signal
   | damaged | shieldLost | healingAlly | weakness | weakPoint | item | skip
   | appliedBurn | appliedShield | appliedShell | appliedRush | appliedPowerful
   | agile | balanced | caster | heavy | almighty | virtuose | perfectionLoss | upgraded
+  | offensive | defensive | gradientSpent | stainSpent | belowHalf | hitMarked | hitStunned
   | stainUse | earthUse | lightUse | chargeUse | twilight | sunSkill | moonSkill
   | rankUp | rankDown | maskChange | stanceChange | lethal | other
   deriving Repr, DecidableEq, FromJson
@@ -85,7 +89,8 @@ def Fighter.alive (u : Fighter) : Bool := decide (u.life = .ready ∧ 0 < u.hp)
 def Fighter.valid (u : Fighter) : Bool := decide (
   0 < u.maxHP ∧ u.hp ≤ u.maxHP ∧ u.ap ≤ u.maxAP ∧
   (u.life = .ready ↔ 0 < u.hp) ∧ (u.life = .queued → u.activeSkill = true) ∧
-  u.style.stains.length ≤ 4 ∧ u.equipped.Nodup ∧ (u.statuses.map Condition.tag).Nodup ∧
+  u.style.stains.length ≤ 4 ∧ u.style.charges ≤ u.style.chargeCap.getD 0 ∧
+  u.equipped.Nodup ∧ (u.statuses.map Condition.tag).Nodup ∧
   ∀ c ∈ u.statuses, 0 < c.stacks ∧ c.remaining ≠ some 0)
 
 def Fighter.has (u : Fighter) (s : Status) : Bool := u.statuses.any (·.tag == s)
@@ -118,10 +123,35 @@ def Fighter.revive (u : Fighter) (amount : Nat) : Option Fighter :=
     some {u with hp := min u.maxHP amount, life := .ready, activeSkill := false}
   else none
 
+/-- Hundredths of a party Gradient charge. The host supplies the current
+capacity. A missing gauge does not implicitly grant unlimited resources. -/
+structure Gauge where
+  points : Nat
+  cap : Nat
+  deriving DecidableEq, Repr
+
+def Gauge.gain (g : Gauge) (amount : Nat) : Gauge :=
+  {g with points := min g.cap (g.points+amount)}
+
+def Gauge.spend (g : Gauge) (charges : Nat) : Option Gauge :=
+  if charges*100 ≤ g.points then some {g with points := g.points-charges*100} else none
+
+theorem gradient_conserved {g t : Gauge} {n} (paid : g.spend n = some t) :
+    t.points + n*100 = g.points ∧ t.cap = g.cap := by
+  simp [Gauge.spend] at paid
+  obtain ⟨enough,rfl⟩ := paid
+  exact ⟨Nat.sub_add_cancel enough,rfl⟩
+
+theorem gradient_capped (g : Gauge) (n) :
+    (g.gain n).points ≤ g.cap := Nat.min_le_left _ _
+
 structure Hit where
   amount : Nat
   shieldable : Bool := true
   shieldsRemoved : Nat := 1
+  /-- Host observations, independent of final damage or shield consumption. -/
+  criticalHit : Option Bool := none
+  brokeTarget : Option Bool := none
   deriving Repr, DecidableEq
 
 inductive Impact | ignored | absorbed | hurt | survived | deferred | lethal

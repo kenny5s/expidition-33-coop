@@ -55,7 +55,8 @@ string? Select(string type, string path)
 }
 var selected = registry.PreallocatedAssetDataBuffers
     .Select(a => (path:a.PackageName.Text, group:Select(a.AssetClass.Text, a.PackageName.Text)))
-    .Where(x=>x.group != null).Distinct().OrderBy(x=>x.path, StringComparer.Ordinal).GroupBy(x=>x.group);
+    .Where(x=>x.group != null).Distinct().OrderBy(x=>x.path, StringComparer.Ordinal).GroupBy(x=>x.group)
+    .OrderBy(batch => batch.Key is "actors" or "actions" or "engine" or "passives" ? 0 : 1);
 Console.WriteLine($"{provider.Files.Count} indexed files. {provider.MountedVfs.Count} mounted containers.");
 foreach (var batch in selected)
 {
@@ -77,7 +78,7 @@ foreach (var batch in selected)
                     if (obj is UFunction fn)
                     {
                         if (group != "montages")
-                            items.Add(Summary(JObject.FromObject(fn),group == "actors"));
+                            items.Add(Summary(JObject.FromObject(fn),group));
                         continue;
                     }
                     if (group == "sequences" && obj.ExportType is not ("MovieSceneEventTriggerSection" or
@@ -125,10 +126,63 @@ static string[] Paths(JObject root) => root.Descendants().OfType<JProperty>()
     .Where(p=>p.Name is "ObjectPath" or "AssetPathName" && p.Value.Type==JTokenType.String)
     .Select(p=>p.Value.ToString().Split('.')[0]).Where(v=>v.StartsWith("/Game/")).Distinct().ToArray();
 
-// Keep only call-site and table reference metadata. Omit executable scripts.
-static object Summary(JObject fn, bool actor)
+// Keep data-flow metadata without exporting executable scripts. Unknown
+// expressions keep a typed hole, never a default numeric or boolean value.
+static object[] Operand(JToken? x, int depth = 0)
+{
+    if (x is not JObject o || depth >= 24) return ["unknown"];
+    string kind = (string?)o["Token"] ?? "";
+    object[] Child(string field) => Operand(o[field], depth + 1);
+    string Property(string key) =>
+        (string?)((o[key] as JObject)?["Property"] as JObject)?["Name"] ?? "";
+    switch (kind)
+    {
+        case "EX_LocalVariable": return ["local", Property("Variable")];
+        case "EX_LocalOutVariable": return ["out", Property("Variable")];
+        case "EX_InstanceVariable": return ["field", Property("Variable")];
+        case "EX_Self": return ["self"];
+        case "EX_True": return ["bool", true];
+        case "EX_False": return ["bool", false];
+        case "EX_IntZero": return ["int", 0];
+        case "EX_IntOne": return ["int", 1];
+        case "EX_IntConst": case "EX_IntConstByte": case "EX_ByteConst":
+            if (o["Value"]?.Type == JTokenType.Integer) return ["int", (long)o["Value"]!];
+            break;
+        case "EX_FloatConst": case "EX_DoubleConst":
+            if (o["Value"]?.Type is JTokenType.Integer or JTokenType.Float)
+                return ["decimal", o["Value"]!.ToString(Formatting.None)];
+            break;
+        case "EX_NameConst": return ["name", (string?)o["Value"] ?? ""];
+        case "EX_ObjectConst":
+            if ((string?)(o["Value"] as JObject)?["ObjectName"] is string obj && obj.StartsWith("DataTable'"))
+                return ["table", obj[10..].TrimEnd('\'')];
+            break;
+        case "EX_Context": case "EX_Context_FailSilent":
+            return ["context", Child("ObjectExpression"), Child("ContextExpression")];
+        case "EX_StructMemberContext":
+            return ["member", Property("Property"), Child("StructExpression")];
+        case "EX_Let": case "EX_LetBool": case "EX_LetObj":
+            return ["assign", Child("Variable"), Child("Expression")];
+        case "EX_LetValueOnPersistentFrame":
+            return ["persistent", Property("DestinationProperty"), Child("AssignmentExpression")];
+        case "EX_JumpIfNot": case "EX_PopExecutionFlowIfNot":
+            return ["guard", Child("BooleanExpression")];
+        case "EX_CallMath": case "EX_FinalFunction": case "EX_LocalFinalFunction":
+        case "EX_VirtualFunction": case "EX_LocalVirtualFunction":
+            if (o["Function"] is JToken f && o["Parameters"] is JArray args)
+            {
+                string name = (f as JObject)?["ObjectName"]?.ToString().TrimEnd('\'').Split(':').Last() ?? f.ToString();
+                return ["call", name, args.Select(p => Operand(p, depth + 1)).ToArray()];
+            }
+            break;
+    }
+    return ["unknown", kind];
+}
+
+static object Summary(JObject fn, string group)
 {
     var steps = new List<object>();
+    var operands = new Dictionary<string,object[]>();
     var facts = new Dictionary<string,object>();
     foreach (var node in fn["ScriptBytecode"]?.OfType<JObject>() ?? [])
     {
@@ -160,11 +214,17 @@ static object Summary(JObject fn, bool actor)
         }
         var refs=Paths(node).Where(p=>p!=fn["Outer"]?["ObjectPath"]?.ToString().Split('.')[0]).ToArray();
         string kind = node["Token"]!.ToString()[3..];
-        if (actor && ActionFact(node,kind,calls) is { } fact)
+        if (group is "actors" or "actions" or "engine" or "passives")
+        {
+            var expression = Operand(node);
+            if ((string)expression[0] != "unknown")
+                operands.Add(node["StatementIndex"]!.ToString(), expression);
+        }
+        if (group == "actors" && ActionFact(node,kind,calls) is { } fact)
             facts[node["StatementIndex"]!.ToString()]=fact;
         steps.Add(new object?[]{node["StatementIndex"],kind,node["CodeOffset"]??node["PushingAddress"],entry,calls,keys,refs});
     }
-    return new {type="Function",name=fn["Name"],steps,facts};
+    return new {type="Function",name=fn["Name"],steps,facts,operands};
 }
 
 // Resolve an event index only when the parameter, comparison and conditional

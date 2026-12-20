@@ -37,6 +37,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Combat projection checks failed.' }
     if ($Atlas) {
         $data = Join-Path $root 'dist/combat-atlas'
+        $stamp = Join-Path $root '.local/atlas/complete.txt'
+        $mapping = (Get-FileHash -LiteralPath "$root/Mappings.usmap").Hash
+        $scanner = (Get-FileHash -LiteralPath "$root/Tools/CombatAtlas/Program.cs").Hash
+        if (!(Test-Path -LiteralPath $stamp) -or
+            (Get-Content -LiteralPath $stamp -Raw).Trim() -ne "23765773 $mapping $scanner") {
+            throw 'The local scan is incomplete, stale or for another build. Review the build and rerun Mine.ps1.'
+        }
+        & python -I -X utf8 TestSlices.py
+        if ($LASTEXITCODE -ne 0) { throw 'Operand extraction tests failed.' }
         & python -I -X utf8 "$root/Tools/CombatAtlas/test_dependencies.py"
         if ($LASTEXITCODE -ne 0) { throw 'Dependency decoder checks failed.' }
         & python -I -X utf8 "$root/Tools/CombatAtlas/verify.py" $data
@@ -48,7 +57,9 @@ try {
         Write-Output "Lean checked the local deadline plans."
         & python -I -X utf8 Encode.py $data .lake/Combat.json "$root/dist/combat-lean/coverage.csv" "$root/.local/atlas" .lake/Flow.json
         if ($LASTEXITCODE -ne 0) { throw 'Could not export the local combat catalog.' }
-        & lake env lean -DwarningAsError=true --run CombatCheck.lean .lake/Combat.json .lake/Flow.json
+        & python -I -X utf8 Slices.py "$root/.local/atlas" .lake/Flow.json .lake/Combat.json .lake/Operands.json "$root/dist/combat-lean/operands.csv"
+        if ($LASTEXITCODE -ne 0) { throw 'Could not export the local operand slices.' }
+        & lake env lean -DwarningAsError=true --run CombatCheck.lean .lake/Combat.json .lake/Flow.json .lake/Operands.json
         if ($LASTEXITCODE -ne 0) { throw 'Combat catalog checks failed.' }
     }
     if ($ProofsOnly) { return }

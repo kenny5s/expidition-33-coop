@@ -1,0 +1,75 @@
+"""Synthetic checks for data-flow boundaries. Requires no game or atlas."""
+from pathlib import Path
+import runpy
+import unittest
+
+decoder = runpy.run_path(str(Path(__file__).with_name("Slices.py")))
+sites = decoder["sites"]
+compile_value = decoder["compile_value"]
+
+
+def local(name):
+    return ["local", name]
+
+
+def call(name, *args):
+    return ["call", name, list(args)]
+
+
+def collect(rows, entries=()):
+    script = {"steps": [], "operands": {}}
+    for pc, op, dest, expr, calls in rows:
+        script["steps"].append([pc, op, dest, None, calls, [], []])
+        script["operands"][str(pc)] = expr
+    return list(sites(0, script, entries, {("Luminas", "Example"): 23}))
+
+
+class Slices(unittest.TestCase):
+    def test_compare_and_combine(self):
+        rows = [
+            (0, "LetBool", None, ["assign", local("x"), call("Less_IntInt", local("turn"), ["int", 3])],
+             ["Less_IntInt"]),
+            (4, "LetBool", None, ["assign", local("y"), call("BooleanOR", local("x"), ["bool", False])],
+             ["BooleanOR"]),
+            (9, "JumpIfNot", 21, ["guard", local("y")], []),
+        ]
+        result, = collect(rows)
+        self.assertEqual([a["op"] for a in result["code"]], ["input", "integer", "ltInt", "flag", "either"])
+        self.assertEqual(result["code"][0]["pc"], 0)
+        self.assertEqual(collect(rows, [4])[0]["code"][0]["data"], "local:x")
+        self.assertEqual(collect(rows, [9])[0]["code"][0]["data"], "local:y")
+
+    def test_no_stale_expression(self):
+        bind = (5, "Let", None, ["assign", local("x"), ["int", 4]], [])
+        hit = (20, "Context", None, call("GainAP", local("x")), ["GainAP"])
+        for barrier in [(7, "Jump", 20, ["unknown"], []),
+                        (7, "Context", None, call("ExternalWrite"), ["ExternalWrite"]),
+                        (7, "Let", None, ["assign", local("y"), call("Opaque")], ["Opaque"])]:
+            output, = collect([bind, barrier, hit])
+            self.assertEqual(output["code"][0]["op"], "input")
+        branch = (0, "JumpIfNot", 20, ["guard", local("test")], [])
+        self.assertEqual(collect([branch, bind, hit])[1]["code"][0]["op"], "input")
+
+    def test_balancing_table(self):
+        row = call("GetDataTableRowFromName", ["table", "DT_Balancing_Luminas"], ["name", "Example"], local("r"))
+        field = ["member", "FloatValue_3_X", local("r")]
+        rows = [
+            (1, "Context", None, ["context", ["self"], row], ["GetDataTableRowFromName"]),
+            (2, "Let", None, ["assign", local("amount"), call("FTrunc", field)], ["FTrunc"]),
+            (3, "Context", None, call("GainAP", local("amount"), ["int", 9]), ["GainAP"]),
+        ]
+        first, second = collect(rows)
+        self.assertEqual(first["code"], [{"op": "setting", "pc": 1, "data": "23"},
+                                         {"op": "trunc", "pc": 2, "data": ""}])
+        self.assertEqual(second["position"], 1)
+        row[2][0][1] = "DT_Balancing_EnemySkills"
+        self.assertEqual(collect(rows)[0]["code"][0]["op"], "unknown")
+
+    def test_unsupported_expression_and_arity(self):
+        for expr in [call("UnknownFunction"), call("BooleanAND", ["bool", True]), ["unknown"],
+                     ["context", local("other"), ["field", "hp"]]]:
+            self.assertEqual(compile_value(expr, 1, {})[0]["op"], "unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()

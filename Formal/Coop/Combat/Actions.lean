@@ -53,16 +53,15 @@ def legalTargets (a : Arena) (team : Team) (sk : Skill) (ids : List Actor) : Boo
   !ids.isEmpty && ids.Nodup &&
     match sk.target with
     | .oneAlly =>
-      let multi := sk.program == .speedUp || sk.program == .revitalize
+      let multi := sk.program == .speedUp || sk.program == .revitalize || sk.program == .powerful
       ids.length ≤ (if multi then 3 else 1) && ids.all (allies.contains ·)
     | .fallen => ids.length == 1 && ids.all ((a.members team .dead).contains ·)
     | .oneFoe => ids.length == 1 && ids.all (foes.contains ·)
     | .allies => exactSet allies
     | .foes => exactSet foes
-    | .unspecified => false
+    | .unspecified => (sk.program == .recovery || sk.program == .mezzo) && ids.length == 1
 
 structure Pool where
-  gradient : Nat := 0
   /-- Count for this item ID only. -/
   stock : Nat := 0
   deriving DecidableEq, Repr
@@ -73,23 +72,29 @@ structure Cast where
   overcharge : Bool := false
   hits : List Strike := []
   pool : Pool := {}
+  /-- Powerful uses ordinary successes only. Require the host's split. -/
+  perfectCount : Option Nat := none
+  /-- Whether refreshing the current stance emits a switch notification. -/
+  refreshNotifies : Option Bool := none
   deriving Repr
 
-def charge (u : Fighter) (sk : Skill) (c : Cast) : Except Err (Fighter × Pool) := do
+def charge (u : Fighter) (sk : Skill) (c : Cast) (gauge : Option Gauge) :
+    Except Err (Fighter × Pool × Option Gauge × List Event) := do
   if !u.alive || u.activeSkill then throw .invalidLife
   match sk.cost with
   | .item =>
     if c.pool.stock == 0 then throw .invalidCost
-    return (u,{c.pool with stock := c.pool.stock-1})
+    return (u,{stock := c.pool.stock-1},gauge,[])
   | .gradient =>
     let some cost := sk.price | throw .invalidCost
-    if cost > c.pool.gradient then throw .invalidCost
-    return (u,{c.pool with gradient := c.pool.gradient-cost})
+    let some paid := gauge.bind (·.spend cost) | throw .invalidCost
+    let spent := List.replicate cost (Event.signal c.actor c.actor .gradientSpent)
+    return (u,c.pool,some paid,spent)
   | .ap =>
     let some price := sk.price | throw .invalidCost
     let free := c.overcharge && (sk.program == .light || sk.program == .rebirth)
     let some v := u.pay (if free then 0 else price) | throw .invalidCost
-    return (v,c.pool)
+    return (v,c.pool,gauge,[])
 
 /-- Emit one ordered program. A host-supplied final hit is mandatory for
 each damage slot. A QTE coefficient alone does not determine HP loss. -/
@@ -99,7 +104,7 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
   let all := fun op n => c.targets.map fun i => Event.effect src i op n
   let self := fun op n => Event.effect src src op n
   let n := sk.value
-  let damageSkill := [.shot,.tsunami,.shift,.fire,.damageOnly].contains sk.program
+  let damageSkill := [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak].contains sk.program
   if !damageSkill && !c.hits.isEmpty then throw .stale
   let mut hits := []
   if damageSkill then
@@ -107,7 +112,21 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
     for target in c.targets do
       if (c.hits.filter (fun h => h.source == src && h.target == target)).length != n then
         throw (.missingDamage src target)
-    hits := c.hits.map Event.hit
+    for h in c.hits do
+      hits := Event.hit h :: hits
+      if sk.program == .criticalCharge && h.hit.criticalHit.isNone then throw .missingBranch
+      if sk.program == .lightningBreak && h.hit.brokeTarget.isNone then throw .missingBranch
+      if h.hit.criticalHit == some true then
+        hits := .signal src h.target .skillCritical :: .signal src h.target .critical :: hits
+        if sk.program == .criticalCharge then
+          let some bonus := sk.bonus | throw .unverified
+          hits := self .addCharge bonus :: hits
+      if h.hit.brokeTarget == some true then
+        hits := .signal src h.target .breakEnemy :: .effect src h.target .breakTarget 1 :: hits
+        if sk.program == .lightningBreak then
+          let some bonus := sk.bonus | throw .unverified
+          hits := self .addCharge bonus :: hits
+    hits := hits.reverse
   match sk.program with
   | .native => throw .unverified
   | .light =>
@@ -131,7 +150,25 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
   | .fire =>
     let burning := c.targets.any fun i => a.roster[i]?.any (·.has .burning)
     return hits ++ (if burning then [self .heal 20] else [])
-  | .damageOnly => return hits
+  | .damageOnly | .criticalCharge | .lightningBreak => return hits
+  | .recovery =>
+    if q > 2 then throw .unmatchedPrompt
+    return [self .heal n,self .addCharge q,self .cleanse 1]
+  | .powerful =>
+    let some perfect := c.perfectCount | throw .missingBranch
+    if q > 2 || perfect > q then throw .unmatchedPrompt
+    return all .powerful n ++ [self .addCharge (q-perfect)]
+  | .mezzo =>
+    let some notify := c.refreshNotifies | throw .missingBranch
+    if q > 2 then throw .unmatchedPrompt
+    let u ← a.get src
+    let entered := match u.style.stance with
+      | .none => []
+      | .offensive => [Event.signal src src .offensive]
+      | .defensive => [Event.signal src src .defensive]
+      | .virtuose => [Event.signal src src .virtuose]
+    let changes := if notify then Event.signal src src .stanceChange :: entered else []
+    return changes ++ [self .ap (n+q)]
   | .sanctuary => return all .shield n ++ all .regen 3
   | .tree => return all .cleanse 1 ++ all .heal n
   | .guardDown => return all .defenseless n
@@ -144,10 +181,20 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
   if !sk.qte && q != 0 then throw .unmatchedPrompt
   let u ← a.get c.actor
   if !legalTargets a u.team sk c.targets then throw .invalidTarget
-  let (v,pool) ← charge u sk c
+  if sk.target == .unspecified && c.targets != [c.actor] then throw .invalidTarget
+  if [.criticalCharge,.lightningBreak,.powerful,.recovery].contains sk.program &&
+      u.style.chargeCap.isNone then throw .missingBranch
+  -- An equipped conditional callback cannot be silently lost if the caller
+  -- omitted a per-hit observation on another skill.
+  for id in u.equipped do
+    if let some r := book[id]?.join then
+      if (r.trigger == .critical || r.trigger == .skillCritical) &&
+          c.hits.any (·.hit.criticalHit.isNone) then throw .missingBranch
+      if r.trigger == .breakEnemy && c.hits.any (·.hit.brokeTarget.isNone) then throw .missingBranch
+  let (v,pool,gauge,spent) ← charge u sk c a.gauge
   let effects ← program a u.team sk c q
   let start := a.put c.actor {v with activeSkill := true}
-  let settled ← resolve book fuel start (effects ++ [.finishSkill c.actor])
+  let settled ← resolve book fuel {start with gauge} (spent ++ effects ++ [.finishSkill c.actor])
   return (settled,pool)
 
 def playSkill (cat : Catalog) (id : Nat) (a : Arena) (c : Cast) (s : Room.State)
