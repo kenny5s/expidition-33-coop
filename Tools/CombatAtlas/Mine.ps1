@@ -50,7 +50,7 @@ if (!$CatalogOnly) {
     if ($LASTEXITCODE) { throw 'Archive scan failed.' }
     # A renamed asset group after a patch must not leave old rows in the new catalog.
     $started=(Get-Item -LiteralPath $stamp).LastWriteTimeUtc
-    foreach ($group in 'actions','actors','animations','engine','gear','montages','passives','sequences','skills','tables') {
+    foreach ($group in 'actions','actors','animations','engine','gear','montages','passives','sequences','skills','tables','tints','wheel') {
         $batch=Get-Item -LiteralPath (Join-Path $cache "$group.jsonl")
         if (!$batch.Length -or $batch.LastWriteTimeUtc -lt $started) {
             throw "Missing or stale $group data. Check the asset filters and game build."

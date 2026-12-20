@@ -1,3 +1,4 @@
+import Coop.Combat.Wheel
 import Coop.Combat.Stances
 import Coop.Combat.Stains
 import Coop.Combat.Foretell
@@ -22,12 +23,14 @@ inductive Status
   | blight | bound | dizzy | exhaust | silenced
   deriving Repr, DecidableEq, FromJson
 
-inductive Mask | agile | balanced | caster | heavy | almighty deriving Repr, DecidableEq
-
 structure Style where
   cycle : Option Cycle := none
   meter : Option Meter := none
   mask : Option Mask := none
+  wheel : Option Wheel := none
+  lampCasts : Option Nat := none
+  maskChanges : Nat := 0
+  maskChain : Nat := 0
   stance : Stance := .none
   sinceTurn : Option SinceTurn := none
   stains : List Stain := []
@@ -42,7 +45,7 @@ structure Style where
 inductive Signal
   | battle | turn | base | strike | critical | skillCritical | appliedMark | aim | counter | kill | death | revived
   | parry | dodge | perfectDodge | jump | jumpCounter | gradient | breakEnemy
-  | damaged | shieldLost | healingAlly | weakness | weakPoint | item | skip
+  | damaged | shieldLost | healingAlly | weakness | weakPoint | item | healthTint | reviveTint | skip
   | appliedBurn | appliedShield | appliedShell | appliedRush | appliedPowerful
   | agile | balanced | caster | heavy | almighty | virtuose | perfectionLoss | upgraded
   | offensive | defensive | gradientSpent | stainSpent | belowHalf | hitMarked | hitStunned
@@ -108,6 +111,7 @@ def Fighter.valid (u : Fighter) : Bool := decide (
   (u.life = .ready ↔ 0 < u.hp) ∧ (u.life = .queued → u.activeSkill = true) ∧
   u.style.history.boosted ≤ 5 ∧ u.style.history.ordinary * u.style.history.boosted = 0 ∧
   u.style.stains.length ≤ 4 ∧ u.style.charges ≤ u.style.chargeCap.getD 0 ∧
+  u.style.wheel.all (fun w => u.style.mask == some w.mask) = true ∧
   u.style.cycle.all Cycle.valid = true ∧ u.style.meter.all Meter.valid = true ∧
   u.equipped.Nodup ∧ (u.statuses.map Condition.tag).Nodup ∧
   ∀ c ∈ u.statuses, 0 < c.stacks ∧ c.remaining ≠ some 0)
@@ -127,7 +131,7 @@ def Fighter.applyStatus (u : Fighter) (c : Condition) (stack : Bool) : Fighter :
 
 def Fighter.turnEnd (u : Fighter) : Fighter :=
   {u with statuses := u.statuses.filterMap age, thisTurn := [], immediateTurn := false,
-          style.sinceTurn := u.style.sinceTurn.map (fun _ => {}),
+          style.maskChanges := 0, style.sinceTurn := u.style.sinceTurn.map (fun _ => {}),
           style.cycle := u.style.cycle.map (fun c => {c with hitCount := 0,lastFrame := none})}
 
 def Fighter.heal (u : Fighter) (amount : Nat) : Fighter :=

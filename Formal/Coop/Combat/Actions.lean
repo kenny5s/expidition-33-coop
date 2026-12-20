@@ -1,4 +1,4 @@
-import Coop.Combat.Maelle
+import Coop.Combat.Monoco
 
 /-! Action projections. Host facts include resource mode, ordered targets,
 final per-hit damage, overcharge and character-specific prerequisites.
@@ -50,11 +50,16 @@ def legalTargets (a : Arena) (team : Team) (sk : Skill) (ids : List Actor) : Boo
   let allies := a.members team
   let foes := a.members team.other
   let exactSet := fun xs : List Nat => ids.length == xs.length && ids.all (xs.contains ·)
+  let target := match sk.program with
+    | .healingTint => Target.oneAlly
+    | .reviveTint => .fallen
+    | _ => sk.target
   !ids.isEmpty && ids.Nodup &&
-    match sk.target with
+    match target with
     | .oneAlly =>
       let multi := sk.program == .speedUp || sk.program == .revitalize ||
-        sk.program == .powerful || sk.program == .versoPower || sk.program == .shellParty || sk.program == .guardUp
+        sk.program == .powerful || sk.program == .versoPower || sk.program == .shellParty || sk.program == .guardUp ||
+        sk.program == .trumpet || sk.program == .orphelin
       ids.length ≤ (if multi then 3 else 1) && ids.all (allies.contains ·)
     | .fallen => ids.length == 1 && ids.all ((a.members team .dead).contains ·)
     | .oneFoe => ids.length == 1 && ids.all (foes.contains ·)
@@ -91,6 +96,11 @@ structure Cast where
   /-- Engine-resolved wheel and stance transitions, and actual resource
   deltas. An empty list is an observation, distinct from no observation. -/
   maskAfter : Option Mask := none
+  maskReport : MaskReport := {}
+  /-- Explicit character selected by the native item handler. Required for the
+  six Tint rows whose raw targeting enum disagrees with their action. -/
+  itemRecipient : Option Actor := none
+  canRecover : Option Bool := none
   stanceAfter : Option Stance := none
   stains : Option (List Stain × List Stain) := none
   /-- Gross queued or direct charge additions, before gear. -/
@@ -135,7 +145,7 @@ def Program.scielDamage (p : Program) : Bool :=
     .dance,.delayed,.focus,.grim,.drop,.absorption,.sacrifice].contains p
 
 def Program.damages (p : Program) : Bool :=
-  p.maelleDamage || p.luneDamage || p.scielDamage || [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak,
+  p.monocoDamage || p.maelleDamage || p.luneDamage || p.scielDamage || [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak,
    .unleash,.oldLight,.angels,.endBringer,.blitz,.fromFire,
    .versoCritical,.versoBreak,.quick,.defiant,.cleanseSelf,.lightHolder,.phantomStars,.steeled,
    .omen,.firing,.wave,.finalPath,.shadowMark,.strip,.phantom,.spark,.replayAttack].contains p
@@ -170,13 +180,9 @@ theorem old_light_bounds (u : Fighter) (ok : u.hp ≤ u.maxHP) :
   simp only
   omega
 
-def maskOp : Mask → Op
-  | .agile => .agile | .balanced => .balanced | .heavy => .heavy
-  | .caster => .caster | .almighty => .almighty
-
 /-- Resource updates are driven by confirmed events, with no random draw
 or assumption about a character's current bestial wheel or stain slots. -/
-def resources (sk : Skill) (c : Cast) : Except Err (List Event × List Event) := do
+def resources (book : Book) (u : Fighter) (sk : Skill) (c : Cast) : Except Err (List Event × List Event) := do
   let mut pre := []
   let mut post := []
   let i := c.actor
@@ -197,9 +203,12 @@ def resources (sk : Skill) (c : Cast) : Except Err (List Event × List Event) :=
     if sk.program == .electrify && c.overcharge then post := .generateStain i .light :: post
     if !used.isEmpty && [.light,.revitalize,.rebirth].contains sk.program then
       post := post ++ [.signal i i .overchargedHeal]
-  if sk.evidence.calls.contains "AddMeterFromSkill" then
-    let some mask := c.maskAfter | throw .missingBranch
-    post := post ++ [.effect i i (maskOp mask) 1]
+  if let some mask := sk.wheel then
+    let has := fun op => u.equipped.any fun id => (book[id]?.join).any (·.op == op)
+    let delta ← stepDelta mask.advance (has .longerStep) (has .randomStep) c.maskReport.randomStep
+    post := post ++ [.wheelStep i delta]
+    if c.overcharge then post := post ++ [.signal i i .upgraded]
+  if sk.program == .mighty then post := post ++ [.effect i i .almighty 1]
   if sk.character == "Sciel" then
     let some (sun,moon) := c.flushed | throw .missingBranch
     let some isSun := c.tags.sunSkill | throw .missingBranch
@@ -290,6 +299,8 @@ def program (book : Book) (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q :
   let self := fun op n => Event.effect src src op n
   let n := sk.value
   let ts := talents book (← a.get src)
+  if sk.program.monocoDamage || sk.program.monocoSupport then
+    return ← monocoProgram a sk src c.targets c.hits q c.perfectCount c.overcharge c.maskReport
   if sk.program.maelleDamage || [.lastChance,.egide,.guardUp].contains sk.program then
     return ← maelleProgram book a sk src c.targets c.hits q c.perfectCount c.overcharge c.executionEligible c.targetBoss
   if sk.program.luneDamage || sk.program == .storm then
@@ -403,6 +414,11 @@ def program (book : Book) (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q :
   let onContact := fun op amount =>
     (connected.map Strike.target).eraseDups.map (fun id => Event.effect src id op amount)
   match sk.program with
+  | .burningLight | .balletCharm | .mortar | .breakPoint | .relentless | .chevalB | .chevalPierce
+  | .chevalIce | .enfeeble | .angry | .fromVoid | .wing | .demineur | .echassier | .spear | .flying
+  | .gault | .glaise | .wrecking | .hammer | .bloodSword | .hexga | .jar | .lamp | .estoc | .luster
+  | .mighty | .vendange | .obscur | .orphelin | .freshAir | .fireShots | .slam | .bonk | .sapling
+  | .thunderEstoc | .thunderThrows | .trumpet
   | .rulesBreak | .canvas | .degagement | .egide | .flurry | .rise | .fleuret | .gommage | .guardUp
   | .memoire | .invigorate | .lastChance | .momentum | .switchAttack | .payback | .percee
   | .pyrolyse | .rain | .revenge | .stendhal | .ballet
@@ -474,6 +490,14 @@ def program (book : Book) (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q :
     if q > 2 then throw .unmatchedPrompt
     return all .burn 10 ++ (a.members team .dead).map fun i => .effect src i .revive (n+10*q)
   | .energy => return all .ap n ++ [.signal src src .item]
+  | .healingTint | .reviveTint =>
+    let [t] := c.targets | throw .invalidTarget
+    if sk.program == .healingTint then
+      let some allowed := c.canRecover | throw .missingBranch
+      if !allowed then throw .unverified
+    let op := if sk.program == .reviveTint then Op.revive else .heal
+    let sig := if sk.program == .reviveTint then Signal.reviveTint else .healthTint
+    return [.effect src t op n,.signal src t sig,.signal src src .item]
   | .shot => return if sk.triggerEffect.isSome then hits else hits ++ onContact .mark 1
   | .tsunami => return hits ++ onContact .slow 3
   | .omen | .finalPath | .firing | .spark | .wave => return hits
@@ -549,13 +573,26 @@ theorem no_early_release (u : Fighter) (c : Cast) (h : u.windup ≠ some .ready)
 
 def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
     Except Err (Arena × Pool) := do
-  if sk.conflict || sk.program == .native then throw .unverified
+  if sk.program == .native then throw .unverified
+  let tint := sk.program == .healingTint || sk.program == .reviveTint
+  if sk.conflict != tint then throw .unverified
+  if tint then
+    let some selected := c.itemRecipient | throw .missingBranch
+    if sk.cost != .item || c.targets != [selected] || ![30,65,100].contains sk.value then throw .stale
+  else if c.itemRecipient.isSome then throw .stale
   if a.pendingAureole || a.fields.any (·.pending > 0) then throw .pending
   if !sk.qte && q != 0 then throw .unmatchedPrompt
   let u ← a.get c.actor
   if a.fields.any (fun f => f.holder == c.actor && f.kind == .rage) then throw .wrongPhase
   if sk.character == "Sciel" then
     if u.style.cycle.isNone then throw .missingBranch
+  let c ← if let some spec := sk.wheel then do
+    let some w := u.style.wheel | throw .missingBranch
+    if u.style.mask != some w.mask || c.overcharge != spec.enhanced w then throw .stale
+    if !sk.evidence.calls.contains "AddMeterFromSkill" then throw .unverified
+    pure {c with tags.requiredMask := some spec.required}
+  else pure c
+  if sk.character == "Monoco" && sk.cost == .gradient && c.overcharge then throw .stale
   if sk.isMaelle && u.style.sinceTurn.isNone then throw .missingBranch
   if sk.character.endsWith "Verso" && !hasMeter u then throw .missingBranch
   if sk.program == .steeled then
@@ -576,8 +613,17 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
   let (v,pool,gauge,spent) ← if sk.program == .steeled then
     pure ({u with windup := none},c.pool,a.gauge,[])
   else charge book u sk c a.gauge
-  let (pre,post) ← resources sk c
+  let (pre,post) ← resources book u sk c
   let effects ← program book a u.team sk c q
+  -- Relentless Sword moves the wheel at action zero, even if the host
+  -- subsequently interrupts the six-hit chain.
+  let (effects,post) := if sk.program == .relentless then
+    (effects.take 1 ++ post.take 1 ++ effects.drop 1,post.drop 1) else (effects,post)
+  let override ← if sk.program == .mortar then do
+    let [target] := c.targets | throw .invalidTarget
+    let v ← a.get target
+    pure (if v.has .mark then [Event.effect c.actor c.actor .almighty 1] else [])
+  else pure []
   let switch ← if sk.isMaelle then
     stanceFinish a c.actor sk.program c.targets c.hits c.stanceAfter c.refreshNotifies
     else pure []
@@ -586,12 +632,18 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
     [Event.effect c.actor c.actor .grantGradient (5*(u.ap-v.ap))] else []
   let v := if sk.character == "Lune" then
     {v with style.history := v.style.history.play c.overcharge (sk.program == .mayhem)} else v
+  let v := if sk.wheel.isSome then
+    {v with style.maskChain := if c.overcharge then v.style.maskChain+1 else 0} else v
+  let v := if sk.program == .lamp then {v with style.lampCasts := v.style.lampCasts.map (·+1)} else v
   let start := a.put c.actor {v with activeSkill := true}
   let healing := [.light,.revitalize,.tree,.recovery,.versoRecovery].contains sk.program
   let castSignals := if sk.cost == .gradient then [Event.signal c.actor c.actor .gradientCast] else []
   let afterCast := if healing then [Event.signal c.actor c.actor .healingSkill] else []
   let settled ← resolve book fuel {start with gauge}
-    (spent ++ gradient ++ pre ++ effects ++ post ++ switch ++ castSignals ++ afterCast ++ [.finishSkill c.actor])
+    (spent ++ gradient ++ pre ++ effects ++ post ++ override ++ switch ++ castSignals ++ afterCast ++ [.finishSkill c.actor])
+  if sk.wheel.isSome || sk.program == .mighty then
+    let some mask := c.maskAfter | throw .missingBranch
+    if (← settled.get c.actor).style.mask != some mask then throw .stale
   return (settled,pool)
 
 def playSkill (cat : Catalog) (id : Nat) (a : Arena) (c : Cast) (s : Room.State)

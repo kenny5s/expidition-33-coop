@@ -36,6 +36,8 @@ string? Select(string type, string path)
 {
     string name = Path.GetFileName(path);
     if (!path.StartsWith("/Game/") || path.StartsWith("/Game/L10N/")) return null;
+    if (name is "DT_UniqueMechanic_Transform_Masks" or "E_Transform_Masks_Mechanic" or
+        "BP_UniqueMechanic_TransformMasks_Component") return "wheel";
     if (name is "DT_jRPG_Items" or "DT_jRPG_Items_Composite" or "DT_ShapeshiftCaptureLootItems" or
         "E_PassiveEffectCategory" or "E_jRPG_StatType" or "ESkillType" or "E_jRPG_TargetingType" or
         "EAttackType" or "EElementalAffinity" or "ESkillElementOverride" || type == "BP_DataAsset_Item_Pictos_C") return "gear";
@@ -46,6 +48,9 @@ string? Select(string type, string path)
     if (type == "AnimMontage" && enemies) return "montages";
     if (type == "AnimSequence" && enemies) return "animations";
     if (type != "Blueprint") return null;
+    if (path.StartsWith("/Game/Gameplay/Inventory/ItemsBP/") && name.StartsWith("BP_BS_Item_") &&
+        (path.Contains("/HealingTintBP/") || path.Contains("/ReviveTintBP/") || path.Contains("/EnergyTintBP/")))
+        return "tints";
     if (path.Contains("/Gameplay/Lumina/") || path.Contains("/Gameplay/Buffs/")) return "passives";
     if (path.Contains("/Gameplay/Battle/Skills/") || path.Contains("/SkillDataComponents/")) return "actions";
     if (name is "BP_jRPG_Character_Battle_Base" or "AC_jRPG_CharacterBattleStats" or "AC_jRPG_BattleManager" or
@@ -84,7 +89,7 @@ foreach (var batch in selected)
                     if (group == "sequences" && obj.ExportType is not ("MovieSceneEventTriggerSection" or
                         "MovieScene" or "MovieSceneSkeletalAnimationSection" or "MovieSceneSlomoSection" or "MovieSceneEventTrack" or
                         "MovieSceneByteTrack" or "MovieSceneByteSection" or "MovieSceneEventRepeaterSection" or "LevelSequence")) continue;
-                    if (group is "actors" or "engine" or "actions" or "passives" &&
+                    if (group is "actors" or "engine" or "actions" or "passives" or "tints" &&
                         obj.ExportType != "BlueprintGeneratedClass" && !obj.Name.StartsWith("Default__")) continue;
                     if (group=="montages" && obj.ExportType!="AnimMontage") continue;
                     if (group=="animations" && obj.ExportType!="AnimSequence") continue;
@@ -98,12 +103,14 @@ foreach (var batch in selected)
                         items.Add(new {type=obj.ExportType,name=obj.Name,outer=item["Outer"]?["ObjectName"]?.ToString().TrimEnd('\'').Split('.').Last(),
                             fields=props.Properties().Where(p=>keep.Contains(p.Name)).ToDictionary(p=>p.Name,p=>p.Value)});
                     }
-                    else if (group is "tables" or "skills" or "gear") items.Add(item);
+                    else if (group is "tables" or "skills" or "gear" ||
+                             (group == "wheel" && obj.ExportType is "DataTable" or "UserDefinedEnum")) items.Add(item);
                     else
                     {
                         var props = item["Properties"] as JObject ?? new JObject();
                         items.Add(new {type=obj.ExportType,name=obj.Name,parent=item["Super"]?["ObjectPath"],
-                            refs=Paths(props),fields=props.Properties().Where(p=>p.Value.Type is JTokenType.Integer or
+                            refs=Paths(props),fields=props.Properties().Where(p=>(group=="wheel" && p.Name=="MaskList") ||
+                                p.Value.Type is JTokenType.Integer or
                                 JTokenType.Float or JTokenType.Boolean).ToDictionary(p=>p.Name,p=>p.Value)});
                     }
                 }
@@ -214,7 +221,7 @@ static object Summary(JObject fn, string group)
         }
         var refs=Paths(node).Where(p=>p!=fn["Outer"]?["ObjectPath"]?.ToString().Split('.')[0]).ToArray();
         string kind = node["Token"]!.ToString()[3..];
-        if (group is "actors" or "actions" or "engine" or "passives")
+        if (group is "actors" or "actions" or "engine" or "passives" or "tints" or "wheel")
         {
             var expression = Operand(node);
             if ((string)expression[0] != "unknown")

@@ -11,6 +11,11 @@ inductive Target | oneFoe | foes | oneAlly | fallen | allies | unspecified
   deriving DecidableEq, Repr, FromJson
 inductive Cost | ap | gradient | item deriving DecidableEq, Repr, FromJson
 inductive Program
+  | healingTint | reviveTint
+  | burningLight | balletCharm | mortar | breakPoint | relentless | chevalB | chevalPierce | chevalIce
+  | enfeeble | angry | fromVoid | wing | demineur | echassier | spear | flying | gault | glaise | wrecking
+  | hammer | bloodSword | hexga | jar | lamp | estoc | luster | mighty | vendange | obscur | orphelin
+  | freshAir | fireShots | slam | bonk | sapling | thunderEstoc | thunderThrows | trumpet
   | native | light | rebirth | phoenix | shot | tsunami | shift | fire
   | energy | revitalize
   | sanctuary | tree | guardDown | intervention | speedUp | damageOnly
@@ -64,6 +69,7 @@ structure Skill where
   value : Nat
   bonus : Option Nat
   triggerEffect : Option Nat
+  wheel : Option MaskSkill
   costOverride : Option Nat
   conflict : Bool
   hitHint : Option Nat
@@ -261,7 +267,10 @@ def Catalog.valid (c : Catalog) : Bool :=
   c.pictos.all (fun p => p.passive.all (· < c.passives.size)) &&
   c.weapons.all (fun w => (w.slots.toList.map Prod.fst).Nodup &&
     w.slots.all (·.2 < c.passives.size)) &&
-  c.skills.all (fun s => s.evidence.valid c && (!s.conflict || s.program == .native) &&
+  c.skills.all (fun s => s.evidence.valid c && (s.conflict == (s.program == .healingTint || s.program == .reviveTint)) &&
+    (!s.conflict || (s.cost == .item && s.target == .oneFoe && [30,65,100].contains s.value)) &&
+    (s.wheel.isSome == (s.character == "Monoco" && s.cost == .ap)) &&
+    s.wheel.all (fun w => w.advance > 0 && w.advance ≤ 6 && w.boostedDamage ≥ 100) &&
     (s.triggerEffect.isNone || s.program == .shot ||
       (s.program == .damageOnly && s.evidence.calls.contains "TryPerformBreakStun"))) &&
   c.enemies.all (fun e => e.sequences.all (· < c.sequences.size) && e.actions.all (· < c.moves.size)) &&

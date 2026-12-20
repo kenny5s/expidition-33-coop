@@ -29,6 +29,7 @@ inductive Gate
 
 inductive Units
   | one | shields | sun | moon | ice | lightning | earth | fire | light
+  | maskChanges | maskChain
   | ordinaryStreak | boostedStreak | eachElement | darkAttack
   | foretell | burn | statuses | previousHits | turns
   deriving Repr, DecidableEq, FromJson
@@ -46,6 +47,7 @@ structure Modifier where
 inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
 inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
 inductive Op
+  | longerStep | randomStep | almightyRevive | reverseWheel
   | stanceRule | switchSelf | switchRandom | switchAll | weakFire | egide
   | fateRule | fury | curse | resetCurse | focus | skillForetell | extendTime | randomCharge
   | aureole | aureoleOnS | extendStun | defiantCost | rankRule | setRank | raiseRank | lowerRank | rankBurn | healAtD | addPerfection
@@ -152,6 +154,8 @@ def Fighter.stacks (u : Fighter) (tag : Status) : Nat :=
   ((u.statuses.find? (·.tag == tag)).map Condition.stacks).getD 0
 
 def quantity (u v : Fighter) (c : Context) : Units → Option Nat
+  | .maskChanges => some u.style.maskChanges
+  | .maskChain => some u.style.maskChain
   | .ordinaryStreak => some u.style.history.ordinary
   | .boostedStreak => some u.style.history.boosted
   | .eachElement => some (if u.style.history.eachAtStart then 1 else 0)

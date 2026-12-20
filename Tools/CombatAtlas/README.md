@@ -4,7 +4,7 @@ Find combat scenarios for NativeCoop from a local Steam installation. The scanne
 
 The output contains game text and spoilers. Keep the generated data in the ignored folders on your own PC. Distribute only the scanner source. Multiplayer and the game launcher do not depend on the scanner.
 
-The scanner records operand metadata for action, actor, engine and passive scripts. Run a full scan after upgrading the scanner. The [Lean combat checks](../../Formal/Combat.md) use these records to trace branch conditions and selected effect arguments. The private expression report is written to `dist/combat-lean/operands.csv` by `Formal/Verify.ps1 -Atlas`.
+The scanner records operand metadata for action, actor, engine and passive scripts. It also writes `wheel.jsonl` for Monoco's mask order and advancement rules and `tints.jsonl` for item strengths and parent scripts. Run a full scan after upgrading the scanner. The [Lean combat checks](../../Formal/Combat.md) use these records to trace branch conditions and selected effect arguments. The private expression report is written to `dist/combat-lean/operands.csv` by `Formal/Verify.ps1 -Atlas`.
 
 ## Build and open
 

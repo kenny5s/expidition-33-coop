@@ -24,10 +24,10 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
-| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 127 ability projections and 3 Energy Tints. The remaining 38 Monoco abilities and 6 consumables require native resolution. |
-| 657 passives | Event folders, handlers, effects and settings | 205 event callbacks, 120 modifier rules, 24 Perfection rules, 35 Foretell rules and 7 stance rules. The remaining 266 block standalone resolution when equipped. |
-| 342 Pictos | 288 explicit links, 54 unresolved | 128 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 265 point to projected rules. Supply active slots and the host callback order. |
+| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 165 ability and 9 item projections. Six Tints require explicit confirmation of an ally target. |
+| 657 passives | Event folders, handlers, effects and settings | 215 event callbacks, 122 modifier rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 252 block standalone resolution when equipped. |
+| 342 Pictos | 288 explicit links, 54 unresolved | 135 point to a projected rule. A missing link blocks the loadout. |
+| 117 weapons | 351 effect slots | 270 point to projected rules. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
@@ -47,7 +47,7 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 | Lune | 25 | 25 |
 | Maelle and Alicia | 27 | 27 |
 | Sciel | 26 | 26 |
-| Monoco | 11 | 49 |
+| Monoco | 49 | 49 |
 
 ## Operand evidence
 
@@ -66,11 +66,31 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 
 * `projectValues` takes unmodified values. It evaluates outgoing and incoming damage, Break power, critical chance and shields removed independently. For a base attack of 100 against a burning target, bonuses of 50% and 25% give 175 under addition or 187 under compounding with one final rounding down. With no policy selected, the projection holds. Neither policy establishes the game's actual stacking order.
 * Replay consumes host-confirmed final hit values exactly once. It applies modeled AP discounts at payment and adjusts positive AP gains, healing received and Burn stacks during event resolution. The model treats the eleven Anti effects as immunity to their corresponding status. A blocked Burn cannot award the source AP for applying it.
-* The importer checks numeric settings for 65 of the 120 modifier rules. Other rules use reviewed assumptions, including conditions and constants without corresponding table entries. The coverage report labels these programs `modifier` separately from callbacks. A modeled slot means a rule exists for that slot. It does not establish that a weapon's entire behavior is covered.
+* The importer checks numeric settings for 67 of the 122 modifier rules. Other rules use reviewed assumptions, including conditions and constants without corresponding table entries. The coverage report labels these programs `modifier` separately from callbacks. A modeled slot means a rule exists for that slot. It does not establish that a weapon's entire behavior is covered.
 
 The order of the reported hits matters. Firing Shadow spends one available Foretell before each hit on that enemy. Dark Wave consumes Foretell after each target's final hit. Tremor strips shields before its damage pass. For Chapelier Axe Slash, Bruler Anchor Smash, Storm Blood and Rocher Hammering, the importer checks the action-number comparison and its conjunction with the contact result. The host supplies the engine action number separately from the hit ordinal. Only a qualifying hit can trigger the associated Mark or a confirmed Break.
 
 Cruler Shield awards one shield plus the perfect count. Potier grants AP to all living allies using both ordinary and perfect successes. The host also supplies observed stain consumption and generation, mask and stance transitions and queued Sun and Moon increments where required. An observed empty resource change differs from an absent report. The importer checks selected call sites and operand chains. It cannot establish which path Unreal actually took.
+
+## Monoco and the Bestial Wheel
+
+[Wheel](Coop/Combat/Wheel.lean) models the nine positions separately. In order, the default masks are Balanced, Balanced, Heavy, Heavy, Almighty, Caster, Caster, Agile and Agile. A step from slot 0 stays Balanced. A step from slot 1 lands on Heavy. The host supplies the initial slot and orientation. Lean proves that a full rotation preserves the position, an opposite step reverses a move, and a forced mask selects the first matching slot in either order.
+
+The importer checks the default layout, enum, wheel calls and all 46 AP skill components. It reads the required mask, advancement and any ordinary damage multiplier for each skill. Almighty upgrades every wheel skill. Three Gradient attacks have separate scripts. The replay requires an observed final mask on wheel casts and Mighty Strike. A mismatched upgrade or mask holds the replay. The random step passive needs a signed draw between −3 and +3. Equipping it alongside the extra step passive blocks the cast because both handlers can override the increment.
+
+[Monoco](Coop/Combat/Monoco.lean) covers hit order, target checks, Break and status applications. The following decisions affect synchronization.
+
+* Blood Sword uses action zero for the HP cost. Damage begins on action one. The model rounds the remaining tenth of current HP to the nearest integer and preserves at least one HP. Report the number of completed actions for Chalier's Relentless Sword. A hit after that stop is invalid.
+* Thunder Throws chooses from a shuffled list. A connected critical adds one strike at the same action number against the same enemy. The bonus cannot start another chain. Creation From the Void draws separately for damage and for writing its target history. Supply one map credit per strike in `MaskReport.credited`. The two draws may differ.
+* Trumpet counts ordinary successes for additional recipients. Orphelin counts ordinary and perfect successes. Supply each Trumpet buff draw in recipient order. Fresh Air needs the list of allies eligible for upgraded healing. Ramasseur's upgraded Break bonus needs the current and maximum bar values. The host supplies whether Break actually succeeded.
+* Lampmaster needs the previous cast count. The damage and Break factors are separate queries. For example, the Chevaliere critical setting is 2.5 on this build despite the description saying double. Report final damage once. The model never reapplies these factors to the recorded value.
+* The Almighty revival callback asks for a native resurrection verdict at its position in the ordered death callbacks. A denial preserves the once-per-battle use. A successful revival spends it. A missing verdict blocks the replay.
+
+## Tints
+
+The scanner reads the three item parents and nine strengths. Energy restores 3, 5 or 7 AP. Healing and Revive use 30%, 65% or 100% of maximum HP. The Healing and Revive skill rows still advertise a living enemy selector. Their parent scripts consume an already selected character. The model preserves this discrepancy in `Skill.conflict` and requires a separate `Cast.itemRecipient` matching the sole target. Healing requires a living ally and a positive native recovery check. Revive requires a fallen ally. An enemy, empty stock or a stale recipient blocks resolution.
+
+The seven modeled item passives run on the confirmed recipient after the base effect, in the supplied callback order. They cover cleansing, AP, Powerful, Shell, Rush and shields. Other item effects, including party-wide targeting changes, still require native evidence.
 
 ## Maelle and Alicia
 
@@ -186,6 +206,6 @@ For Heavy Bounce, hit two occurs at tick 96,400. The next interruption check is 
 
 [Audit.lean](Audit.lean) checks the transitive axiom dependencies of the library. Theorems cover resource conservation, discount bounds, rank thresholds, damage-loss floors, immunity, confirmed misses, revival and trigger limits, damage bounds, branch and interruption behavior, and the timing implication for each declared consumer. [CombatDemo.lean](CombatDemo.lean) runs synthetic fights. [CombatCheck.lean](CombatCheck.lean) checks this build's references and exercises every listed projection. These executable tests do not prove that the scanner found every game path.
 
-The projection assumes an ordered host callback stream, one application per passive ID, integral HP with percentage rounding down, minimum one HP on revival, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies meter thresholds, ordinary Perfection events, attack-specific conditions, other immunities, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events. Unverified target selectors on six Health and Revive Tints, the two-versus-three-turn duration on Revive With Regen and the five-versus-ten-percent gain on Gradient Counter Charge remain explicit blockers.
+The projection assumes an ordered host callback stream, one application per passive ID, integral HP with percentage rounding down, minimum one HP on revival, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies meter thresholds, ordinary Perfection events, attack-specific conditions, other immunities, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events. The two-versus-three-turn duration on Revive With Regen and the five-versus-ten-percent gain on Gradient Counter Charge remain unresolved.
 
 To add a rule, check the handler, settings, conditions and target policy on the pinned build. Record the projection in [Encode.py](Encode.py) and implement any new operation in Lean. Add a positive and a blocking scenario, update the expected coverage counts and rerun verification. Reassess the build pin and evidence after game updates.

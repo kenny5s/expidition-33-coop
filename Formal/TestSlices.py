@@ -192,6 +192,33 @@ class ActionEvidence(unittest.TestCase):
                 encoder["check_maelle"]("Payback", package, action)
             field[1] = old
 
+    def test_monoco_final_hit_gate_needs_both_inputs(self):
+        last = ["int", 2]
+        expr = {"1628": ["assign", local("final"), call("EqualEqual_IntInt",
+            ["context", ["field", "CurrentCharacter"], ["field", "CurrentActionEffectNumber"]], last)],
+            "1684": ["assign", local("qualified"),
+                     call("BooleanAND", local("CallFunc_DealDamages_HasHit"), local("final"))],
+            "1722": ["guard", local("qualified")]}
+        check = encoder["check_monoco"]
+        action = {"steps": [], "operands": expr}
+        check("MoissonneuseVendange", action)
+        last[1] = 1
+        with self.assertRaisesRegex(ValueError, "Monoco script"):
+            check("MoissonneuseVendange", action)
+        last[1] = 2
+        expr["1722"] = ["guard", local("final")]
+        with self.assertRaisesRegex(ValueError, "Monoco script"):
+            check("MoissonneuseVendange", action)
+
+    def test_creation_target_and_credit_draws_are_independent(self):
+        action = {"steps": [[pc, "Context", None, None, [call_name]] for pc, call_name in [
+            (626, "Array_Random"), (901, "Map_Find"), (1817, "Array_Random"), (2051, "Map_Add")]],
+                  "operands": {}}
+        encoder["check_monoco"]("CreationFromTheVoid", action)
+        action["steps"].pop(2)
+        with self.assertRaisesRegex(ValueError, "Monoco script"):
+            encoder["check_monoco"]("CreationFromTheVoid", action)
+
     def test_units(self):
         check = encoder["verify_adjustments"]
         for key, good, bad in [("DoubleThird", "2", "1"), ("APDiscount", "-1", "1"),

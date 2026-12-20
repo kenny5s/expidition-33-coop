@@ -812,8 +812,241 @@ def check_lune(key, package, action):
 
 
 # Value is percentage, AP amount, or number of final damage inputs per target.
+MONOCO = {
+    "AberrationBurningLight": ("burningLight", 2), "BalletCharm": ("balletCharm", 1),
+    "BenisseurMortar": ("mortar", 3), "BreakPoint": ("breakPoint", 1),
+    "ChalierRelentlessSword": ("relentless", 6), "ChevaliereBAoECombo": ("chevalB", 3),
+    "ChevaliereCAC": ("chevalPierce", 6), "ChevaliereCAOECombo": ("chevalIce", 3),
+    "ClairEnfeeble": ("enfeeble", 1), "ContorsionnisteAngryBlast": ("angry", 1),
+    "CreationFromTheVoid": ("fromVoid", 3), "DanseuseWingDance": ("wing", 3),
+    "DemineurThunderStrike": ("demineur", 1), "EchassierCombo": ("echassier", 2),
+    "EvequeSpear": ("spear", 1), "FlyingSlashes": ("flying", 3),
+    "GaultCombo": ("gault", 4), "GlaiseEarthquakes": ("glaise", 3),
+    "GrosseTeteWrecking": ("wrecking", 5), "HammerSmash": ("hammer", 2),
+    "HeavyCultistBloodSword": ("bloodSword", 3), "HexgaCombo": ("hexga", 2),
+    "JarCombo": ("jar", 4), "LampmasterSwordOfLight": ("lamp", 1),
+    "LancelierEstoc": ("estoc", 1), "LusterCombo": ("luster", 3),
+    "MightyStrike": ("mighty", 2), "MoissonneuseVendange": ("vendange", 3),
+    "ObscurCombo": ("obscur", 5), "OrphelinBuff": ("orphelin", 0),
+    "PelerinFreshAir": ("freshAir", 0), "PotatobagBossFireShots": ("fireShots", 3),
+    "PotatobagSlam": ("slam", 1), "RamasseurBonk": ("bonk", 1),
+    "SaplingAbsorption": ("sapling", 3), "ThunderEstoc": ("thunderEstoc", 1),
+    "ThunderThrows": ("thunderThrows", 3), "Trumpet": ("trumpet", 0),
+}
+
+# Contact, action number and branch destinations are separate observations.
+MONOCO_CONTACT = {
+    "AberrationBurningLight": 1344, "BalletCharm": 1628, "BreakPoint": 1225,
+    "HammerSmash": 1655, "ClairEnfeeble": 1574, "ContorsionnisteAngryBlast": 2227,
+    "EvequeSpear": 1655, "LancelierEstoc": 1655, "PotatobagBossFireShots": 1682,
+    "RamasseurBonk": 1563, "SaplingAbsorption": 1682,
+}
+MONOCO_FINAL = {
+    "EchassierCombo": (1574, 1630, 1668, 1), "GrosseTeteWrecking": (1574, 1630, 1668, 4),
+    "HexgaCombo": (1398, 1454, 1492, 1), "ChevaliereCAOECombo": (1628, 1684, 1722, 2),
+    "MoissonneuseVendange": (1628, 1684, 1722, 2),
+}
+
+
+def check_monoco(key, action):
+    expr, steps = action["operands"], action["steps"]
+
+    def require(ok):
+        if not ok:
+            raise ValueError("Review Monoco script for " + key)
+
+    def call_at(pc, name):
+        require(any(s[0] == pc and name in s[4] for s in steps))
+
+    contact = ["local", "CallFunc_DealDamages_HasHit"]
+    if key in MONOCO_CONTACT:
+        require(expr[str(MONOCO_CONTACT[key])] == ["guard", contact])
+    if key in MONOCO_FINAL:
+        eq, both, guard, index = MONOCO_FINAL[key]
+        require(expr[str(eq)][2] == ["call", "EqualEqual_IntInt", [
+            ["context", ["field", "CurrentCharacter"], ["field", "CurrentActionEffectNumber"]], ["int", index]]])
+        require(expr[str(both)][2] == ["call", "BooleanAND", [contact, expr[str(eq)][1]]])
+        require(expr[str(guard)] == ["guard", expr[str(both)][1]])
+    if key == "HeavyCultistBloodSword":
+        require(expr["634"][2][2][-1] == ["int", 0] and
+                any(s[0] == 690 and s[2] == 1203 for s in steps))
+    if key == "ThunderThrows":
+        require(expr["2363"][2][1] == "BooleanAND" and expr["2363"][2][2][0] == contact)
+        require(expr["2363"][2][2][1][-1] == ["field", "IsCriticalHit"] and
+                expr["2423"] == ["guard", expr["2363"][1]])
+        require([s[2] for s in steps if s[0] in (231, 301, 371, 441, 511, 581)] ==
+                [1054, 595, 1168, 595, 1168, 595])
+    if key == "BenisseurMortar":
+        require([s[2] for s in steps if s[0] in (305, 353, 401, 449, 497, 545)] ==
+                [759, 1647, 759, 1647, 759, 1647])
+        require(expr["648"] == ["guard", ["field", "TargetMarked"]])
+    if key in {"MightyStrike", "BenisseurMortar"}:
+        cmd = expr["569" if key == "MightyStrike" else "720"]
+        require(cmd[2] == ["call", "OverrideCurrentMask", [["int", 5]]])
+    if key == "Trumpet":
+        require(expr["460"][2][-1][-1] == ["local", "CallFunc_GetLastSkillComboInfo_SuccessCount"])
+        require(expr["559"][2][-1] == [["int", 0], ["int", 2]])
+    if key == "GaultCombo":
+        require(expr["633"] == ["guard", ["field", "HasHit"]] and expr["2337"][2] == contact)
+    if key == "PelerinFreshAir":
+        require(expr["86"][2] == ["decimal", "0.1"] and
+                expr["302"][2][-1][0] == ["local", "CallFunc_GetLastSkillComboInfo_PerfectCount"])
+    for pc, name in {
+        "BreakPoint": [(1317, "AddBreakBarDamagePercentage"), (1509, "TryPerformBreakStun")],
+        "ChalierRelentlessSword": [(1396, "EqualEqual_IntInt"), (1513, "AddMeterFromSkill")],
+        "ChevaliereBAoECombo": [(1637, "AddCriticalHitDamageMultiplier")],
+        "ChevaliereCAC": [(518, "GetCurrentShieldPoints"), (2034, "SetIgnoreShields")],
+        "CreationFromTheVoid": [(626, "Array_Random"), (901, "Map_Find"), (1817, "Array_Random"), (2051, "Map_Add")],
+        "HeavyCultistBloodSword": [(1006, "Round"), (1080, "FClamp"), (1135, "SetHP")],
+        "JarCombo": [(765, "ActivateBuff"), (2463, "ActivateBuff")],
+        "OrphelinBuff": [(437, "Add_IntInt"), (483, "Min"), (1330, "GainAP")],
+        "RamasseurBonk": [(2129, "SetCurrentBreakBarDamage"), (2531, "TryPerformBreakStun")],
+        "ThunderThrows": [(1127, "Array_Shuffle"), (1436, "Array_Remove"), (2160, "DealDamages"),
+                          (3110, "DealDamages")],
+        "Trumpet": [(856, "ApplyBuff"), (1408, "Array_RemoveItem"), (1468, "Array_Random"), (1586, "ApplyBuff")],
+    }.get(key, []):
+        call_at(pc, name)
+
+
+def verify_monoco(luminas, skills):
+    for table, expected in [(luminas, {
+        "Masks_BestialMeter+OnSkillCast_MeterToAdd": 1,
+        "Masks_BestialMeterRandomIncrementOnSkillCast_OverrideRemoveMeterValue": -3,
+        "Masks_BestialMeterRandomIncrementOnSkillCast_OverrideAddMeterValue": 3,
+        "PowerfulTint_PowerfulDuration": 3, "ShellTint_ShellDuration": 3,
+        "ShieldingTint_ShieldAmount": 2, "SpeedTint_RushDuration": 3,
+    }), (skills, {
+        "AberrationBurningLight_BaseBurnAmount": 4, "AberrationBurningLight_OverchargeBurnAmount": 6,
+        "BalletCharm_PowerlessDuration": 3, "ChevaliereBAoECombo_CriticalDamageMultiplier": "2.5",
+        "ChevaliereCaC_DamageIncreasePerShield": "0.3", "ChevaliereFrozenCombo_Slowduration": 3,
+        "ContorsionnisteAngryBlast_HealPercentPerEnemy": "0.1", "CreationFromTheVoid_SameTargetDamageIncrease": "0.5",
+        "DanseuseWingDance_DamageBonusIfTargetBurnt": "1.5", "DemineurThunderStrike_BreakBarDamageBonus": 5,
+        "DemineurThunderStrike_BreakBarDamageBonusIfOvercharge": 10, "CultistFlyingSlashes_MaxDamageMultiplier": "2.5",
+        "GaultCombo_MarkDuration": 99, "GlaiseEarthquake_PowerfulDuration": 3,
+        "BraseleurHammerSmash_BaseBurnStackPerHit": 3, "CultistBloodSword_HPPercentValue": "0.9",
+        "CultistBloodSword_DamageIncreasePerMissingPercentHP": "0.03", "HexgaCombo_DefenselessDuration": 3,
+        "HexgaCombo_OverchargeDefenslessTurnBonus": 2, "LampmasterSwordOfLight_DamageIncreasePerCast": 2,
+        "JarCombo_ShellDuration": 3, "LusterCombo_RushDuration": 3, "MightyStrike_DamageMultiplierIfStunned": 2,
+        "ObscurCombo_PowerlessDamageMultiplier": 2, "OrphelinPowerful_OverchargeBaseAP": 3,
+        "OrphelinPowerful_PowerfulDuration": 3, "PelerinFreshAir_OverchargeHealPercentageValue": "0.4",
+        "PelerinFreshAir_RegenDuration": 3, "PotatobagBossFireShots_BurnPerHit": 3,
+        "PotatobagTankSlam_DamageBonusOnMarkedTarget": 2, "RamasseurBonk_BreakDamagesBonus": "0.2",
+        "SaplingAbsorption_HealPercentagePerHit": "0.05", "SaplingAbsorption_HealPercentagePerHitOvercharge": "0.1",
+        "PotatobagRangerThunderEstoc_DamageBonusIfEnemyStun": 6,
+    })]:
+        for key, amount in expected.items():
+            if table.get(key) != Decimal(amount):
+                raise ValueError("Review Monoco or Tint setting " + key)
+
+
+def packages(raw, group):
+    with (raw / (group + ".jsonl")).open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            item = json.loads(line)
+            yield item["path"].rsplit("/", 1)[-1], item["items"]
+
+
+def wheel_components(raw, rows, settings):
+    pkgs = dict(packages(raw, "wheel"))
+    component = pkgs["BP_UniqueMechanic_TransformMasks_Component"]
+    fields, = [i["fields"] for i in component if i["name"].startswith("Default__")]
+    enum = pkgs["E_Transform_Masks_Mechanic"][0]["Names"]
+    names = ["balanced", "heavy", "caster", "agile", "almighty"]
+    if fields["MaxMeter"] != 9 or [enum[x] for x in fields["MaskList"]] != [1, 1, 2, 2, 5, 3, 3, 4, 4]:
+        raise ValueError("Review default wheel")
+    functions = {f["name"]: f for f in component if f["type"] == "Function"}
+    for name, pc, call in [("AddMeter", 120, "Percent_IntInt"), ("AddMeter", 212, "Percent_IntInt"),
+                           ("OverrideCurrentMask", 0, "Array_Find"), ("AddMeterFromSkill", 504, "AddMeter")]:
+        if not any(s[0] == pc and call in s[4] for s in functions[name]["steps"]):
+            raise ValueError("Review wheel script " + name)
+    by_asset = {r["asset"].rsplit("/", 1)[-1]: r for r in rows if r["character"] == "Monoco" and r["type"] == "Skill"}
+    result = {}
+    for asset, items in packages(raw, "skills"):
+        if asset not in by_asset:
+            continue
+        row = by_asset[asset]
+        key = row["id"]
+        spec, = [i["Properties"] for i in items if "MaskMechanic" in i["Name"]]
+        masks = sorted(enum[x] for x in spec["AnyMaskInList"])
+        if masks not in ([5], [1, 5], [2, 5], [3, 5], [4, 5]) or not 1 <= spec["AdvanceMeter"] <= 6:
+            raise ValueError("Review wheel component " + key)
+        boosts = [settings[x] for x in row["balance_keys"].split(" | ") if x.endswith("OverchargeDamageMultiplier")]
+        if len(boosts) > 1 or any(x not in (2, 3, 5) for x in boosts):
+            raise ValueError("Review upgraded multiplier " + key)
+        result[key] = dict(required=names[masks[0]-1], advance=spec["AdvanceMeter"],
+                           boostedDamage=int(100 * boosts[0]) if boosts else 100)
+    if len(result) != 46 or len(by_asset) != 46:
+        raise ValueError("Missing wheel components")
+    return result
+
+
+def verify_tints(raw, rows):
+    pkgs = dict(packages(raw, "tints"))
+    assets = {r["id"]: r["script"] for r in rows if r["type"] == "Item"}
+
+    def defaults(pkg):
+        fields, = [i["fields"] for i in pkg if i["name"].startswith("Default__")]
+        return fields
+
+    for family, owner, field, pos, op, values in [
+        ("Health", "HealingTintParent", "Healthmultiplier", 1540, "RecoverHP", ("0.3", "0.65", "1")),
+        ("Revive", "ReviveTint_Parent", "HealthPercentageMultiplier", 441, "Resurrect", ("0.3", "0.65", "1")),
+        ("Energy", "EnergyTint_Parent", "Amount", 305, "GainAP", (3, 5, 7)),
+    ]:
+        parent = "BP_BS_Item_" + owner
+        pkg = pkgs[parent]
+        fn, = [f for f in pkg if f["name"] == "OnActionEffect"]
+        if not any(s[0] == pos and op in s[4] for s in fn["steps"]):
+            raise ValueError("Review Tint script " + parent)
+        if family == "Health" and fn["operands"]["405"] != ["guard", fn["operands"]["305"][1]]:
+            raise ValueError("Review Healing Tint recovery check")
+        if family != "Energy":
+            product = fn["operands"]["1494" if family == "Health" else "395"]
+            if product[2] != ["call", "Multiply_DoubleDouble", [["local", "CallFunc_GetMaxHP_MaxHP"], ["field", field]]]:
+                raise ValueError("Review Tint HP basis " + parent)
+        for level, expected in enumerate(values):
+            key = f"Consumable_{family}_Level{level}"
+            variant = pkgs[assets[key]]
+            base, = [i["parent"] for i in variant if i["type"] == "BlueprintGeneratedClass"]
+            amount = defaults(variant).get(field, defaults(pkg).get(field))
+            if not base.endswith("/" + parent + ".0") or Decimal(str(amount)) != Decimal(expected):
+                raise ValueError("Review Tint strength " + key)
+
+
+MASK_HANDLERS = {
+    "BP_LU_Masks_BestialMeter+OnSkillCast": {671: "OverrideAddMeter"},
+    "BP_LU_Masks_BestialMeterRandomIncrementOnSkillCast": {528: "RandomIntegerInRange", 620: "OverrideAddMeter"},
+    "BP_LU_Masks_ReverseBestialMeter": {10: "Array_Reverse", 144: "OverrideMaskList"},
+    "BP_LU_Masks_InstantReplayOnAlmighty": {125: "Force Play Again"},
+    "BP_LU_Masks_InstantReviveOnDeathOnAlmighty": {252: "CheckCanResurrect", 358: "Resurrect", 450: "MarkBuffForRemoval"},
+    "BP_LU_DamagePerMaskChange": {218: "Add_IntInt", 424: "AddDamageModifier"},
+    "BP_LU_Masks_DMG+BonusStackOnOverchargedSkillsChain": {154: "AddDamageModifier", 185: "Add_DoubleDouble"},
+}
+add("Masks_BestialMeter+OnSkillCast", "other", "longerStep", 0)
+add("Masks_BestialMeterRandomIncrementOnSkillCast", "other", "randomStep", 0)
+add("Masks_ReverseBestialMeter", "battle", "reverseWheel", 1, limit="battle")
+add("Masks_InstantReplayOnAlmighty", "almighty", "play", 1, limit="turn")
+add("Masks_InstantReviveOnDeathOnAlmighty", "death", "almightyRevive", 100, limit="battle")
+adjust("DamagePerMaskChange", "dealt", 25, units="maskChanges")
+adjust("Masks_DMG+BonusStackOnOverchargedSkillsChain", "dealt", 30, units="maskChain")
+
+TINT_HANDLERS = {
+    "BP_LU_CleansingTint": (79, "RemoveAllBuffsOfType"), "BP_LU_HealingTintEnergy": (79, "GainAP"),
+    "BP_LU_ReviveTintEnergy": (79, "GainAP"), "BP_LU_PowerfulTint": (274, "ActivateBuff"),
+    "BP_LU_ShellTint": (274, "ActivateBuff"), "BP_LU_SpeedTint": (274, "ActivateBuff"),
+    "BP_LU_ShieldingTint": (188, "AddShieldPoints"),
+}
+add("CleansingTint", "healthTint", "cleanse", 1, "target")
+add("HealingTintEnergy", "healthTint", "ap", 1, "target")
+add("ReviveTintEnergy", "reviveTint", "ap", 3, "target")
+add("PowerfulTint", "healthTint", "powerful", 3, "target")
+add("ShellTint", "healthTint", "shell", 3, "target")
+add("SpeedTint", "healthTint", "rush", 3, "target")
+add("ShieldingTint", "healthTint", "shield", 2, "target")
+
+
 SKILLS = {
-    **SCIEL, **LUNE, **MAELLE,
+    **SCIEL, **LUNE, **MAELLE, **MONOCO,
     "UnleashCharge": ("unleash", 1), "OldLightHolder": ("oldLight", 6),
     "Blitz": ("blitz", 1), "Burden": ("burden", 1), "AngelsEyes": ("angels", 8),
     "EndBringer": ("endBringer", 6), "FromFire": ("fromFire", 3),
@@ -851,7 +1084,10 @@ SKILLS = {
 }
 for level, amount in enumerate((3, 5, 7)):
     SKILLS[f"Consumable_Energy_Level{level}"] = ("energy", amount)
-# Six Health/Revive rows have a conflicting raw enemy selector. Withhold them.
+# Preserve the raw selector conflict. Require an explicit native recipient in Lean.
+for level, percent in enumerate((30, 65, 100)):
+    SKILLS[f"Consumable_Health_Level{level}"] = ("healingTint", percent)
+    SKILLS[f"Consumable_Revive_Level{level}"] = ("reviveTint", percent)
 CONFLICTS = {
     "Foretell_HealSelfOnConsume": "Tooltip says 5% on application, handler uses 2% on consumption",
     "ReviveWithRegen": "Regen duration: tooltip 3 turns vs setting 2",
@@ -1183,11 +1419,24 @@ def check_passive_handlers(raw):
         for line in stream:
             pkg = json.loads(line)
             key = pkg["path"].rsplit("/", 1)[-1]
-            if key in STANCE_SITES:
+            if key in TINT_HANDLERS:
+                pc, call = TINT_HANDLERS[key]
+                shard = "ReviveTint_Shard" if key == "BP_LU_ReviveTintEnergy" else "HealingTint_Shard"
+                fn, = [f for f in pkg["items"] if f["name"].startswith("ExecuteUbergraph_")]
+                if not any(s[0] == pc and call in s[4] for s in fn["steps"]) or not any(
+                        e[0] == "assign" and e[2][:2] == ["call", "EqualEqual_NameName"] and
+                        e[2][2][-1] == ["name", shard] for e in fn["operands"].values()):
+                    raise ValueError("Review Tint trigger " + key)
+                if call == "GainAP":
+                    default, = [f["fields"] for f in pkg["items"] if f["name"].startswith("Default__")]
+                    if default["ApGainAmount"] != (3 if shard == "ReviveTint_Shard" else 1):
+                        raise ValueError("Review Tint AP " + key)
+                found.add(key)
+            elif key in STANCE_SITES or key in MASK_HANDLERS:
                 functions = [f for f in pkg["items"] if f["type"] == "Function"]
-                for pc, call in STANCE_SITES[key].items():
+                for pc, call in (STANCE_SITES.get(key) or MASK_HANDLERS[key]).items():
                     if sum(any(s[0] == pc and call in s[4] for s in f["steps"]) for f in functions) != 1:
-                        raise ValueError(f"Review stance handler {key} at {pc}")
+                        raise ValueError(f"Review mask or stance handler {key} at {pc}")
                 found.add(key)
             elif key in LUNE_SITES:
                 check_lune_handler(key, pkg)
@@ -1210,13 +1459,13 @@ def check_passive_handlers(raw):
                         or expr["222"][2][2][0] != ["local", "CallFunc_GetMaxHP_MaxHP"]):
                     raise ValueError("Review Aureole revival predicate and HP")
                 found.add(key)
-    if missing := (wanted.keys() | FATE_HANDLERS | STANCE_SITES.keys() | LUNE_SITES.keys() | {"BP_LU_aureole"}) - found:
+    if missing := (wanted.keys() | FATE_HANDLERS | MASK_HANDLERS.keys() | TINT_HANDLERS.keys() | STANCE_SITES.keys() | LUNE_SITES.keys() | {"BP_LU_aureole"}) - found:
         raise ValueError(f"Missing passive handlers: {missing}")
 
 
 def action_evidence(raw, skills):
     """Read the immediate charge gain and validate reviewed skill branches."""
-    checked = RANK_SKILLS | set(STANCE_COMMANDS) | set(SCIEL) | set(LUNE) | set(CONTACT_GATES) | {
+    checked = RANK_SKILLS | set(MONOCO) | set(STANCE_COMMANDS) | set(SCIEL) | set(LUNE) | set(CONTACT_GATES) | {
         "FiringShadow", "DarkWave", "CrulerShield", "PotierBuff", "Tremor", "OldLightHolder", "UnleashCharge",
     }
     scripts = {r["script"]: r["id"] for r in skills if r["id"] in checked}
@@ -1236,7 +1485,10 @@ def action_evidence(raw, skills):
                 skill = scripts[owner]
                 if skill in observed:
                     raise ValueError("Duplicate source for " + skill)
-                if skill in STANCE_COMMANDS:
+                if skill in MONOCO:
+                    check_monoco(skill, script)
+                    observed[skill] = None
+                elif skill in STANCE_COMMANDS:
                     check_maelle(skill, pkg, script)
                     observed[skill] = None
                 elif skill in LUNE:
@@ -1288,6 +1540,7 @@ def encode(db, raw):
     verify_foretell(luminas, skills_balance)
     verify_lune(luminas, skills_balance)
     verify_maelle(luminas, skills_balance)
+    verify_monoco(luminas, skills_balance)
     for key, expected in {"LightHolder_BaseDamage": "0.3", "UnleashCharge_BaseDamage": "1.5",
                           "UnleashCharge_DamageIncreasePerCharge": "0.2", "Generic_DamageIncreaseForEachQTE": "0.1",
                           "UnleashCharge_DamageMultiplierFullCharges": "1.25",
@@ -1343,7 +1596,7 @@ def encode(db, raw):
         if RULES.get(p["id"], {}).get("modifiers") and keys:
             verify_adjustments(p["id"], keys, luminas)
             checked_modifiers += 1
-    if checked_modifiers != 65:
+    if checked_modifiers != 67:
         raise ValueError("Review modifier balance coverage")
     passives = [dict(key=p["id"], rule=RULES.get(p["id"]), conflict=p["id"] in CONFLICTS,
                      triggers=parts(p["event_folders"]) + parts(p["handlers"]),
@@ -1354,6 +1607,8 @@ def encode(db, raw):
                for key, effects in group(rows("weapon_effects", "id, slot"), "id").items()]
     skills = []
     skill_rows = rows("skills", "id")
+    wheel = wheel_components(raw, skill_rows, skills_balance)
+    verify_tints(raw, skill_rows)
     check_passive_handlers(raw)
     bonuses, observed = action_evidence(raw, skill_rows)
     if missing := SKILLS.keys() - index(skill_rows, "id").keys():
@@ -1363,12 +1618,14 @@ def encode(db, raw):
         conflict = r["id"].startswith(("Consumable_Health_", "Consumable_Revive_"))
         cost = {"Skill": "ap", "Item": "item", "GradientAttack": "gradient"}[r["type"]]
         hits = re.findall(r"\b(\d+) hits?\b", r["description"] or "", re.I)
+        if r["id"] in MONOCO and value and hits != [str(value)]:
+            raise ValueError("Review Monoco hit count for " + r["id"])
         if r["id"] in MAELLE and program not in {"guardUp", "egide", "lastChance"} and hits != [str(value)]:
             raise ValueError("Review Maelle hit count for " + r["id"])
         ev = evidence(r, "MainCharacterSkills", by_owner[r["script"]])
         if program in {"criticalCharge", "lightningBreak"} and r["script"] not in bonuses:
             raise ValueError("Missing skill charge bonus")
-        skills.append(dict(key=r["id"], bonus=bonuses.get(r["script"], CRIT_POINTS.get(r["id"])),
+        skills.append(dict(key=r["id"], wheel=wheel.get(r["id"]), bonus=bonuses.get(r["script"], CRIT_POINTS.get(r["id"])),
                            costOverride=COST_OVERRIDES.get(r["id"]), character=r["character"], cost=cost, price=r["ap"],
                            triggerEffect=observed.get(r["id"]), target=TARGETS[r["target"]], program=program, value=value,
                            conflict=conflict, hitHint=int(hits[0]) if len(hits) == 1 else None,
@@ -1483,6 +1740,8 @@ def export_flow(raw, db, output):
 def model(rule):
     if not rule:
         return "needs host"
+    if rule["op"] in ("longerStep", "randomStep"):
+        return "wheel"
     if rule["op"] == "stanceRule":
         return "stance"
     if rule["op"] == "fateRule":
@@ -1504,7 +1763,7 @@ def report(c, path):
                           str(r) if r else note])
         for s in c["skills"]:
             out.writerow(["skill", s["key"], s["program"],
-                          "target conflict" if s["conflict"] else s["target"]])
+                          "raw enemy selector, require native ally recipient" if s["conflict"] else s["target"]])
         for p in c["pictos"]:
             out.writerow(["picto", p["key"], "link" if p["passive"] is not None else "unresolved",
                           c["passives"][p["passive"]]["key"] if p["passive"] is not None else ""])
@@ -1533,5 +1792,5 @@ if __name__ == "__main__":
     report(data, coverage)
     mods = sum(r["op"] == "modifier" for r in RULES.values())
     ranks = sum(r["op"] == "rankRule" for r in RULES.values())
-    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)-len(TECHNIQUES)} callback, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance "
+    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)-len(TECHNIQUES)-2} callback, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance, 2 wheel "
           f"and {len(SKILLS)} skill programs")
