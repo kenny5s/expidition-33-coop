@@ -55,7 +55,111 @@ def combatCases (out : IO.FS.Handle) : IO Unit := do
                   if fault == 4 then 2 else 1, [if fault == 5 then 3 else 2]⟩
                 out.putStrLn s!"C {bit host} {bit sender} {i} {j} {a} {b} {fault} {bit (Replica.canInstall g s)}"
 
+/- Finite executable instance of the generic shadow reducer. All inputs are
+synthetic. Compare the whole frontier as well as every committed receipt. -/
+namespace ShadowCases
+open Coop.Shadow Coop.Deadline
+
+structure Hero where
+  hp : Nat
+  maxHp : Nat
+  ap : Nat
+  revive : Bool
+  bomb : Bool
+  energy : Bool
+  deriving DecidableEq
+
+structure Board where
+  party : List Hero
+  enemy : Nat
+  deriving DecidableEq
+
+structure Outcome where
+  defenses : List Defense
+  deaths : Nat
+  revived : Nat
+  bombs : Nat
+  deriving DecidableEq
+
+def mask (bits : List Bool) : Nat :=
+  bits.foldr (fun b n => bit b + 2*n) 0
+
+def resolve (s : Board) (damage : Nat) (ds : List Defense) : Board × Outcome :=
+  let damaged := s.party.zipWith (fun h d =>
+    if d = .miss then {h with hp := h.hp - damage} else h) ds
+  let deaths := damaged.map (fun h => h.hp == 0)
+  let bombs := damaged.map (fun h => h.hp == 0 && h.bomb)
+  let revived := damaged.map (fun h => h.hp == 0 && h.revive)
+  let grants := damaged.map (fun h => h.hp == 0 && h.revive && h.energy)
+  let bonus := (grants.filter id).length
+  let survivors := damaged.zipWith (fun h grantsSelf =>
+    let hero := if h.hp == 0 && h.revive then {h with hp := h.maxHp, revive := false} else h
+    if hero.hp == 0 then hero else {hero with ap := min 9 (hero.ap + 3*(bonus - bit grantsSelf))}) grants
+  (⟨survivors,s.enemy - 10*(bombs.filter id).length⟩,⟨ds,mask deaths,mask revived,mask bombs⟩)
+
+inductive Projection
+ | roster (live : Nat)
+ | lifecycle (live : Nat) (events : List (Nat × Nat))
+ | counters (live : Nat) (events : List Outcome)
+ | status (board : Board) (events : List Outcome)
+ deriving DecidableEq
+
+def project (k : Use) (p : Future Board Outcome) : Option Projection :=
+  let live := mask (p.world.party.map fun h => h.hp != 0)
+  if live == 0 || p.world.enemy == 0 then none else
+  match k with
+  | .hit | .target => some (.roster live)
+  | .life => some (.lifecycle live (p.staged.map fun e => (e.deaths,e.revived)))
+  | .counter => some (.counters live p.staged)
+  | .status => some (.status p.world p.staged)
+  | _ => none
+
+def answer (code : Nat) : Option Defense :=
+  match code % 4 with
+  | 1 => some .miss
+  | 2 => some .dodge
+  | 3 => some .parry
+  | _ => none
+
+def encode (s : Board) (e : Outcome) : String :=
+  let party := s.party.flatMap (fun h => [h.hp,h.ap,bit h.revive])
+  let defenses := e.defenses.foldr (fun d n =>
+    4*n + match d with | .miss => 1 | .dodge => 2 | .parry => 3) 0
+  String.intercalate "," ((party ++ [s.enemy,defenses,e.deaths,e.revived,e.bombs]).map toString)
+
+def casesFor (out : IO.FS.Handle) : IO Unit := do
+  let kinds := #[Use.hit, .target, .counter, .life, .status, .unknown, .boundary]
+  let scenarios := [(0,1000,15,81),(1,1000,15,81),(2,1000,15,81),(3,1000,15,81),
+                    (4,1000,15,81),(5,1000,15,81),(6,1000,15,81),(1,67,66,81),
+                    (1,67,67,81),(0,1000,250,81),(0,1000,249,81),(1,1000,0,8)]
+  for layout in [Layout.pair,.twoHost,.twoGuest] do
+    let n := layout.hosts + layout.guests
+    let beat : Beat := ⟨1,1,1,0,0,layout,List.range n⟩
+    for (damage,enemy) in [(3,30),(10,30),(10,8),(15,30)] do
+      let party : List Hero := [⟨14,14,1,false,false,false⟩,⟨10,10,0,true,true,true⟩,⟨8,8,8,false,true,false⟩]
+      let board : Board := ⟨party.take n,enemy⟩
+      for code in [0:4^n] do
+        let reports := fun slot => answer (code / 4^slot)
+        for (k,ticks,age,cap) in scenarios do
+          let frame : Shadow.Frame Nat := ⟨beat,damage,reports,0,[⟨kinds[k]?.getD .unknown,ticks,1000⟩]⟩
+          let s : Window Board Nat := ⟨⟨0,board⟩,[frame],false⟩
+          let lim : Limits := ⟨3,cap,250,100,100⟩
+          let ok := (preview resolve project lim age s).isSome
+          let possibilities := expand resolve [⟨board,[]⟩] frame
+          let fork := if timely lim age frame && possibilities.length ≤ cap then
+            String.intercalate ";" (possibilities.map fun p => match p.staged with
+              | [e] => encode p.world e
+              | _ => "invalid")
+            else "-"
+          let committed := match confirm resolve s .host beat false with
+            | some (after,e) => encode after.confirmed.world e
+            | none => "-"
+          out.putStrLn s!"S {layout.hosts}+{layout.guests} {damage} {enemy} {code} {k} {ticks} {age} {cap} {bit ok} {fork} {committed}"
+
+end ShadowCases
+
 def vectors (out : IO.FS.Handle) : IO Unit := do
+  ShadowCases.casesFor out
   combatCases out
   let ns := [0,1,2,3,2147483646,2147483647]
   for n in ns do

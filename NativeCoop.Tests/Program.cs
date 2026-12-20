@@ -4,6 +4,18 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
+if (args is ["--shadow-demo"])
+{
+    ShadowTests.Demo();
+    return;
+}
+
+if (args is ["--shadow-atlas", var shadowFile])
+{
+    ShadowTests.ReplayAtlas(shadowFile);
+    return;
+}
+
 if (args is ["--lean-decisions", var filename])
 {
     LeanDecisions.Compare(filename);
@@ -607,6 +619,7 @@ await using (var guestMenu = new Lobby(gd, build))
         "disconnect releases both virtual pads and returns to multiplayer");
 }
 await MultiPadTests.Run(Check);
+ShadowTests.Run(Check, Bad);
 await BattleTests.Run(Check, Bad);
 await CampaignTests.Run(Check);
 Console.WriteLine($"Passed {count} checks.");

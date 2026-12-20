@@ -79,6 +79,9 @@ internal static class LeanDecisions
             }
             switch (p[0], p.Length)
             {
+                case ("S", 12):
+                    ShadowTests.Compare(p, lineNumber);
+                    break;
                 case ("C", 9):
                     Expect(Snapshot(B(1), N(3), N(5)).CanInstall(Snapshot(B(2), N(4), N(6), N(7))), 8);
                     break;
@@ -131,12 +134,12 @@ internal static class LeanDecisions
             }
             counts[p[0]] = counts.GetValueOrDefault(p[0]) + 1;
         }
-        if (!end || states.Count < 20 || counts.GetValueOrDefault("C") < 1944 ||
+        if (!end || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
             counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
             counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
             throw new InvalidDataException("Incomplete Lean decision set");
-        Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
+        Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
             $"{counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
             $"{counts["R"]} session steps, {counts["T"]} combat timings).");
     }

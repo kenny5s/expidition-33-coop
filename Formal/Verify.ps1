@@ -63,6 +63,10 @@ try {
     $dll = Join-Path $tests 'bin/Release/net10.0/NativeCoop.Tests.dll'
     & dotnet $dll --lean-decisions $vectors
     if ($LASTEXITCODE -ne 0) { throw 'Implementation disagrees with the model.' }
+    if ($Atlas) {
+        & dotnet $dll --shadow-atlas (Join-Path $PSScriptRoot '.lake/Mined.shadow.txt')
+        if ($LASTEXITCODE -ne 0) { throw 'Shadow replay disagrees with the verified deadline plans.' }
+    }
     & dotnet $dll
     if ($LASTEXITCODE -ne 0) { throw 'Companion regression tests failed.' }
 } finally {

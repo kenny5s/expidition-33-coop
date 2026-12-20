@@ -26,6 +26,42 @@ dotnet run --project ../NativeCoop.Tests -c Release
 
 [Audit.lean](Audit.lean) inspects the transitive axiom dependencies of theorems under `Coop`. Its allowlist contains `propext`, `Classical.choice` and `Quot.sound`. In particular, a proof depending on `sorryAx` fails the audit. [Oracle.lean](Oracle.lean) generates fresh decision cases. [LeanDecisions.cs](../NativeCoop.Tests/LeanDecisions.cs) runs those cases through production code with mock devices and actors. No Steam session, real save, controller or second PC is required.
 
+## Bounded speculation and rollback
+
+Run the small offline demo from the repository root.
+
+```powershell
+dotnet run --project NativeCoop.Tests -c Release -- --shadow-demo
+```
+
+[Shadow.cs](../NativeCoop/Shadow.cs) simulates one enemy attack. It has no connection to the live session, Unreal, controller output or saves. The caller supplies a unique load, encounter and attack identity, an immutable initial party, fixed targets, damage, and all relevant deadlines for each beat. Calls are serialized. Only the authenticated controller owner may report for a slot. Slot numbers start at zero.
+
+1. `Open` records a beat. The default limits are three outstanding beats, 81 simultaneous alternatives and 250 ms from the oldest beat. The configurable maxima are eight beats, 243 alternatives and two seconds. Each beat accepts up to 16 reads. Inputs use a monotonic millisecond clock. A fresh head may wait for real reports even when prediction is impossible.
+2. `Preview` rebuilds disposable futures from the confirmed world. Each missing defense contributes miss, dodge and parry alternatives. Every known answer contributes only itself. Multiplication is checked before expanding the next batch. The simulator never samples a subset to fit the limit.
+3. An additional beat requires agreement on all declared reads in every previous beat. Hit and target reads check eligibility for a fixed roster. Life reads also compare staged deaths and revivals. Counter reads compare defense histories. Status reads compare the complete board and effects. An interruption in any future prevents extension. A split can be inspected offline but cannot advance.
+4. An unknown or missing read, an exceeded bound, or a missed deadline stops speculation. The deadline test uses time since the beat plus the input lead for hits and counters, with a configurable peak rate. The defaults are 100 ms and 1×. An elapsed limit never converts a missing reply into a miss.
+5. `Report` accepts a slot's first matching defense. The next preview rebuilds the entire uncommitted suffix. `Rollback` suspends projections until the head is settled and retains input evidence. Old preview objects are diagnostic snapshots with no operation to install them.
+6. `Confirm` accepts only the current head from the host, with every report present and no outstanding host reactions. It computes the real result again from the checkpoint and publishes one simulation receipt. The revision advances once. A confirmed interruption clears the remaining journal. Otherwise later beats keep their original timestamps.
+
+The demo gives a guest one revival and an on-death attack. A speculative miss would reduce enemy HP, consume the revival and grant ally AP. A parry arrives after the 66.7 ms retarget deadline. The expired preview is discarded and none of the hypothetical effects appear in the receipt.
+
+### What is verified
+
+[Shadow.lean](Coop/Shadow.lean) is parameterized by a pure deterministic reducer and the observation required by each read. Its theorems are checked by the default build and axiom audit.
+
+| Theorems | Guarantee in the model |
+| --- | --- |
+| `exhaustive`, `choice_count`, `only_owner`, `cannot_overwrite`, `narrows` | Enumerate exactly the compatible assignments. A valid late defense can only narrow them. |
+| `bounded`, `attempt_ok`, `safe_read`, `replay_complete` | A successful preview respects the limits, includes every compatible path, and permits a read only on unanimous, defined observations. |
+| `rollback_preserves`, `rollback_same_commit`, `from_checkpoint` | Discarding projections preserves the checkpoint and reports. Only the head with all real defenses can yield a receipt. |
+| `never_republish`, `rebase`, `late_reply` | Later revisions reject an old ticket. Replaying the remaining inputs after a late answer preserves the serial result and staged effect order. |
+
+The concrete reducer uses synthetic rules. All targets take damage together, each equipped Death Bomb deals 10 damage to one enemy, Second Chance restores full health once, and each Energising Revive grants three AP to living allies up to nine. These parameters and the order are fixtures. The observer assumes fixed damage and targets. Random targeting, timing of native callbacks, conditional skills and other dependencies require explicit modeling or a hold.
+
+[Oracle.lean](Oracle.lean) generates 6,912 comparisons of C# forecasts, branch contents and receipts for the three layouts. [ShadowTests.cs](../NativeCoop.Tests/ShadowTests.cs) also reorders three consecutive inputs in 162 runs. With `-Atlas`, the suite replays each local hit group under all three profiles with a synthetic guest KO risk and then confirms a late parry. It compares the timing outcome to the kernel-checked plan. The atlas run uses a 500 ms horizon to isolate timing from the default 250 ms cap.
+
+The proofs cover the Lean model. The executable comparisons are finite tests of C#. Authentication, complete identification of dependent reads, trustworthy host settlement, unique attack IDs and sequencing of calls remain assumptions. A partition can leave the simulation waiting. No proof here authorizes rolling back native game state.
+
 ## Combat deadlines
 
 [Deadline.lean](Coop/Deadline.lean) describes a proposed rule for allowing the next combat decision to proceed without pausing. The generic proofs and synthetic examples run in the default build. To check a real game build as well, generate the [combat atlas](../Tools/CombatAtlas/README.md) and run these commands from the repository root.

@@ -87,6 +87,15 @@ def generate(folder, dest):
     if batch:
         emit()
     dest.write_text("\n".join(lines)+"\n", encoding="utf8")
+    # Replay the same verified deadlines in the isolated C# simulator. Keep
+    # repeated groups for the scenario counts, with no asset paths or names.
+    with dest.with_suffix(".shadow.txt").open("w", encoding="ascii") as out:
+        print(len(groups)*len(profiles), file=out)
+        for edges in groups.values():
+            for profile in profiles:
+                rtt, processing, skew, lead, rate = profile
+                print(rtt+processing+skew, lead, rate, expected(edges, profile),
+                      *(f"{kind},{ticks},{hz}" for kind,ticks,hz in edges), file=out)
     print(f"Steam {build}. {sum(map(len,groups.values()))} edges, {len(groups)} hit groups, {len(cases)} distinct plans.")
     for p, n in zip(profiles, totals):
         print(f"RTT, processing, skew, lead (ms), rate (%) {p} -> {n}/{len(groups)} fit every listed deadline.")
