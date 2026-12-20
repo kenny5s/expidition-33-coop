@@ -43,7 +43,9 @@ internal sealed class MenuMailbox(string folder)
         ("home", "single" or "multi") or ("single", "back") => true,
         ("main", "host" or "join" or "controllers" or "back") or ("pads", "host" or "join" or "back") => true,
         ("layout", "pair" or "twohost" or "twoguest" or "back") or ("invite", "paste" or "back") => true,
-        ("p1", "open" or "test" or "back") or ("p2", "connect" or "paste" or "test" or "back") => true,
+        ("p1", "open" or "test" or "defense" or "back") or ("p2", "connect" or "paste" or "test" or "back") => true,
+        ("defense", "one" or "individual" or "back") => true,
+        ("duo" or "trio", "seat1" or "seat2" or "back") or ("trio", "seat3") => true,
         ("listen", "copy" or "test" or "back") or ("dial" or "paired", "back") => true,
         ("campaignhost", "load" or "back") or ("campaignjoin", "back") => true,
         _ => false
@@ -51,7 +53,7 @@ internal sealed class MenuMailbox(string folder)
 
     internal void Publish(long now, Lobby lobby)
     {
-        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.Note}\n";
+        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.Note}\n";
         File.WriteAllText(Path.Combine(folder, "lobby.txt"), text, Encoding.ASCII);
     }
 }
@@ -104,6 +106,22 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     string? message;
     public string Page { get; private set; } = "home";
     public string Role { get; private set; } = "idle";
+    public int Defender { get; private set; } = 1;
+    string DefenseLabel => Defender == 0 ? "Individual defense" : $"Group defense P{Defender}";
+
+    // Only trusted local settings reach the bridge. Both peers verified the layout and
+    // seat during the handshake. The defender's own machine always runs at full speed.
+    internal string DefenseSettings
+    {
+        get
+        {
+            if (player == null || Page is not ("paired" or "campaignhost" or "campaignjoin")) return "";
+            var layout = player.Layout;
+            bool local = (Defender <= layout.Host) == (Role == "host");
+            int delay = Defender == 0 || local ? 0 : link?.LeadMs ?? 0;
+            return $"D{Defender}.{layout.Host}.{layout.Total}.{delay} ";
+        }
+    }
 
     public string Note
     {
@@ -116,6 +134,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             if (Page == "pads") return devices.Pads;
             if (Page == "layout") return "Connect only host pads    /    3 players maximum";
             if (Page == "invite") return "Unplug guest pads first. Copy your host's invite";
+            if (Page is "defense" or "duo" or "trio") return $"{DefenseLabel}    /    Multi-target attacks only";
             if (player == null) return "-";
             var check = player.Check;
             if (!check.Ready) return check.Prompt;
@@ -127,9 +146,9 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             var layout = player.Layout;
             return Page switch
             {
-                "p1" => $"Host  /  {layout.Slots(true)} ready    {layout.Slots(false)} virtual",
-                "p2" => $"Guest  /  {layout.Slots(false)} ready    {layout.Slots(true)} virtual",
-                "listen" => $"Waiting for guest    /    Host {layout.Host}    Guest {layout.Guest}",
+                "p1" => $"Host  /  {layout.Slots(true)} ready    {layout.Slots(false)} virtual    /    {DefenseLabel}",
+                "p2" => $"Guest  /  {layout.Slots(false)} ready    {layout.Slots(true)} virtual    /    {DefenseLabel}",
+                "listen" => $"Waiting for guest    /    Host {layout.Host}    Guest {layout.Guest}    /    {DefenseLabel}",
                 "dial" => "Joining...",
                 "paired" or "campaignhost" or "campaignjoin" => ConnectionNote(link),
                 _ => "-"
@@ -145,6 +164,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             "live" => "Live",
             "combat" => "Syncing host combat",
             "life" => "Paused  /  KO or revival effects",
+            "defense" => "Waiting for group defense",
             "paused" => "Paused or loading",
             "peer" => "Waiting for peer",
             "controllers" => "Waiting for peer controllers",
@@ -187,11 +207,20 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             case "controllers": Page = "pads"; return;
             case "host": Page = "layout"; return;
             case "join": Page = "invite"; return;
+            case "defense": Page = "defense"; return;
+            case "one": Page = player!.Layout.Multi ? "trio" : "duo"; return;
+            case "individual" or "seat1" or "seat2" or "seat3":
+                Defender = action == "individual" ? 0 : action[^1] - '0';
+                Page = "p1";
+                return;
             case "back":
+                if (Page == "defense") { Page = "p1"; return; }
+                if (Page is "duo" or "trio") { Page = "defense"; return; }
                 await CloseLink();
                 player?.Dispose();
                 player = null;
                 pendingInvite = null;
+                Defender = 1;
                 Role = "idle";
                 Page = Page switch
                 {
@@ -222,6 +251,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                     }
                     player ??= devices.Reserve(host, layout);
                     pendingInvite = invite;
+                    Defender = host ? 1 : invite!.Defender ?? 0;
                     Role = host ? "host" : "join";
                     Page = host ? "p1" : "p2";
                 }
@@ -246,7 +276,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                     if (campaign is { Host: true, Started: false }) campaign.Request();
                     break;
                 case "open":
-                    server = new Server(devices.Bind(), player.Layout);
+                    server = new Server(devices.Bind(), player.Layout, Defender);
                     stop = new();
                     handshake = server.Accept(build, stop.Token);
                     Page = "listen";
@@ -281,7 +311,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 message = null;
                 testing = 0;
                 campaignLink = campaign == null ? null : new CampaignLink(campaign);
-                play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink).Run(peer, stop!.Token);
+                play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink, Defender).Run(peer, stop!.Token);
                 return;
             }
             await play!;

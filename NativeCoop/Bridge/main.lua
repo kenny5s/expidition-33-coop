@@ -123,7 +123,7 @@ local function capture()
     end
     if not valid(controller) then return nil, "loading " .. map end
     if not menuError and tick%2==0 then
-        local ok, err=pcall(Menu.draw,world,controller,mapName=="Level_MainMenu",tick)
+        local ok, err=pcall(Menu.draw,world,controller,mapName=="Level_MainMenu",tick,Battle.hint)
         if not ok then
             print("[NativeCoop] menu unavailable "..tostring(err).."\n")
             menuError=true
@@ -194,8 +194,17 @@ local function update()
     local frame, message = capture()
     Campaign.observe(frame)
     if Campaign.active() and not Campaign.ready() then
+        Battle.release()
         lastApplied=tick
         publish("idle waiting for campaign")
+        return
+    end
+    local defense=Battle.groupDefense(frame,armed and launcher and launcher.defense,function()
+        return Helpers.GetGameplayStatics():GetPlayerController(controller:GetWorld(),1)
+    end,tick)
+    if defense==false then
+        lastApplied=tick
+        publish("idle waiting for valid group defense observations")
         return
     end
     if not frame then
@@ -287,6 +296,7 @@ LoopAsync(50, function()
     ExecuteInGameThread(function()
         local ok, err = pcall(update)
         if not ok then
+            pcall(Battle.release)
             publish("idle bridge error. Check UE4SS.log")
             report("paused " .. tostring(err))
         end

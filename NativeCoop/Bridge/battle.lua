@@ -4,6 +4,180 @@ local Battle = {}
 local encounter,inside,high = 0,false,0
 local history,byActor,known = {},{},{}
 local deaths,revivals=false,false
+local group,slow
+local assignments={"Character1Assignment","Character2Assignment","Character3Assignment"}
+local function valid(o) return o and o:IsValid() end
+local observingHits=false
+
+local function truth(v)
+    if v==true or v==1 then return true end
+    if v==false or v==0 then return false end
+    error("unsupported battle flag")
+end
+
+-- ReceiveDamage is a Blueprint function, so UE4SS observes its out parameters
+-- after resolution. This is evidence, never a request to deal damage again.
+local function recordHit(context,simulated,counter,hit,dodge,parry)
+    local slot=group.stats[context:get():GetAddress()]
+    if not slot or truth(simulated:get()) or truth(counter:get()) then return end
+    if #group.hits>=128 then group.invalid=true return end
+    local kind=truth(parry:get()) and "p" or truth(dodge:get()) and "d" or truth(hit:get()) and "h" or "n"
+    group.hits[#group.hits+1]=kind..slot
+end
+
+local function observeHits()
+    if observingHits then return true end
+    local path="/Game/jRPGTemplate/Blueprints/Components/AC_jRPG_CharacterBattleStats.AC_jRPG_CharacterBattleStats_C:ReceiveDamage"
+    local ok,pre,post=pcall(RegisterHook,path,function(context,_,_,_,simulated,_,counter,_,_,_,_,hit,dodge,parry)
+        if group and group.config and group.stats then
+            if not pcall(recordHit,context,simulated,counter,hit,dodge,parry) then group.invalid=true end
+        end
+    end)
+    observingHits=ok and (type(pre)=="number" or type(post)=="number")
+    return observingHits
+end
+
+-- v0.9.6 reads these three zero-based indices for BOTH the world controller
+-- and extra co-op controllers. Never call the settings UI or save a config.
+local function restoreAssignments()
+    if not group or not group.config then return end
+    local config=group.config
+    if valid(config) then
+        for i,key in ipairs(assignments) do
+            -- Leave a later edit made by the player or another mod alone.
+            if config[key]==group.player then config[key]=group.before[i] end
+        end
+    end
+    group.config=nil
+end
+
+local function resume(ticket)
+    if not ticket or ticket~=slow then return end
+    local player=ticket.player
+    if valid(player) and math.abs(player:GetPlayRate()-0.125)<0.0001 then
+        player:SetPlayRate(1)
+    end
+    slow=nil
+end
+
+function Battle.release()
+    resume(slow)
+    restoreAssignments()
+    group=nil
+    Battle.hint=nil
+end
+
+local function several(c,list)
+    local first
+    for s in list:gmatch("%d+") do
+        local i=tonumber(s)
+        if c.kinds[i]=="p" and c.life[i]=="a" then
+            if first and i~=first then return true end
+            first=i
+        end
+    end
+    return false
+end
+
+-- ECounterType::NewEnumerator2 (AOE) has serialized value 3 in build
+-- 23765773. StartCounterableMove sets it before some target lists appear.
+local function areaAttack(c,actor)
+    if actor.CurrentCounterType~=3 or not truth(actor.CanBeCountered) then return false end
+    local living=0
+    for i,kind in ipairs(c.kinds) do
+        if kind=="p" and c.life[i]=="a" then living=living+1 end
+    end
+    return living>=2
+end
+
+-- Only touch a running sequence during the initial windup. Pause() would
+-- violate GetCurrentBattleSequenceTime's IsPlaying check. The timer never
+-- touches a UObject off the game thread or resumes a subsequent sequence.
+local function headStart(actor,delay,tick)
+    if delay<16 or delay>120 or not ExecuteWithDelay or not ExecuteInGameThread
+        or actor.CurrentActionEffectNumber~=0 then return end
+    local combo=actor.CurrentComboSequence
+    if not valid(combo) or not valid(combo.LevelSequenceActor) then return end
+    local player=combo.LevelSequenceActor:GetSequencePlayer()
+    if not valid(player) or not player:IsPlaying() or player:GetPlayRate()~=1 then return end
+    local ticket={player=player,expires=tick+4}
+    ExecuteWithDelay(math.floor(delay*8/7+0.5),function()
+        ExecuteInGameThread(function() resume(ticket) end)
+    end)
+    slow=ticket
+    player:SetPlayRate(0.125)
+end
+
+function Battle.groupDefense(frame,settings,controller,tick)
+    local c=frame and frame.combat
+    local actor=c and c.source and c.source.object
+    local skill=actor and actor.CurrentBattleSkill
+    if not settings or not actor or not truth(actor["Enemy?"]) or not valid(skill) then
+        Battle.release()
+        return
+    end
+    if group and (group.actor~=actor:GetAddress() or group.skill~=skill:GetAddress()
+        or group.round~=frame.round or group.player~=settings.seat-1
+        or group.ids~=table.concat(c.ids," ")) then Battle.release() end
+    if not group then
+        if not several(c,c.heroes) and not several(c,c.targets) and not areaAttack(c,actor) then return end
+        group={actor=actor:GetAddress(),skill=skill:GetAddress(),round=frame.round,
+            player=settings.seat-1,first=tick,ids=table.concat(c.ids," "),hits={}}
+    end
+    if slow and (tick>=slow.expires or actor.CurrentActionEffectNumber~=0) then resume(slow) end
+    if settings.seat==0 then Battle.hint="GROUP ATTACK  /  Defend individually" return end
+    if not group.config then
+        local pad=controller()
+        if not valid(pad) or pad:GetClass():GetFName():ToString()~="CoopController_C"
+            or not valid(pad.ModActor) or not valid(pad.ModActor.CoopConfig) then
+            Battle.hint="GROUP ATTACK  /  Individual defense - co-op config unavailable"
+            return
+        end
+        local config=pad.ModActor.CoopConfig
+        local before={}
+        for i,key in ipairs(assignments) do
+            local v=config[key]
+            if type(v)~="number" or v%1~=0 or v<0 or v>2 then
+                Battle.hint="GROUP ATTACK  /  Individual defense - unknown assignments"
+                return
+            end
+            before[i]=v
+        end
+        if not observeHits() then
+            Battle.hint="GROUP ATTACK  /  Individual defense - hit observer unavailable"
+            return
+        end
+        group.stats={}
+        for i,id in ipairs(c.ids) do
+            if c.kinds[i]=="p" then group.stats[frame.actors[id].stats:GetAddress()]=i end
+        end
+        group.config,group.before=config,before
+        for _,key in ipairs(assignments) do config[key]=group.player end
+    end
+    local config=group.config
+    for _,key in ipairs(assignments) do
+        if not valid(config) or config[key]~=group.player then
+            Battle.release()
+            Battle.hint="GROUP ATTACK  /  Check controller assignments"
+            return
+        end
+    end
+    Battle.hint="GROUP ATTACK  /  P"..settings.seat.." defends all"
+    if group.invalid then
+        Battle.hint="GROUP ATTACK  /  Hit observations unavailable"
+        return false
+    end
+    c.group=":g"..settings.seat..":"..(#group.hits==0 and "-" or table.concat(group.hits,","))
+    c.header=c.header..c.group
+    if not group.started and tick-group.first<=2 then
+        local ok,err=pcall(headStart,actor,settings.delay,tick)
+        if not ok then
+            print("[NativeCoop] sequence lead unavailable "..tostring(err).."\n")
+            resume(slow)
+        end
+        group.started=slow~=nil or not ok or actor.CurrentActionEffectNumber~=0
+    end
+end
 
 -- Passive effects can run even when a death and a revive both fit between
 -- polls. Observe the native notifications. Never invoke or cancel them.
@@ -31,6 +205,7 @@ local function listen()
 end
 
 function Battle.leave()
+    Battle.release()
     if inside then history,byActor,known={},{},{} end
     inside=false
 end
@@ -43,12 +218,6 @@ end
 function Battle.reset()
     Battle.leave()
     encounter,high=0,0
-end
-
-local function truth(v)
-    if v==true or v==1 then return true end
-    if v==false or v==0 then return false end
-    error("unsupported battle flag")
 end
 
 local function describe(row)
@@ -166,6 +335,10 @@ end
 function Battle.install(frame,header,changes)
     local c=frame.combat
     if not inside or not c.guest then return false end
+    if c.group then
+        if header:sub(-#c.group)~=c.group then return false,"waiting for group defense" end
+        header=header:sub(1,-#c.group-1)
+    end
     local battle,seq,kinds,life,defense,targets,heroes,single,events=
         header:match("^!H:(%d+):(%d+):([pex]+):([adqx]+):([0-3]+):([%d,%-]+):([%d,%-]+):([%d%-]+):([%w_.,%-]+)$")
     seq=tonumber(seq)

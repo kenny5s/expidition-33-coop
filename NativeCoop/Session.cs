@@ -102,10 +102,36 @@ internal sealed class Prediction
     }
 }
 
-internal sealed record LinkStatus(string Phase, long? RoundTripMs);
+internal sealed record LinkStatus(string Phase, long? RoundTripMs, int LeadMs = 0);
+
+// A short, bounded head start for the designated pad. Count each acknowledgement
+// once. Echo includes the sender's poll interval, so this is only an estimate.
+internal sealed class DefenseTiming
+{
+    readonly int[] samples = new int[24];
+    long echo;
+    int index, count;
+    internal int LeadMs { get; private set; }
+
+    public void Record(long now, long ack)
+    {
+        if (ack <= echo || ack > now) return;
+        echo = ack;
+        if (now - ack > 500) { index = count = LeadMs = 0; return; }
+        samples[index] = (int)(now - ack);
+        index = (index + 1) % samples.Length;
+        count = Math.Min(count + 1, samples.Length);
+        if (count < 4) return;
+        Span<int> sorted = stackalloc int[count];
+        samples.AsSpan(0, count).CopyTo(sorted);
+        sorted.Sort();
+        int delay = sorted[(count * 9 - 1) / 10] / 2;
+        LeadMs = delay < 16 ? 0 : Math.Min(delay, 120);
+    }
+}
 
 internal sealed class Session(bool host, IGame game, Action<string> log, Action<LinkStatus>? monitor = null,
-    CampaignLink? campaign = null)
+    CampaignLink? campaign = null, int defender = 0)
 {
     volatile bool campaignReady = campaign == null;
     readonly bool compare = game is ComparisonGame;
@@ -117,6 +143,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     long hostStartUntil;
     bool blockGuestStart;
     readonly MovementTiming timing = new();
+    readonly DefenseTiming defenseTiming = new();
     Prediction prediction = new();
     Packet? remote;
     State? lastBattle;
@@ -137,6 +164,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 {
                     if (!compare && result.Host == host)
                         throw new InvalidDataException("Wrong combat sender");
+                    if (result.Defender != 0 && result.Defender != defender)
+                        throw new InvalidDataException("Wrong group defender");
                     // Many pad reports can refer to one game-thread observation.
                     // They may neither change that snapshot nor refresh its age.
                     if (lastBattle?.Battle is { } prior && result.Revision <= prior.Revision)
@@ -163,6 +192,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 }
                 remote = incoming;
                 received = now;
+                if (monitor != null) defenseTiming.Record(now, incoming.Echo);
                 if (!host && !compare) timing.Record(now, incoming);
             }
             if (now - lastCapture >= 5)
@@ -187,6 +217,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             else if (remote.State == null) reason = "Peer in standby";
             else if (remote.State.Battle != null && now - battleArrival > 250) reason = "Waiting for fresh combat result";
             else if (!compare && local.State.Battle is { } battle && battle.Host != host) reason = "Wrong local combat role";
+            else if (local.State.Battle is { Defender: > 0 } active && active.Defender != defender)
+                reason = "Wrong local group defender";
             else if (!host && !compare && remote.State.Battle != null && !timing.Fresh(now, remote.Tick))
                 reason = "Waiting for fresh combat result";
             else
@@ -196,6 +228,11 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 {
                     input = new(first.Sample(now, local.State, remote.State, remote.Pads.First),
                         layout.Count(!host) == 2 ? second.Sample(now, local.State, remote.State, remote.Pads.Second) : default);
+                    if (local.State.Battle?.Defender > 0)
+                    {
+                        int selected = defender - 1 - layout.First(!host);
+                        input = new(selected == 0 ? input.First : default, selected == 1 ? input.Second : default);
+                    }
                     // A simultaneous request from opposite PCs reaches each game
                     // in reverse order. Let the host side win close START races.
                     if (host && layout.Multi && local.State.Position != null)
@@ -211,6 +248,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     (host ? remote.State.CanInstall(local.State) : local.State.CanInstall(remote.State));
                 reason = synchronized ? "Live" : repairing ? "Reconciling host combat result" :
                     local.State.WaitingForLife(remote.State) ? "Waiting for KO or revive effects" :
+                    local.State.Battle is { } here && remote.State.Battle is { } there && here.SameBattle(there) &&
+                    !here.SameDefense(there) ? "Waiting for group defense" :
                     "Paused. " + local.State.Difference(remote.State);
             }
 
@@ -221,6 +260,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     "Live" => "live",
                     "Reconciling host combat result" => "combat",
                     "Waiting for KO or revive effects" => "life",
+                    "Waiting for group defense" => "defense",
                     "Link stalled" => "stalled",
                     "Waiting for peer" => "waiting",
                     "Waiting for peer controllers" => "controllers",
@@ -230,7 +270,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     _ when local.State.Paused || remote.State.Paused => "paused",
                     _ => "mismatch"
                 };
-                monitor(new(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null));
+                monitor(new(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null,
+                    phase is "live" or "combat" or "mismatch" ? defenseTiming.LeadMs : 0));
             }
             if (synchronized && !compare)
             {

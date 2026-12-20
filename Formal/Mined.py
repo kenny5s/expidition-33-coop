@@ -57,7 +57,6 @@ def generate(folder, dest):
         labels = [expected(edges, p) for p in profiles] + [expected(next_hit, profiles[1])]
         if values != labels:
             raise ValueError(f"Wrong forecast at {asset}, tick {start}")
-    db.close()
 
     # Deduplicate only structurally identical conjunctions. Every group is assigned
     # its full set of edges. The generated terms contain only whitelisted constructors
@@ -97,6 +96,23 @@ def generate(folder, dest):
                 print(rtt+processing+skew, lead, rate, expected(edges, profile),
                       *(f"{kind},{ticks},{hz}" for kind,ticks,hz in edges), file=out)
     print(f"Steam {build}. {sum(map(len,groups.values()))} edges, {len(groups)} hit groups, {len(cases)} distinct plans.")
+    # These are inventory totals, not proof counts. Only numeric deadline
+    # records, never game text or executable scripts, enter generated Lean.
+    inventory = db.execute("""
+        SELECT (SELECT count(*) FROM skills WHERE type <> 'Item'),
+               (SELECT count(*) FROM skills WHERE type = 'Item'),
+               (SELECT count(*) FROM passives), (SELECT count(*) FROM pictos),
+               (SELECT count(DISTINCT id) FROM weapon_effects), (SELECT count(*) FROM weapon_effects),
+               (SELECT count(*) FROM enemies), (SELECT count(*) FROM enemies WHERE boss = 1),
+               (SELECT count(*) FROM enemy_actions), (SELECT count(*) FROM animations),
+               (SELECT count(*) FROM montages), (SELECT count(*) FROM sequences)""").fetchone()
+    db.close()
+    print(("Atlas inventory only. {} abilities, {} item actions, {} passives, {} Pictos, "
+           "{} weapon IDs with {} effect links, {} enemies including {} boss rows, "
+           "{} action handlers, {} animations, {} montages, {} sequences.").format(*inventory))
+    print(f"Sequences contributing timing data: {len({asset for asset, _ in groups})}/{inventory[-1]}.")
+    summary = Counter(expected(edges, profiles[1]) for edges in groups.values())
+    print(f"Baseline groups: {summary['fits']} fit, {summary['hold']} hold, {summary['review']} review.")
     for p, n in zip(profiles, totals):
         print(f"RTT, processing, skew, lead (ms), rate (%) {p} -> {n}/{len(groups)} fit every listed deadline.")
 

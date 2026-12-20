@@ -27,7 +27,16 @@ If the connection drops after loading, restart both launchers and use **1** on t
 
 Both players should extract the same new ZIP into separate fresh folders. Keep the previous host folder for its private campaign. The combat update activates automatically. Play your assigned characters as usual. The host game supplies attack targets, living characters' HP, AP, initiative and hit and parry flags. The guest still runs its own animations and ability logic. This is an experimental build. Start with a disposable checkpoint.
 
+### Group Defense
+
+**P1 defends the party by default in new menu lobbies.** In **Multiplayer → Host**, pick the controller layout. Before **Open Lobby**, select **Group Defense → One Defender** and choose P1, P2 or P3 from the available controllers. Choose **Group Defense → Individual** to keep normal character assignments for all attacks. The new selection appears in the lobby text and travels in the private invitation. The guest uses **Multiplayer → Join → Paste Invite**. Start a new lobby to change the setting.
+
+When **GROUP ATTACK / P2 defends all** appears, only P2 should dodge, parry, jump or trigger a jump counter. Wait for your normal cue to counter. If P2 is on the guest PC, that PC plays the original windup. The other PC can briefly slow the opening of the enemy sequence to allow the controller report to arrive. Controllers on the same PC share one animation clock. Single-target attacks still use your regular assignments.
+
+The warning uses the in-game latency display and needs a compatible HUD. It appears when the game declares an area counter or identifies multiple living hero targets. Attacks that reveal targets one at a time can be missed. If the display reports individual defense, follow the normal assignments. Avoid opening the original mod's assignment settings during a group attack.
+
 - **Syncing host combat** means the guest has a different target. Wait for the two screens to agree before pressing another button.
+- **Waiting for group defense** means the two games have different observations. Remote input and corrections wait for agreement. The animations can continue locally. If you see different outcomes, follow the recovery steps below.
 - **Paused / KO or revival effects** means the games have different life states or event histories, or a death is pending. Wait for both games to finish the animation and any triggered abilities. The mod leaves those events to the game. Physical controllers can still affect each local game while remote input is paused.
 - If the mismatch persists, stop entering commands. In a private campaign the host can press **F7** to reload the latest shared checkpoint, discarding unsaved progress. In independent-save mode both players need to reload matching disposable checkpoints. Avoid forcing a revive to clear the message.
 
@@ -53,9 +62,11 @@ The [original co-op mod](https://www.nexusmods.com/clairobscurexpedition33/mods/
 
 | Host menu choice | Host plugs in | Guest plugs in after Paste Invite | Invite starts with |
 | --- | --- | --- | --- |
-| Host 1 Guest 1 | P1 | P2 | `e33-v2/` |
-| Host 2 Guest 1 | P1 and P2 | P3 | `e33-v3/2+1/` |
-| Host 1 Guest 2 | P1 | P2 and P3 | `e33-v3/1+2/` |
+| Host 1 Guest 1 | P1 | P2 | `e33-v4/1+1/` |
+| Host 2 Guest 1 | P1 and P2 | P3 | `e33-v4/2+1/` |
+| Host 1 Guest 2 | P1 | P2 and P3 | `e33-v4/1+2/` |
+
+Use the in-game menu for v4 invitations. Manual CLI hosting still uses v2 or v3 and individual defense. Both PCs need matching builds.
 
 **Check Pads** shows active player numbers for six seconds. Move one stick at a time. If the order is wrong, go back and reconnect in the intended order. Leave unused controllers and extra virtual devices disconnected. Assign characters identically in both games. Press **START** one player at a time to pass exploration control.
 

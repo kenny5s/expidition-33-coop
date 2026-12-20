@@ -31,6 +31,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Lean verification failed.' }
     & lake env lean -DwarningAsError=true Audit.lean
     if ($LASTEXITCODE -ne 0) { throw 'Axiom audit failed.' }
+    & lake env lean -DwarningAsError=true --run LobbyDemo.lean
+    if ($LASTEXITCODE -ne 0) { throw 'Lobby and combat scenario checks failed.' }
     if ($Atlas) {
         $data = Join-Path $root 'dist/combat-atlas'
         & python -I -X utf8 "$root/Tools/CombatAtlas/test_dependencies.py"

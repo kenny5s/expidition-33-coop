@@ -79,8 +79,113 @@ internal static class BattleTests
         vm.DoString("target='1000 '..line:match('^(%d+)')..' '..result..string.char(10) tick() target=nil");
     }
 
+    static Script Group(bool host, int seat)
+    {
+        var vm = Start(host);
+        vm.Globals["seat"] = seat;
+        vm.DoString("""
+            config=object(200,"Config")
+            config.Character1Assignment=1
+            config.Character2Assignment=0
+            config.Character3Assignment=2
+            extra=object(201,"Pad")
+            function extra:GetClass() return object(202,"CoopController_C") end
+            extra.ModActor=object(203,"Mod")
+            extra.ModActor.CoopConfig=config
+            function getPad() return extra end
+            -- The bridge cached UEHelpers before this fixture. Supply the second controller
+            -- through the original gameplay statics object on the next capture.
+            getControllerOverride=function(_,world,index) if index==1 then return extra end return pc end
+            function StaticFindObject() return {GetAllWidgetsOfClass=function() end} end
+            function groupAim()
+                aim(hero)
+                bs.TargetedCharacters[2]=ally
+                boss.AcquiredHeroTargets[2]=ally
+            end
+            function selectDefense(n)
+                lobby="1000 0123456789abcdef0123456789abcdef 1 paired "..role.." D"..n..".1.3.80 Live\n"
+            end
+            function receive(stats,hit,dodge,parry,sim)
+                local function p(v) return {get=function() return v end} end
+                hooks.ReceiveDamage(p(stats),nil,nil,nil,p(sim or false),nil,p(false),nil,nil,nil,nil,p(hit),p(dodge),p(parry))
+            end
+            function originalPads()
+                return config.Character1Assignment==1 and config.Character2Assignment==0 and config.Character3Assignment==2
+            end
+            function assigned(n)
+                return config.Character1Assignment==n and config.Character2Assignment==n and config.Character3Assignment==n
+            end
+            seq=object(220,"Player")
+            seq.rate=1
+            function seq:IsPlaying() return true end
+            function seq:GetPlayRate() return self.rate end
+            function seq:SetPlayRate(v) self.rate=v end
+            function ExecuteWithDelay(ms,f) assert(ms==91) timer=f end
+            boss.CurrentComboSequence=object(221,"Combo")
+            boss.CurrentComboSequence.LevelSequenceActor=object(222,"Level")
+            function boss.CurrentComboSequence.LevelSequenceActor:GetSequencePlayer() return seq end
+            boss.CurrentActionEffectNumber=0
+            selectDefense(seat)
+            groupAim()
+            tick()
+            """);
+        return vm;
+    }
+
+    static void GroupTests(Action<bool,string> check, Action<Action,string> bad)
+    {
+        var host = Group(true, 3);
+        var guest = Group(false, 3);
+        check(host.DoString("return assigned(2) and battle.hint:find('P3')~=nil and seq.rate==0.125").Boolean &&
+              guest.DoString("return assigned(2) and seq.rate==1 and not timer").Boolean,
+              "P3 defends the whole party and only the observing PC delays its windup");
+        check(Read(host).Matches(Read(guest)), "group seats agree before first hit");
+        host.DoString("timer() assert(seq.rate==1) receive(hs,false,false,true) receive(as,true,false,false,true) tick()");
+        var hit = Read(host);
+        check(hit.Battle is { Defender: 3, Reactions: "p2" } && !Read(guest).Matches(hit) && !Read(guest).CanInstall(hit),
+            "observed parry holds the link until peer confirmation and ignores simulated damage");
+        guest.DoString("receive(hs,false,false,true) tick()");
+        check(Read(guest).Matches(hit) && Read(guest).CanInstall(hit), "matching per-target result restores the link");
+        host.DoString("receive(as,false,true,false) receive(hs,true,false,false) tick()");
+        guest.DoString("receive(as,false,true,false) receive(hs,true,false,false) tick()");
+        check(Read(host).Battle?.Reactions=="p2,d3,h2" && Read(host).Matches(Read(guest)),
+            "several ordered defense observations survive one polling interval");
+        bad(() => State.Parse(hit.Text.Replace("g3:p2", "g3:p1")), "reject enemy as a defending hero");
+        bad(() => State.Parse(hit.Text.Replace("g3:p2", "g3:p2,z3")), "reject unknown defense outcome");
+        bad(() => State.Parse(hit.Text.Replace("g3:p2", "g4:p2")), "reject invalid controller number");
+        var a = new PadState(0x100,0,0,0,0,0,0);
+        var b = new PadState(0x200,0,0,0,0,0,0);
+        using var receiver = new Fake(Read(host),a) { Layout=PadLayout.TwoGuest };
+        var link = new Session(true,receiver,_=>{},defender:3);
+        link.Step(1000,new(10,990,new Pads(a,b),Read(guest)));
+        check(receiver.Outputs==new Pads(default,b), "only designated remote pad can jump or counter");
+        bad(() => link.Step(1010,new(20,1000,new Pads(a,b),State.Parse(Read(guest).Text.Replace("g3:", "g2:")))),
+            "wrong defender cannot change a negotiated seat");
+        host.DoString("aim(hero) tick() assert(assigned(2)) boss.CurrentBattleSkill=object(101,'Solo_C_1') tick()");
+        check(host.DoString("return originalPads() and not battle.hint").Boolean && Read(host).Battle?.Defender==0,
+            "hold the group seat through narrowing targets and restore custom assignments for the next skill");
+        var individual = Group(true,0);
+        check(individual.DoString("return originalPads() and not timer and battle.hint:find('individually')~=nil").Boolean,
+            "individual defense displays group warning without changing controls or timing");
+        var reset = Group(false,1);
+        reset.DoString("old=timer paused=true tick() assert(originalPads() and seq.rate==1) paused=false tick() tick()");
+        check(reset.DoString("old() return assigned(0) and seq.rate==0.125").Boolean, "old timer cannot release a new sequence");
+        reset.DoString("beforeLoad()");
+        check(reset.DoString("return originalPads() and seq.rate==1 and not battle.hint").Boolean, "map exit restores timing and assignments");
+        var solo = Group(true,1);
+        solo.DoString("aim(hero) bs.TargetedCharacters[2]=hero boss.AcquiredHeroTargets[2]=hero boss.CurrentBattleSkill=object(404,'Solo') tick()");
+        check(solo.DoString("return originalPads() and not battle.hint").Boolean,"duplicate targets are a single-character attack");
+        solo.DoString("boss.CurrentCounterType=3 boss.CanBeCountered=false tick() assert(originalPads()) boss.CanBeCountered=true tick()");
+        check(solo.DoString("return assigned(0) and battle.hint:find('P1')~=nil").Boolean,
+            "active area-attack declaration warns the party before target expansion");
+        solo.DoString("config.Character1Assignment=2 boss.CurrentBattleSkill=nil tick()");
+        check(solo.DoString("return config.Character1Assignment==2 and config.Character2Assignment==0 and config.Character3Assignment==2").Boolean,
+            "restoration preserves a newer controller edit");
+    }
+
     public static async Task Run(Action<bool, string> check, Action<Action, string> bad)
     {
+        GroupTests(check,bad);
         var host = Start(true);
         var guest = Start(false);
         host.DoString("hs.CurrentHP=5 hs.CurrentAP=4 hs.CurrentInitiative=30 hs.HasReceivedHitDuringCurrentSkill=true as.HasParriedAllHitsDuringCurrentSkill=true tick()");

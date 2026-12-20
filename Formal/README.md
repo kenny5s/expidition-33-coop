@@ -4,6 +4,34 @@
 
 This project contains a Lean 4 model of those decisions, an executable comparison with the companion and bridge, the current partial combat snapshot protocol and a proposed full host decision log. Lean is a development dependency. Players do not need it.
 
+## Proposed lobby and synchronized controls
+
+Run `lake build` and then `lake env lean --run LobbyDemo.lean` in this folder. The [walkthrough](LobbyDemo.lean) uses synthetic saves, six PCs and seven named controllers. Two players on one guest PC share a character and Party. Try changing the second controller's PC to see the cross-PC grant rejected.
+
+This is an executable specification. The live companion still has a two-PC transport, up to three controllers and a single designated seat for group defense. The additional lobby screens, named seats, save backups, QTE synchronization and HUD described below are modeled in Lean. The walkthrough does not access Steam, the network or any real save.
+
+| Stage | Rule checked in Lean |
+| --- | --- |
+| [Open a save](Coop/Profiles.lean) | Before changing modes, preserve the exact prior slot, index, mode and generation. Reject a missing or stale receipt. Keep earlier backups. A same-mode reopen adds no backup. |
+| [Create a lobby](Coop/Room.lean) | The host chooses a nonblank title, capacity, optional verifier and availability policy. A protected room needs approval bound to the client, verifier and fresh session. |
+| Join | Press Y to reserve a controller. Each reservation occupies a slot while the player types a name with the controller keypad or physical keyboard. Names are labels. Identity comes from the authenticated PC and controller port. |
+| Assign | A named controller may have zero or many roles. Multiple controllers may share a hero or Party only on one PC. The first host controller gets Party by default. An assignment to a locked hero stays dormant until unlock. |
+| [Start a cue](Coop/Prompts.lean) | All connected PCs acknowledge the same save, roster revision, sequence, beat and input window. Missing controllers block the cue. Attack QTEs use the actor's role. Shared defense uses Party across the whole declared multi-target sequence, even when just one hero is hit on a particular beat. Individual mode asks for each distinct affected hero. |
+| Respond | A named, authorized controller reports a valid action in the local half-open interval from opening through just before closing. The first valid success wins for that role. A miss needs an explicit closed-window report from every eligible controller. Silence leaves the result pending. |
+| [Settle](Coop/Resolution.lean) | The host orders reports. All required roles must resolve, the input window must close and the callback queue must drain. A roster edit invalidates the old cue. A repeated receipt cannot advance the same peer twice. |
+| [Display](Coop/Presentation.lean) | The HUD lists the active role holders and a latency entry for every connected PC, including pending samples. Owner PCs have zero artificial delay. Spectator offsets use half the supplied p90 RTT, capped at 120 ms. A late cue defers the rest of that track. Playback preserves order at original speed or fits a time budget. Shared release requires matching results and completion from every PC. |
+| [Death effects](Coop/Survival.lean) | Given the specified callback order, Healing Death can save an ally from an otherwise lethal hit below their maximum health. Shielding Death can absorb a shieldable hit. A queued notification alone cannot rescue an ally who has already died. |
+
+The player limit includes the host's named controllers and pending reservations. Each PC has four modeled ports. The host and the controller's own PC can edit that controller's grants. New connections and Y reservations happen in the lobby. In-game settings can reserve unavailable characters regardless of the lobby restriction. An unassigned role requires a new grant before its next cue.
+
+The model assumes trusted save verification, password checks outside Lean, authenticated sender IDs, fresh session IDs, accurate local clocks, a correctly declared target set and a complete host event stream. An unresponsive peer can block progress. The model proves safety properties under these assumptions. It supplies no evidence that an Unreal callback arrived or that a given animation, counter or passive would run in a specific fight.
+
+## What the game scan covers
+
+The optional atlas check prints two separate inventories. The asset totals count catalog entries. The deadline totals cover the subset of sequences with identified hit groups. Only the extracted dependency kind, time gap and tick rate go into the generated Lean timing checks. A repeated timing pattern can occur in many attacks. A safe timing calculation assumes the underlying dependency list is complete.
+
+On Steam build 23765773, 530 of 1,075 sequences contributed 1,777 hit groups and 3,271 dependency edges. At the baseline assumptions, 870 groups fit, 26 need a hold and 881 need review. Review includes unknown consumers and sequence boundaries. The other 545 sequences are outside those checks. No conclusion about their safety follows. Skills, equipment, enemy action handlers and animation tracks in the catalog are not full executable combat models.
+
 ## Reproduce the checks
 
 Use [Lean 4.24.0](https://github.com/leanprover/lean4/releases/tag/v4.24.0) with Lake and the .NET 10 SDK. The Lean library has no third-party packages. From the repository root in PowerShell, run
@@ -19,6 +47,7 @@ The individual commands from the `Formal` folder are
 ```sh
 lake build
 lake env lean -DwarningAsError=true Audit.lean
+lake env lean -DwarningAsError=true --run LobbyDemo.lean
 lake env lean -DwarningAsError=true --run Oracle.lean .lake/decisions.txt
 dotnet run --project ../NativeCoop.Tests -c Release -- --lean-decisions .lake/decisions.txt
 dotnet run --project ../NativeCoop.Tests -c Release

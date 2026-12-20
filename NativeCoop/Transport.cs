@@ -10,27 +10,44 @@ using RemotePlay;
 
 namespace NativeCoop;
 
-internal sealed record Invite(IPEndPoint Endpoint, byte[] Pin, byte[] Secret, PadLayout Layout)
+internal sealed record Invite(IPEndPoint Endpoint, byte[] Pin, byte[] Secret, PadLayout Layout, int? Defender = null)
 {
-    string Prefix => Layout.Multi ? $"e33-v3/{Layout.Code}" : "e33-v2";
+    // v4 menu lobbies bind the choice to the handshake. Zero means individual.
+    // Manual v2/v3 sessions keep their original controller assignments.
+    string Prefix => Defender != null ? $"e33-v4/{Layout.Code}/{Defender}" :
+        Layout.Multi ? $"e33-v3/{Layout.Code}" : "e33-v2";
     public override string ToString() => $"{Prefix}/{Endpoint}/{Convert.ToHexString(Pin)}/{Convert.ToHexString(Secret)}";
 
     public static Invite Parse(string text)
     {
         var fields = text.Trim().Split('/');
         var layout = PadLayout.Pair;
-        if (fields.Length == 5 && fields[0] == "e33-v3")
+        int? defender = null;
+        if (fields.Length == 6 && fields[0] == "e33-v4")
+        {
+            layout = PadLayout.Parse(fields[1]);
+            if (fields[2].Length != 1 || fields[2][0] < '0' || fields[2][0] > '0' + layout.Total)
+                throw new FormatException("Invalid group defender.");
+            defender = fields[2][0] - '0';
+            fields = fields[2..];
+        }
+        else if (fields.Length == 5 && fields[0] == "e33-v3")
         {
             layout = PadLayout.Parse(fields[1]);
             if (!layout.Multi) throw new FormatException("Two-player invites use e33-v2.");
             fields = fields[1..];
         }
-        if (fields.Length != 4 || (!layout.Multi && fields[0] != "e33-v2") ||
+        if (fields.Length != 4 || (defender == null && !layout.Multi && fields[0] != "e33-v2") ||
             !IPEndPoint.TryParse(fields[1], out var address) || address.Port == 0 ||
             !PrivateAddress(address.Address) || fields[2].Length != 64 || fields[3].Length != 64)
-            throw new FormatException("Expected a private e33-v2 or e33-v3 invite. Update both companions and bridges together.");
-        return new(address, Convert.FromHexString(fields[2]), Convert.FromHexString(fields[3]), layout);
+            throw new FormatException("Expected a private e33-v2, v3 or v4 invite. Update both companions and bridges together.");
+        return new(address, Convert.FromHexString(fields[2]), Convert.FromHexString(fields[3]), layout, defender);
     }
+
+    public ReadOnlySpan<byte> Protocol => Defender != null ? "E334"u8 : Layout.Multi ? "E333"u8 : "E332"u8;
+    public byte[] Options => Defender is int seat
+        ? [(byte)Layout.Host, (byte)Layout.Guest, checked((byte)seat)]
+        : Layout.Multi ? [(byte)Layout.Host, (byte)Layout.Guest] : [];
 
     public static bool PrivateAddress(IPAddress ip) =>
         ip.GetAddressBytes() is [127 or 10, _, _, _] or [192, 168, _, _] or [172, >= 16 and <= 31, _, _]
@@ -43,8 +60,9 @@ internal sealed class Server : IDisposable
     readonly X509Certificate2 certificate;
     public Invite Invite { get; }
 
-    public Server(IPEndPoint bind, PadLayout? layout = null)
+    public Server(IPEndPoint bind, PadLayout? layout = null, int? defender = null)
     {
+        if (defender < 0 || defender > (layout ?? PadLayout.Pair).Total) throw new ArgumentOutOfRangeException(nameof(defender));
         if (!Invite.PrivateAddress(bind.Address)) throw new ArgumentException("Bind to one private IPv4 address.");
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=NativeCoop", key, HashAlgorithmName.SHA256);
@@ -54,7 +72,7 @@ internal sealed class Server : IDisposable
         listener = new(bind);
         listener.Start(2);
         Invite = new((IPEndPoint)listener.LocalEndpoint, certificate.GetCertHash(HashAlgorithmName.SHA256),
-            RandomNumberGenerator.GetBytes(32), layout ?? PadLayout.Pair);
+            RandomNumberGenerator.GetBytes(32), layout ?? PadLayout.Pair, defender);
     }
 
     public async Task<SslStream> Accept(byte[] build, CancellationToken ct)
@@ -72,15 +90,15 @@ internal sealed class Server : IDisposable
             }, timer.Token);
             byte[] hello = new byte[68];
             await tls.ReadExactlyAsync(hello, timer.Token);
-            if (!hello.AsSpan(0, 4).SequenceEqual(Invite.Layout.Multi ? "E333"u8 : "E332"u8) ||
+            if (!hello.AsSpan(0, 4).SequenceEqual(Invite.Protocol) ||
                 !CryptographicOperations.FixedTimeEquals(Invite.Secret, hello.AsSpan(4, 32)))
                 throw new AuthenticationException("Incorrect invitation");
             bool match = hello.AsSpan(36).SequenceEqual(build);
-            if (Invite.Layout.Multi)
+            if (Invite.Options is { Length: > 0 } expected)
             {
-                var counts = new byte[2];
+                var counts = new byte[expected.Length];
                 await tls.ReadExactlyAsync(counts, timer.Token);
-                match &= counts[0] == Invite.Layout.Host && counts[1] == Invite.Layout.Guest;
+                match &= counts.AsSpan().SequenceEqual(expected);
             }
             await tls.WriteAsync(new byte[] { match ? (byte)1 : (byte)0 }, timer.Token);
             if (!match) throw new InvalidDataException("Controller layout, session mode, game or bridge mismatch.");
@@ -113,9 +131,7 @@ internal sealed class Server : IDisposable
             }, timer.Token);
             stage = "waiting for the host to confirm the invitation and build";
             progress?.Invoke("Secure connection ready. Checking invitation and build.");
-            byte[] hello = invite.Layout.Multi
-                ? [.. "E333"u8, .. invite.Secret, .. build, (byte)invite.Layout.Host, (byte)invite.Layout.Guest]
-                : [.. "E332"u8, .. invite.Secret, .. build];
+            byte[] hello = [.. invite.Protocol, .. invite.Secret, .. build, .. invite.Options];
             await tls.WriteAsync(hello, timer.Token);
             byte[] result = new byte[1];
             await tls.ReadExactlyAsync(result, timer.Token);

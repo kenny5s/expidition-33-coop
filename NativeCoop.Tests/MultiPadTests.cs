@@ -27,6 +27,9 @@ internal static class MultiPadTests
             ("layout", 1, "Host 1   Guest 1", "pair"), ("layout", 2, "Host 2   Guest 1", "twohost"),
             ("layout", 3, "Host 1   Guest 2", "twoguest"), ("layout", 4, "Back", "back"),
             ("p1", 1, "Open Lobby", "open"), ("main", 2, "Join", "join"),
+            ("p1", 3, "Group Defense", "defense"), ("defense", 1, "One Defender", "one"),
+            ("defense", 2, "Individual", "individual"), ("duo", 1, "Player 1", "seat1"),
+            ("duo", 2, "Player 2", "seat2"), ("trio", 3, "Player 3", "seat3"),
             ("invite", 1, "Paste Invite", "paste"), ("p2", 1, "Connect", "connect"),
             ("p2", 2, "Check Pads", "test"), ("p2", 3, "Paste Invite", "paste"), ("p2", 4, "Back", "back")
         })
@@ -46,6 +49,30 @@ internal static class MultiPadTests
         }
         foreach (var code in new[] { "0+2", "2+0", "2+2", "3+1", "1+3", "01+1", "-1+2", "1+2+3" })
             Invalid(() => PadLayout.Parse(code), $"reject unsupported layout {code}");
+        var timing = new DefenseTiming();
+        for (var ack = 100; ack <= 400; ack += 100) timing.Record(ack + 160, ack);
+        check(timing.LeadMs == 80, "head start uses recent one-way estimates");
+        timing.Record(890,400);
+        check(timing.LeadMs == 80, "a repeated echo cannot change the lead");
+        timing.Record(900,500);
+        check(timing.LeadMs == 120, "head start is bounded under jitter");
+        timing.Record(1400,600);
+        check(timing.LeadMs == 0, "stalls invalidate old head starts");
+        await using (var menu = new Lobby(new TestDevices(A), new byte[32]))
+        {
+            await menu.Choose("multi"); await menu.Choose("host"); await menu.Choose("pair");
+            check(menu.Defender == 1 && menu.Note.Contains("P1"), "menu defaults to a single P1 defender");
+            await menu.Choose("defense"); await menu.Choose("one"); await menu.Choose("seat3");
+            check(menu.Page == "duo" && menu.Defender == 1, "no P3 selection in a two-player lobby");
+            await menu.Choose("back"); await menu.Choose("individual");
+            check(menu.Page == "p1" && menu.Defender == 0, "individual mode disables group defense");
+            await menu.Choose("defense"); await menu.Choose("one"); await menu.Choose("seat2");
+            check(menu.Page == "p1" && menu.Defender == 2, "menu designates a guest defender");
+        }
+        var example = new Invite(new(IPAddress.Loopback,3334),new byte[32],new byte[32],PadLayout.Pair,2);
+        Invalid(() => Invite.Parse(example.ToString().Replace("/1+1/2/", "/1+1/3/")), "reject P3 for two seats");
+        Invalid(() => Invite.Parse(example.ToString().Replace("/1+1/2/", "/1+1/02/")), "reject noncanonical defender");
+        check(Invite.Parse((example with { Defender = 0 }).ToString()).Defender == 0, "individual mode round trip");
         foreach (var layout in new[] { PadLayout.Pair, PadLayout.TwoHost, PadLayout.TwoGuest })
         {
             int all = (1 << layout.Total) - 1;
@@ -166,6 +193,14 @@ internal static class MultiPadTests
         try { await Task.WhenAll(accept, join); }
         catch (InvalidDataException) { }
         check(accept.IsFaulted && join.IsFaulted, "a valid invite with altered counts fails the handshake on both sides");
+        using (var group = new Server(new(IPAddress.Loopback, 0), PadLayout.Pair, 1))
+        {
+            var host = group.Accept(build, ct);
+            var altered = Server.Join(group.Invite with { Defender = 2 }, build, ct);
+            try { await Task.WhenAll(host, altered); }
+            catch (InvalidDataException) { }
+            check(host.IsFaulted && altered.IsFaulted, "both peers reject an edited group defender during handshake");
+        }
 
         foreach (var layout in new[] { PadLayout.TwoHost, PadLayout.TwoGuest })
         {
@@ -176,6 +211,7 @@ internal static class MultiPadTests
             await h.Choose("multi");
             await h.Choose("host");
             await h.Choose(layout == PadLayout.TwoHost ? "twohost" : "twoguest");
+            await h.Choose("defense"); await h.Choose("one"); await h.Choose("seat3");
             var hp = hd.Player!;
             hp.Check = new(false, 0, "Press LB");
             await h.Choose("open");
@@ -213,6 +249,8 @@ internal static class MultiPadTests
                 check(true, layout.Code + " " + name);
             }
             await Until(() => h.Page == "paired" && g.Page == "paired", "connects over loopback TLS");
+            check(h.Defender == 3 && g.Defender == 3 && g.DefenseSettings == $"D3.{layout.Host}.3.0 ",
+                "guest receives P3 selection and designated device gets no delay");
             hp.Scene = gp.Scene = World;
             var sentByHost = new Pads(A, hp.Additional);
             var sentByGuest = new Pads(B, gp.Additional);

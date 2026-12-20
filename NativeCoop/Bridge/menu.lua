@@ -8,7 +8,10 @@ local pages = {
     pads={{"Host Setup","host"},{"Guest Setup","join"},{"Back","back"}},
     layout={{"Host 1   Guest 1","pair"},{"Host 2   Guest 1","twohost"},{"Host 1   Guest 2","twoguest"},{"Back","back"}},
     invite={{"Paste Invite","paste"},{"Back","back"}},
-    p1={{"Open Lobby","open"},{"Check Pads","test"},{"Back","back"}},
+    p1={{"Open Lobby","open"},{"Check Pads","test"},{"Group Defense","defense"},{"Back","back"}},
+    defense={{"One Defender","one"},{"Individual","individual"},{"Back","back"}},
+    duo={{"Player 1","seat1"},{"Player 2","seat2"},{"Back","back"}},
+    trio={{"Player 1","seat1"},{"Player 2","seat2"},{"Player 3","seat3"},{"Back","back"}},
     p2={{"Connect","connect"},{"Check Pads","test"},{"Paste Invite","paste"},{"Back","back"}},
     listen={{"Copy Invite","copy"},{"Check Pads","test"},{"Close Lobby","back"}},
     dial={{"Cancel","back"}},
@@ -27,7 +30,14 @@ function Menu.read(folder)
         local time,id,ack,page,role,note=line:match("^(%d+) (%x+) (%d+) (%w+) (%l+) ([^\r\n]+)\n$")
         if time and #id==32 and pages[page] and (role=="host" or role=="join" or role=="idle")
             and (page~="paired" or role~="idle") and math.abs(os.time()-tonumber(time))<=2 then
-            active={time=tonumber(time),id=id,ack=tonumber(ack),page=page,role=role,note=note,folder=folder}
+            local seat,hosts,total,delay,text=note:match("^D([0-3])%.([12])%.([23])%.(%d+) (.+)$")
+            local defense
+            if seat and tonumber(seat)<=tonumber(total) and hosts<total and tonumber(delay)<=120 then
+                local localSeat=(tonumber(seat)<=tonumber(hosts))==(role=="host")
+                defense={seat=tonumber(seat),delay=localSeat and 0 or tonumber(delay)}
+                note=text
+            end
+            active={time=tonumber(time),id=id,ack=tonumber(ack),page=page,role=role,note=note,folder=folder,defense=defense}
         end
     end
     if active and math.abs(os.time()-active.time)>2 then active=nil end
@@ -164,7 +174,7 @@ local function attach(world,pc,title)
     end
 end
 
-function Menu.draw(world,pc,title,tick)
+function Menu.draw(world,pc,title,tick,group)
     if view and not valid(view.owner) then Menu.reset() end
     if not view and active and (title or active.page=="paired" or active.page=="campaignhost" or active.page=="campaignjoin") and tick%20==0 then
         view=attach(world,pc,title)
@@ -196,6 +206,7 @@ function Menu.draw(world,pc,title,tick)
     end
     local note=active and active.note or ""
     if note=="-" then note="" end
+    if group and active and not title then note=group.."    /    "..note end
     if valid(view.text) and note~=view.note then
         view.text:SetText(FText(note))
         view.note=note

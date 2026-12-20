@@ -69,7 +69,7 @@ function require(k)
     if k=="bridge_config" then return {role=role,folder=""} end
     assert(k=="UEHelpers")
     return {GetGameInstance=function() return gi end,
-        GetGameplayStatics=function() return {GetPlayerController=function() return pc end,
+        GetGameplayStatics=function() return {GetPlayerController=getControllerOverride or function() return pc end,
             IsGamePaused=function(_,level) assert(level==world) return paused==true end} end}
 end
 -- In-memory bridge. No file or OS access from the script under test.

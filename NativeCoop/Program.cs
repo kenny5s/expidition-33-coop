@@ -140,6 +140,8 @@ try
             try
             {
                 if (invite == null || !string.IsNullOrWhiteSpace(line)) invite = Invite.Parse(line);
+                if (invite.Defender != null)
+                    throw new FormatException("Join this group-defense invite through Multiplayer > Join in the game menu.");
                 if (invite.Layout != layout)
                     throw new FormatException($"Layout mismatch. Restart join with --pads {invite.Layout.Code}.");
                 using var peer = await Server.Join(invite, build, ct, Console.WriteLine);

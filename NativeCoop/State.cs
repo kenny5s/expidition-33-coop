@@ -96,7 +96,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public bool CanInstall(State update) =>
         Battle is { Host: false } here && update.Battle is { Host: true } there &&
         Context == update.Context && Action is { Phase: not "wait" } && Action == update.Action && here.SameBattle(there) &&
-        here.SameLife(there) && here.Shape == there.Shape;
+        here.SameLife(there) && here.SameDefense(there) && here.Shape == there.Shape;
 
     public bool WaitingForLife(State other) =>
         Battle is { } a && other.Battle is { } b && a.SameBattle(b) &&
