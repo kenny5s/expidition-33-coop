@@ -24,10 +24,10 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
-| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 106 ability projections and 3 Energy Tints. The remaining 65 programs require native resolution. |
-| 657 passives | Event folders, handlers, effects and settings | 199 event callbacks, 119 modifier rules, 24 Perfection rules and 35 Foretell rules. The remaining 280 block standalone resolution when equipped. |
+| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 127 ability projections and 3 Energy Tints. The remaining 38 Monoco abilities and 6 consumables require native resolution. |
+| 657 passives | Event folders, handlers, effects and settings | 205 event callbacks, 120 modifier rules, 24 Perfection rules, 35 Foretell rules and 7 stance rules. The remaining 266 block standalone resolution when equipped. |
 | 342 Pictos | 288 explicit links, 54 unresolved | 128 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 255 point to projected rules. Supply active slots and the host callback order. |
+| 117 weapons | 351 effect slots | 265 point to projected rules. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
@@ -45,7 +45,7 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 | Gustave | 22 | 22 |
 | Julie | 8 | 8 |
 | Lune | 25 | 25 |
-| Maelle and Alicia | 6 | 27 |
+| Maelle and Alicia | 27 | 27 |
 | Sciel | 26 | 26 |
 | Monoco | 11 | 49 |
 
@@ -66,11 +66,29 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 
 * `projectValues` takes unmodified values. It evaluates outgoing and incoming damage, Break power, critical chance and shields removed independently. For a base attack of 100 against a burning target, bonuses of 50% and 25% give 175 under addition or 187 under compounding with one final rounding down. With no policy selected, the projection holds. Neither policy establishes the game's actual stacking order.
 * Replay consumes host-confirmed final hit values exactly once. It applies modeled AP discounts at payment and adjusts positive AP gains, healing received and Burn stacks during event resolution. The model treats the eleven Anti effects as immunity to their corresponding status. A blocked Burn cannot award the source AP for applying it.
-* The importer checks numeric settings for 65 of the 119 modifier rules. Other rules use reviewed assumptions, including conditions and constants without corresponding table entries. The coverage report labels these programs `modifier` separately from callbacks. A modeled slot means a rule exists for that slot. It does not establish that a weapon's entire behavior is covered.
+* The importer checks numeric settings for 65 of the 120 modifier rules. Other rules use reviewed assumptions, including conditions and constants without corresponding table entries. The coverage report labels these programs `modifier` separately from callbacks. A modeled slot means a rule exists for that slot. It does not establish that a weapon's entire behavior is covered.
 
 The order of the reported hits matters. Firing Shadow spends one available Foretell before each hit on that enemy. Dark Wave consumes Foretell after each target's final hit. Tremor strips shields before its damage pass. For Chapelier Axe Slash, Bruler Anchor Smash, Storm Blood and Rocher Hammering, the importer checks the action-number comparison and its conjunction with the contact result. The host supplies the engine action number separately from the hit ordinal. Only a qualifying hit can trigger the associated Mark or a confirmed Break.
 
 Cruler Shield awards one shield plus the perfect count. Potier grants AP to all living allies using both ordinary and perfect successes. The host also supplies observed stain consumption and generation, mask and stance transitions and queued Sun and Moon increments where required. An observed empty resource change differs from an absent report. The importer checks selected call sites and operand chains. It cannot establish which path Unreal actually took.
+
+## Maelle and Alicia
+
+All 27 shared rows have replay programs. [Stances](Coop/Combat/Stances.lean) defines the stance transitions, per-turn counters, resource caps and interception rules. [Maelle](Coop/Combat/Maelle.lean) handles skill prices, damage factors, hit order and cast effects. [Encode.py](Encode.py) checks all 27 stance requests against this build, including the two branches of Fleuret Fury. It also checks selected contact guards, AP calculations, passive calls and balance settings.
+
+### Replaying a cast
+
+* Set `style.sinceTurn` to the known parry and damaging-hit counts. An observed zero is valid. An absent history blocks the cast. The projection counts parry signals and actual HP losses, excludes fully absorbed hits and resets both counters at the owner's turn end. Payback reduces its nine AP cost by the parry count down to zero. Revenge adds 150% per counted hit.
+* Supply the host's final stance in `Cast.stanceAfter`. A normal switch permits the requested stance or a return to no stance when toggling the current one. Forced switches require the requested result. An unchanged stance needs `refreshNotifies` to decide whether callbacks fire. Mezzo Forte uses that flag directly. Fire Rise needs both Burn on the initial target and a connected hit to request Virtuose.
+* Report each enemy hit with its action number and contact result. Breaking Rules first removes up to nine shields, then resolves actions 1 and 2, refunds one AP per shield removed by the first action and grants another turn against either form of Defenceless. Fleuret Fury only accepts a Break on its final action, and only on contact. Guard Up counts ordinary QTE successes separately from perfects.
+* `maellePercent` exposes skill factors before other modifiers. For Gustave's Homage, a Mark gives 150% on the first seven hits and 300% on the eighth. The skill preserves the Mark. Ordinary marked contacts need an explicit removal verdict unless a preservation rule applies. Invigorating Fire reserves up to ten Burn stacks for both strikes and removes that count once. Gommage requires explicit boss and execution eligibility reports. Deathtouch on a boss or a nonlethal connected execution blocks replay.
+* `projectValues` includes the stance's damage dealt and received. The stanceless attack power bonus is a separate `attackPower` adjustment. Supply final damage for replay, including any stance, skill, critical and elemental modifiers. The host supplies each switch-triggered damage batch in `Arena.switchHits`, tagged by owner and effect. Replay checks its recipients and order.
+
+### Interception during a combo
+
+The prompt stays with its original target. While a living ally has Égide, each connected enemy strike against a protected character needs a `Hit.recipient`. The host may report the original character or the protector. The replay resolves that hit and its callbacks before looking for a protector again. If the first hit kills the protector, a second redirect to the fallen character fails. A new Shell extends active protection by a turn. Shell alone cannot start it.
+
+Seven stance rules cover shield piercing, Mark preservation, Burn on contact, converting Burn damage to healing, sharing AP, gaining Gradient and parry shields. For Burn conversion the host supplies the damage reason and final healing. Defensive parry AP is already included in the host's parry verdict. The model assumes that switch callbacks run at the end of a cast, duration decreases at the owner's turn start for Égide, and the host resolves target selection and interactions with immunity. `Stance_ShellOnHighHP` remains blocked because the model cannot distinguish the passive's permanent Shell instance from another source's Shell.
 
 ## Lune and stains
 

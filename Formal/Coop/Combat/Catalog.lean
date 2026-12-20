@@ -21,6 +21,9 @@ inductive Program
   | electrify | lightningDance | thunderfall | genesis | trick | mayhem | skyBreak
   | rage | hell | wildfire | iceGust | immolation | rockSlide | thermal
   | storm | quake | typhoon
+  | rulesBreak | canvas | degagement | egide | flurry | rise | fleuret | gommage | guardUp
+  | memoire | invigorate | lastChance | momentum | switchAttack | payback | percee
+  | pyrolyse | rain | revenge | stendhal | ballet
   | unleash | oldLight
   | angels | burden | endBringer | fromFire | blitz
   | versoCritical | versoBreak | quick | defiant | cleanseSelf | leadership | overcharge
@@ -242,6 +245,8 @@ def Catalog.valid (c : Catalog) : Bool :=
     f.settings.all (· < c.settings.size)) &&
   c.passives.all (fun p => p.evidence.valid c && (!p.conflict || p.rule.isNone) &&
     p.rule.all (fun r =>
+      (r.technique.isSome == (r.op == .stanceRule)) &&
+      (r.op != .stanceRule || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
       (r.talent.isSome == (r.op == .fateRule)) &&
       (r.op != .fateRule || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
       (r.perk.isSome == (r.op == .rankRule || (r.op == .setRank && r.perk == some .sealed))) &&

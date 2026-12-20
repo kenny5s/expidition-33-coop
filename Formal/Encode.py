@@ -18,7 +18,7 @@ def add(keys, trigger, op, amount, scope="owner", limit="always"):
     for key in keys.split():
         if key in RULES:
             raise ValueError("Duplicate rule " + key)
-        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None)
+        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None)
 
 
 add("AutoDeath", "battle", "suicide", 1)
@@ -529,6 +529,165 @@ def verify_adjustments(name, keys, settings):
             raise ValueError(f"{name}: review {key} = {raw}, expected {expected}")
 
 
+MAELLE = {
+    "BreakingRules": ("rulesBreak", 2), "BurningCanvas": ("canvas", 5), "Degagement": ("degagement", 1),
+    "Egide": ("egide", 2), "FencersFlurry": ("flurry", 1), "FireRise": ("rise", 1),
+    "FleuretFury": ("fleuret", 3), "Gommage": ("gommage", 1), "GuardUp": ("guardUp", 3),
+    "GustaveSMemoire": ("memoire", 8), "InvigoratingFire": ("invigorate", 2), "LastChance": ("lastChance", 1),
+    "MomentumStrike": ("momentum", 1), "OffensiveSwitch": ("switchAttack", 1), "Payback": ("payback", 1),
+    "Percee": ("percee", 1), "Pyrolyse": ("pyrolyse", 3), "RainOfFire": ("rain", 2),
+    "Revenge": ("revenge", 1), "Stendhal": ("stendhal", 1), "SwordBallet": ("ballet", 5),
+}
+TECHNIQUES = {
+    "Stance_PierceOnVStance": "pierce", "Stance_VirtuoseKeepMark": "keepMark",
+    "Stance_BurnHealOnDStance": "burnHeal", "Stance_DefensiveSharedAP": "sharedAP",
+    "Stance_DefensiveGradientCharges": "gradient", "Stance_ShieldOnParry": "parryShield",
+    "BurnInVirtuose": "burn",
+}
+for key, technique in TECHNIQUES.items():
+    add(key, "other", "stanceRule", 0)
+    RULES[key]["technique"] = technique
+add("Stance_AOEOnSwitch", "stanceChange", "switchAll", 1)
+add("Stance_DamageSwitch", "stanceChange", "switchRandom", 1)
+add("Stance_DamageSelfSwitch", "stanceChange", "switchSelf", 1)
+add("Stance_VirtuoseOnLowHP", "lowLiving", "virtuose", 1, limit="battle")
+add("StartBattleInStance_Offensive", "battle", "offensive", 1)
+add("Stance_ShellOutVStance", "leftVirtuose", "shell", 3)
+adjust("Stance_DMG+Stanceless", "attackPower", 30, "stanceless")
+
+
+def verify_maelle(luminas, skills):
+    for table, expected in [(luminas, {
+        "Stance_ShellOutVStance_BuffDuration": 3, "Stance_BurnInVirtuose_StackToApply": 1,
+        "Stance_VirtuoseOnLowHP_PercentHealthThreshold": "0.5",
+    }), (skills, {
+        "Maelle_OffensiveStance_DMGDealtMultiplier": "1.5", "Maelle_OffensiveStance_DMGReceivedMultiplier": "1.5",
+        "Maelle_DefensiveStance_DMGReceivedMultiplier": "0.5", "Maelle_VirtuoseStance_DMGDealtMultiplier": 3,
+        "BreakingRules_APGainPerShield": 1, "BurningCanvas_DamageIncreasePerBurnStack": "0.1",
+        "Degagement_WeaknessDuration": 2, "Egide_TurnDuration": 2, "FencersFlurry_DefenselessDuration": 1,
+        "GuardUp_ShellDuration": 3, "GustaveSMemoire_LastHitMultiplier": 2,
+        "GustaveSMemoire_MarkedDamageMultiplier": "1.5", "InvigoratingFire_DamageIncreasePerBurn": "0.4",
+        "LastChance_APGain": 9, "LastChance_NewHpAmount": 1, "MomentumStrike_MarkedDamageMultiplier": 2,
+        "Percee_MarkedDamageMultiplier": 2, "Pyrolyse_BurnOnOvercharge": 2, "Pyrolyse_BurnPerHit": 5,
+        "RainOfFire_BaseBurnPerHit": 3, "RainOfFire_OverchargeBurnPerHit": 5,
+        "Revenge_DamageIncreasePerHit": "1.5", "SwordBallet_CriticalDamageMultiplier": 2,
+    })]:
+        for key, amount in expected.items():
+            if table.get(key) != Decimal(amount):
+                raise ValueError("Review Maelle setting " + key)
+
+
+STANCE_COMMANDS = {
+    "BreakingRules": (2000, 1), "BurningCanvas": (561, 1), "Degagement": (1528, 1), "Egide": (467, 2),
+    "FencersFlurry": (1842, 1), "FireRise": (385, 3), "FleuretFury": (1747, 3), "Gommage": (561, 3),
+    "GuardUp": (1256, 1), "GustaveSMemoire": (542, 3), "InvigoratingFire": (592, 1), "LastChance": (541, 3),
+    "MomentumStrike": (515, 2), "OffensiveSwitch": (542, 1), "Payback": (565, 2), "Percee": (565, 2),
+    "Pyrolyse": (1903, 2), "RainOfFire": (547, 1), "Revenge": (542, 2), "Stendhal": (561, 0),
+    "SwordBallet": (542, 2), "GuardDown": (1208, 1), "PhoenixFlame": (1283, 1),
+    "Spark": (588, 2), "PhantomStrike": (515, 2), "VirtuoseStrike": (542, 3), "MezzoForte": (693, None),
+}
+
+
+def check_maelle(key, package, action):
+    steps, expr = action["steps"], action["operands"]
+    functions = {f["name"]: f for f in package["items"] if f["type"] == "Function"}
+
+    def require(ok):
+        if not ok:
+            raise ValueError("Review Maelle script for " + key)
+
+    pc, stance = STANCE_COMMANDS[key]
+    expected = {pc: (stance, key not in {"LastChance", "FleuretFury", "MezzoForte"})}
+    if key == "FleuretFury":
+        expected[1848] = (0, True)
+        require(expr["1629"][2][2][-1] == ["int", 3])
+    require({s[0] for s in steps if "SwitchStance" in s[4]} == expected.keys())
+    for pc, (stance, toggle) in expected.items():
+        command = expr[str(pc)]
+        target = ["int", stance] if stance is not None else ["context", command[1], ["field", "CurrentStance"]]
+        require(command[2][:2] == ["call", "SwitchStance"] and
+                command[2][2][:3] == [target, ["bool", toggle], ["bool", True]])
+    contact = ["local", "CallFunc_DealDamages_HasHit"]
+    guard = {"BurningCanvas": 1974, "Degagement": 1170, "FencersFlurry": 1391, "RainOfFire": 1484,
+             "OffensiveSwitch": 1554, "Pyrolyse": 1170, "Payback": 1517, "Revenge": 1429}.get(key)
+    if guard is not None:
+        require(expr[str(guard)] == ["guard", contact])
+    if key == "FleuretFury":
+        require(expr["1217"][2] == ["call", "BooleanAND", [contact, expr["1171"][1]]] and
+                expr["1255"] == ["guard", expr["1217"][1]])
+    if key == "GuardUp":
+        require(expr["512"][2] == ["call", "Min", [["local", "CallFunc_Array_LastIndex_ReturnValue"],
+                                                   ["local", "CallFunc_GetLastSkillComboInfo_SuccessCount"]]])
+    if key == "FireRise":
+        require(expr["286"][2] == ["call", "BooleanAND", [["field", "Should Switch to Virtuose"],
+                                                       ["field", "HasHit"]]] and
+                expr["324"] == ["guard", expr["286"][1]])
+        require(expr["212"][2] == ["call", "Add_IntInt", [["local", "CallFunc_GetLastSkillComboInfo_SuccessCount"],
+                                                         ["local", "CallFunc_GetLastSkillComboInfo_PerfectCount"]]])
+    if key in {"Percee", "MomentumStrike", "Payback"}:
+        price = functions["GetSkillCostOverride"]["operands"]
+        if key == "Payback":
+            require(price["268"][2][1] == "Subtract_IntInt" and
+                    price["268"][2][2][1] == ["field", "Parry Count from Last Turn"])
+            require(price["314"][2][1] == "Clamp" and price["314"][2][2][1:] == [["int", 0], ["int", 9]])
+        else:
+            require(price["51"][2][2][0][-1] == ["field", "CurrentStance"] and
+                    price["51"][2][2][1] == ["int", 3])
+            require(price["123"][1:] == [["out", "NewValue"], ["int", 2 if key == "Percee" else 4]])
+    if key == "BreakingRules":
+        require(expr["121"][2][2][-1] == ["int", 0] and expr["2118"] == ["guard", ["field", "IsTargetDefenceless"]])
+        for pos in ("653", "1026", "1270"):
+            require(expr[pos][2][1] == "Clamp" and expr[pos][2][2][1:] == [["int", 0], ["int", 9]])
+    if key == "GustaveSMemoire":
+        require(expr["1672"][2][2][-1] == ["int", 7])
+    if key == "Gommage":
+        gate = functions["ShouldBeOneShot"]
+        require(sum("IsOfArchetype" in row[4] for row in gate["steps"]) == 5)
+        require(gate["operands"]["150"][2] == ["call", "Not_PreBool", [
+            ["context", ["local", "CharacterStats"], ["field", "IsBoss"]]]])
+        require(expr["1630"] == ["guard", ["local", "CallFunc_ShouldBeOneShot_ReturnValue"]])
+    if key == "Revenge":
+        graph, = [f["operands"] for n, f in functions.items() if n.startswith("ExecuteUbergraph_")]
+        require(graph["266"][2][2][0][-1] == ["field", "HitCountSincePreviousTurn"])
+    if key == "InvigoratingFire":
+        graph, = [f["operands"] for n, f in functions.items() if n.startswith("ExecuteUbergraph_")]
+        require(graph["209"][2][1] == "Min" and graph["209"][2][2][-1] == ["int", 10])
+    if key == "Stendhal":
+        require(expr["1714"][2][2] == ["int", 5])
+    for pos, call in {
+        "BreakingRules": [(1317, "TryConsumeShieldPoints"), (2049, "GainAP"), (2128, "Force Play Again")],
+        "Gommage": [(1644, "SetAsDeathtouch"), (1680, "DealDamages")],
+        "GustaveSMemoire": [(1636, "SetIgnoreMarkedRemoval"), (1805, "AddFinalDamageMultiplier")],
+        "InvigoratingFire": [(931, "TryRemoveBuffStacks")], "FireRise": [(1535, "GainAP")],
+        "Stendhal": [(1629, "TryConsumeShieldPoints")], "SwordBallet": [(1563, "AddCriticalHitDamageMultiplier")],
+        "Pyrolyse": [(1428, "Add_IntInt")], "GuardUp": [(512, "Min")],
+    }.get(key, []):
+        require(any(row[0] == pos and call in row[4] for row in steps))
+
+
+STANCE_SITES = {
+    "BP_BattleBuffInstance_MaelleEgide": {606: "StartInterceptingAttacksAgainstCharacter",
+        1681: "StopInterceptingAttacksAgainstCharacter", 2436: "EqualEqual_ClassClass",
+        2522: "Add_IntInt", 2564: "SetTurnDuration"},
+    "BP_BattleBuffInstance_ParryCount": {147: "Add_IntInt"},
+    "BP_BattleBuffInstance_HitCountSinceSincePreviousTurn": {10: "Greater_DoubleDouble", 132: "Add_IntInt"},
+    "BP_BattleBuff_Stance_Defensive": {78: "GainAP"},
+    "BP_LU_BurnInVirtuose": {435: "ChangeStackCount", 570: "ActivateBuff"},
+    "BP_LU_Stance_AOEDamageOnSwitch": {377: "ReceiveDamage"},
+    "BP_LU_Stance_RandomDamageOnSwitch": {139: "ReceiveDamage"},
+    "BP_LU_Stance_SelfDMGOnSwitch": {125: "AddStraightDamageAsMaxHPPercent", 195: "DealDamages"},
+    "BP_LU_Stance_BonusDMGOnStanceless": {312: "AddAttackPowerModifier"},
+    "BP_LU_Stance_BurnHealOnDStance": {341: "GetInputDamages_Base", 386: "RecoverHP", 602: "AddDamageModifier"},
+    "BP_LU_Stance_DefensiveGradientCharges": {354: "ChangeGradientGauge"},
+    "BP_LU_Stance_DefensiveSharedAP": {890: "GainAP"},
+    "BP_LU_Stance_VStancePierce": {275: "SetIgnoreShields"},
+    "BP_LU_Stance_ShellOutVStance": {370: "ActivateBuff"},
+    "BP_LU_Stance_ShieldOnParry": {144: "TryConsumeShieldPoints", 632: "AddShieldPoints"},
+    "BP_LU_Stance_VirtuoseKeepMark": {332: "SetIgnoreMarkedRemoval"},
+    "BP_LU_Stance_VirtuoseOnLowHP": {458: "SwitchStance", 545: "MarkBuffForRemoval"},
+}
+
+
 LUNE = {
     "Electrify": ("electrify", 3), "LightningDance": ("lightningDance", 6), "Thunderfall": ("thunderfall", 2),
     "ElementalGenesis": ("genesis", 8), "ElementalTrick": ("trick", 4), "Mayhem": ("mayhem", 1),
@@ -654,7 +813,7 @@ def check_lune(key, package, action):
 
 # Value is percentage, AP amount, or number of final damage inputs per target.
 SKILLS = {
-    **SCIEL, **LUNE,
+    **SCIEL, **LUNE, **MAELLE,
     "UnleashCharge": ("unleash", 1), "OldLightHolder": ("oldLight", 6),
     "Blitz": ("blitz", 1), "Burden": ("burden", 1), "AngelsEyes": ("angels", 8),
     "EndBringer": ("endBringer", 6), "FromFire": ("fromFire", 3),
@@ -1013,7 +1172,7 @@ def check_fate_handler(key, package):
 
 
 def check_passive_handlers(raw):
-    """Guard Lune, rank, resurrection and Foretell branches on this build."""
+    """Guard stance, Lune, rank, resurrection and Foretell branches on this build."""
     wanted = {
         "BP_LU_Perfection_AlwaysCritOnRankS": ("ProcessDealtDamageCriticalHitChance", "170", 5),
         "BP_LU_Perfection_AttackLifestealOnD": ("ProcessDealtRawDamages", "281", 1),
@@ -1024,7 +1183,13 @@ def check_passive_handlers(raw):
         for line in stream:
             pkg = json.loads(line)
             key = pkg["path"].rsplit("/", 1)[-1]
-            if key in LUNE_SITES:
+            if key in STANCE_SITES:
+                functions = [f for f in pkg["items"] if f["type"] == "Function"]
+                for pc, call in STANCE_SITES[key].items():
+                    if sum(any(s[0] == pc and call in s[4] for s in f["steps"]) for f in functions) != 1:
+                        raise ValueError(f"Review stance handler {key} at {pc}")
+                found.add(key)
+            elif key in LUNE_SITES:
                 check_lune_handler(key, pkg)
                 found.add(key)
             elif key in FATE_HANDLERS:
@@ -1045,13 +1210,13 @@ def check_passive_handlers(raw):
                         or expr["222"][2][2][0] != ["local", "CallFunc_GetMaxHP_MaxHP"]):
                     raise ValueError("Review Aureole revival predicate and HP")
                 found.add(key)
-    if missing := (wanted.keys() | FATE_HANDLERS | LUNE_SITES.keys() | {"BP_LU_aureole"}) - found:
+    if missing := (wanted.keys() | FATE_HANDLERS | STANCE_SITES.keys() | LUNE_SITES.keys() | {"BP_LU_aureole"}) - found:
         raise ValueError(f"Missing passive handlers: {missing}")
 
 
 def action_evidence(raw, skills):
     """Read the immediate charge gain and validate reviewed skill branches."""
-    checked = RANK_SKILLS | set(SCIEL) | set(LUNE) | set(CONTACT_GATES) | {
+    checked = RANK_SKILLS | set(STANCE_COMMANDS) | set(SCIEL) | set(LUNE) | set(CONTACT_GATES) | {
         "FiringShadow", "DarkWave", "CrulerShield", "PotierBuff", "Tremor", "OldLightHolder", "UnleashCharge",
     }
     scripts = {r["script"]: r["id"] for r in skills if r["id"] in checked}
@@ -1071,7 +1236,10 @@ def action_evidence(raw, skills):
                 skill = scripts[owner]
                 if skill in observed:
                     raise ValueError("Duplicate source for " + skill)
-                if skill in LUNE:
+                if skill in STANCE_COMMANDS:
+                    check_maelle(skill, pkg, script)
+                    observed[skill] = None
+                elif skill in LUNE:
                     check_lune(skill, pkg, script)
                     observed[skill] = None
                 elif skill in SCIEL:
@@ -1119,6 +1287,7 @@ def encode(db, raw):
     verify_ranks(luminas, skills_balance)
     verify_foretell(luminas, skills_balance)
     verify_lune(luminas, skills_balance)
+    verify_maelle(luminas, skills_balance)
     for key, expected in {"LightHolder_BaseDamage": "0.3", "UnleashCharge_BaseDamage": "1.5",
                           "UnleashCharge_DamageIncreasePerCharge": "0.2", "Generic_DamageIncreaseForEachQTE": "0.1",
                           "UnleashCharge_DamageMultiplierFullCharges": "1.25",
@@ -1194,6 +1363,8 @@ def encode(db, raw):
         conflict = r["id"].startswith(("Consumable_Health_", "Consumable_Revive_"))
         cost = {"Skill": "ap", "Item": "item", "GradientAttack": "gradient"}[r["type"]]
         hits = re.findall(r"\b(\d+) hits?\b", r["description"] or "", re.I)
+        if r["id"] in MAELLE and program not in {"guardUp", "egide", "lastChance"} and hits != [str(value)]:
+            raise ValueError("Review Maelle hit count for " + r["id"])
         ev = evidence(r, "MainCharacterSkills", by_owner[r["script"]])
         if program in {"criticalCharge", "lightningBreak"} and r["script"] not in bonuses:
             raise ValueError("Missing skill charge bonus")
@@ -1312,6 +1483,8 @@ def export_flow(raw, db, output):
 def model(rule):
     if not rule:
         return "needs host"
+    if rule["op"] == "stanceRule":
+        return "stance"
     if rule["op"] == "fateRule":
         return "foretell"
     if rule["op"] == "rankRule":
@@ -1360,5 +1533,5 @@ if __name__ == "__main__":
     report(data, coverage)
     mods = sum(r["op"] == "modifier" for r in RULES.values())
     ranks = sum(r["op"] == "rankRule" for r in RULES.values())
-    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)} callback, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell "
+    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)-len(TECHNIQUES)} callback, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance "
           f"and {len(SKILLS)} skill programs")

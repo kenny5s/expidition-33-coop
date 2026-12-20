@@ -7,7 +7,7 @@ namespace Coop.Combat
 open Lean (FromJson)
 
 inductive Axis
-  | healDealt | dealt | taken | breakPower | criticalChance | discount | healReceived
+  | attackPower | healDealt | dealt | taken | breakPower | criticalChance | discount | healReceived
   | immunity | burnStacks | extraAP | extraShieldsBroken
   deriving Repr, DecidableEq, FromJson
 
@@ -46,6 +46,7 @@ structure Modifier where
 inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
 inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
 inductive Op
+  | stanceRule | switchSelf | switchRandom | switchAll | weakFire | egide
   | fateRule | fury | curse | resetCurse | focus | skillForetell | extendTime | randomCharge
   | aureole | aureoleOnS | extendStun | defiantCost | rankRule | setRank | raiseRank | lowerRank | rankBurn | healAtD | addPerfection
   | modifier | thaw | powerless | heavyAP | stancelessPower
@@ -68,6 +69,7 @@ structure Rule where
   modifiers : List Modifier := []
   perk : Option Perk := none
   talent : Option Talent := none
+  technique : Option Technique := none
   deriving Repr, DecidableEq, FromJson
 
 abbrev Book := Array (Option Rule)
@@ -108,7 +110,9 @@ def active (m : Modifier) (u v : Fighter) (c : Context) : Option Bool := do
   | .gradient => return c.mode == .gradient
   | .burn => return c.mode == .burn
   | .critical => c.critical
-  | .weakness => c.weakness
+  | .weakness =>
+    if c.weakness.isNone && c.tags.element == some .fire && v.has .weakFire then return true
+    c.weakness
   | .upgraded => if c.skill then c.upgraded else return false
   | .thirdHit => if !c.skill then return false else return (← ordinal c) % 3 == 0
   | .healing => c.tags.healing
@@ -251,8 +255,15 @@ def effectiveContext (ts : List Talent) (u : Fighter) (c : Context) : Context :=
   if ts.contains .dark && u.style.cycle.any Cycle.active then {c with tags.element := some .dark}
   else c
 
+def hasTechnique (book : Book) (u : Fighter) (t : Technique) : Bool :=
+  u.equipped.any fun i => (book[i]?.join).any (·.technique == some t)
+
+def pierces (book : Book) (u : Fighter) : Bool :=
+  u.style.stance == .virtuose && hasTechnique book u .pierce
+
 def preservesMark (book : Book) (u : Fighter) : Bool :=
-  (talents book u).contains .keepMark && u.style.cycle.any Cycle.active
+  (u.style.stance == .virtuose && hasTechnique book u .keepMark) ||
+  ((talents book u).contains .keepMark && u.style.cycle.any Cycle.active)
 
 def fateAdjust (book : Book) (axis : Axis) (u v : Fighter) (ctx : Context) :
     Except Err (List Int) := do
@@ -361,7 +372,9 @@ def projectValues (book : Book) (u v : Fighter) (ctx : Context) (raw : BaseValue
   if raw.criticalChance > 100 then throw .unverified
   let chance ← adjustments book .criticalChance u v ctx
   let extra ← adjustments book .extraShieldsBroken u v ctx
-  let damage ← scaled raw.damage (out ++ incoming) policy
+  let stance := [u.style.stance.outgoing,v.style.stance.incoming].filterMap fun n =>
+    if n == 100 then none else some (Int.ofNat n - 100)
+  let damage ← scaled raw.damage (out ++ incoming ++ stance) policy
   let breakPower ← scaled raw.breakPower gauge policy
   return ⟨damage,breakPower,min 100 (raw.criticalChance + chance.sum.toNat),
     raw.shieldsRemoved + extra.sum.toNat⟩

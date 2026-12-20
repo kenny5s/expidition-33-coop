@@ -32,6 +32,10 @@ inductive Reward
   deriving Repr, DecidableEq
 
 inductive Event
+  | stanceResult (actor : Actor) (requested : Stance) (toggle : Bool)
+      (observed : Stance) (refresh : Option Bool)
+  | removeShields (src target count : Nat)
+  | spendBurn (target count : Nat)
   | bindField (src holder : Actor) (kind : Spell) (enhanced : Bool)
   | pulse (id serial : Nat) (moment : Moment) (hits : List Strike)
   | tideHeal (source : Actor)
@@ -73,6 +77,8 @@ structure Arena where
   stainTargets : List (Actor × Op × Actor) := []
   /-- One entry per Death Bomb victim in actual order, after all modifiers. -/
   blasts : List Strike := []
+  /-- Host damage per stance transition, in callback order. -/
+  switchHits : List (Actor × Op × List Strike) := []
   /-- Host credits for protected consumption, and random charge selections. -/
   credits : List (Actor × Actor × Nat) := []
   chargeDraws : List (Actor × Bool) := []
@@ -233,7 +239,7 @@ def quakeBreakPercent (a : Arena) (target : Actor) : Except Err Nat := do
     a.roster[f.source]?.any (fun u => u.alive && u.team != v.team)
   return if quake then 150 else 100
 
-def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
+def impactHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
   if !s.hit.consistent then throw .stale
   let attacker ← a.get s.source
   let u ← a.get s.target
@@ -280,6 +286,64 @@ def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
     return (next,gain ++ changes ++ children)
   | .absorbed => return (next,gain ++ changes ++ [send .shieldLost,.signal s.source s.target .brokeShield])
   | .ignored => return (next,gain)
+
+/-- Re-evaluate the protector at each hit, after earlier death callbacks.
+The original target remains the owner of the defense prompt. -/
+def routeStrike (a : Arena) (s : Strike) : Except Err Strike := do
+  let attacker ← a.get s.source
+  let intended ← a.get s.target
+  let candidates := if attacker.team == .enemy && intended.team == .expedition && intended.alive then
+    ((a.members intended.team).erase s.target).filter fun i => a.roster[i]?.any (·.egide > 0)
+    else []
+  if candidates.length > 1 then throw .missingBranch
+  let some actual := recipient s.target candidates.head? s.hit.recipient | throw .missingBranch
+  return {s with target := actual}
+
+def applyHit (book : Book) (a : Arena) (original : Strike) : Expansion := do
+  let s ← routeStrike a original
+  let actor ← a.get s.source
+  let target ← a.get s.target
+  let hostile := actor.team != target.team
+  if !s.hit.consistent then throw .stale
+  if target.alive && target.style.stance == .defensive && hasTechnique book target .burnHeal then
+    let some reason := s.hit.reason | throw .missingBranch
+    if reason == 2 then
+      let some healed := s.hit.burnRecovery | throw .missingBranch
+      if s.hit.amount != 0 || s.hit.connected != some true || s.hit.removedMark == some true then throw .stale
+      return (a.put s.target (target.heal healed),[])
+  if s.hit.burnRecovery.isSome then throw .stale
+  let contact := s.hit.connected == some true && hostile && target.alive && actor.alive
+  let keep := preservesMark book actor
+  if s.hit.removedMark == some true && (!contact || !target.has .mark || keep) then throw .stale
+  if contact && target.has .mark && !keep && actor.style.sinceTurn.isSome &&
+      s.hit.removedMark.isNone then throw .missingBranch
+  let appliesBurn := hostile && actor.style.stance == .virtuose && hasTechnique book actor .burn
+  if appliesBurn && s.hit.connected.isNone then throw .missingBranch
+  let strike := if hostile && pierces book actor then {s with hit.shieldable := false} else s
+  let (after,events) ← impactHit book a strike
+  let v ← after.get s.target
+  let v := if s.hit.removedMark == some true then v.remove .mark else v
+  let v := if v.hp < target.hp then
+    {v with style.sinceTurn := v.style.sinceTurn.map fun t => {t with hits := t.hits+1}} else v
+  let burn := if appliesBurn && contact then [Event.effect s.source s.target .burn 1] else []
+  let low := if v.alive && v.hp < target.hp && 2*v.hp < v.maxHP then
+    [Event.signal s.target s.source .lowLiving] else []
+  return (after.put s.target v,events ++ burn ++ low)
+
+def switchDamage (a : Arena) (i : Actor) (op : Op) : Expansion := do
+  let u ← a.get i
+  let foes := a.members u.team.other
+  let (src,kind,strikes) :: rest := a.switchHits | throw .missingBranch
+  if src != i || kind != op || strikes.any (fun h => h.source != src || h.hit.connected.isNone) then
+    throw .stale
+  let ids := strikes.map Strike.target
+  if !ids.Nodup then throw .invalidTarget
+  if op == .switchSelf then
+    if ids != [i] then throw .invalidTarget
+  else
+    let count := if op == .switchRandom then min 1 foes.length else foes.length
+    if ids.length != count || !ids.all (foes.contains ·) then throw .invalidTarget
+  return ({a with switchHits := rest},strikes.map Event.hit)
 
 /-- The cleanse set is an explicit modeling assumption. -/
 def negative : Status → Bool
@@ -498,7 +562,8 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
       | .offensive => [Event.signal i i .offensive]
       | .defensive => [Event.signal i i .defensive]
       | .none => []
-    (a.put i {u with style.stance := stance},Event.signal i i .stanceChange :: entered)
+    let exit := if u.style.stance == .virtuose then [Event.signal i i .leftVirtuose] else []
+    (a.put i {u with style.stance := stance},Event.signal i i .stanceChange :: (exit ++ entered))
   let applyBurn := fun amount => do
     if amount == 0 || immune book u .burning then return (a,[])
     let increases ← adjustments book .burnStacks fromUnit u {mode := .other}
@@ -507,7 +572,11 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   let grant := fun amount => do
     if amount == 0 then return set u
     let extra ← adjustments book .extraAP u u {mode := .other}
-    return set (u.gain (amount+extra.sum.toNat))
+    let v := u.gain (amount+extra.sum.toNat)
+    if v.ap > u.ap && u.style.stance == .defensive && hasTechnique book u .sharedAP then
+      let others := (a.members u.team).erase i
+      return (a.put i v,others.map fun j => Event.effect i j .ap 1)
+    return set v
   if op == .revive then
     if n == 0 then throw .invalidLife
     let some v := u.revive (max 1 (u.maxHP*n/100)) | throw .invalidLife
@@ -554,7 +623,13 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     return set {u with style.cycle := some (c.extend n)}
   | .focus => putForetell book a src i (if u.has .foretell then 2 else 5) true
   | .skillForetell => putForetell book a src i n true
-  | .fateRule => throw .unverified
+  | .fateRule | .stanceRule => throw .unverified
+  | .switchSelf | .switchRandom | .switchAll => switchDamage a i op
+  | .egide =>
+    let group := a.members u.team
+    if group.length < 2 || group.any (fun j => a.roster[j]?.any (·.egide > 0)) then throw .wrongPhase
+    return set {u with egide := n}
+  | .weakFire => return set (buff .weakFire)
   | .apPerMoon => grant (n*fromUnit.style.moon)
   | .burnPerSun => applyBurn (n*fromUnit.style.sun)
   | .burnPerFire => applyBurn (n*fromUnit.style.stains.count .fire)
@@ -592,7 +667,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .powerless => return set (buff .powerless)
   | .clearShields =>
     if u.shields == 0 then return (a,[])
-    return (a.put i {u with shields := 0},[.signal i src .shieldLost,.signal src i .brokeShield])
+    return (a,[.removeShields src i u.shields])
   | .clearForetell => spendForetell book a src i none .plain
   | .loseForetell => spendForetell book a src i (some n) .plain
   | .thaw =>
@@ -632,7 +707,9 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     return notify {u with shields := u.shields + count} .appliedShield
   | .shield => return notify {u with shields := u.shields+n} .appliedShield
   | .burn => applyBurn n
-  | .shell => return notify (buff .shell) .appliedShell
+  | .shell =>
+    let v := buff .shell
+    return notify {v with egide := egideExtension v.egide} .appliedShell
   | .powerful => return notify (buff .powerful) .appliedPowerful
   | .rush => return notify (buff .rush) .appliedRush
   | .regen => return set (buff .regen)
@@ -644,7 +721,9 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .recharge => return set {u with breakFull := true}
   | .play => return set {u with immediateTurn := true}
   | .survivor => return set {u with survivor := true}
-  | .setOne => return set {u with hp := 1}
+  | .setOne =>
+    let low := if u.hp > 1 && u.maxHP > 2 then [Event.signal i i .lowLiving] else []
+    return (a.put i {u with hp := 1},low)
   | .suicide => return (a.put i {u with life := .dead, hp := 0,windup := none},deathEvents i none)
   | .bomb =>
     let b :: rest := a.blasts | throw (.missingDamage src i)
@@ -688,7 +767,35 @@ def spendStains (book : Book) (a : Arena) (i : Actor) (stains : List Stain) (las
     let spent := List.replicate stains.length (Event.signal i i .stainSpent)
     return (a.put i {u with style.stains := rest},.signal i i .stainUse :: (more ++ burns ++ spent))
 
+def stanceOp : Stance → Op
+  | .none => .stanceless | .offensive => .offensive
+  | .defensive => .defensive | .virtuose => .virtuose
+
 def expand (book : Book) (a : Arena) : Event → Expansion
+  | .stanceResult i requested toggle observed refresh => do
+    let u ← a.get i
+    if !u.alive then throw .invalidLife
+    if !u.style.stance.accepts requested observed toggle then throw .stale
+    if observed != u.style.stance then return (a,[.effect i i (stanceOp observed) 1])
+    let some notify := refresh | throw .missingBranch
+    let entered := match observed with
+      | .none => [] | .offensive => [Event.signal i i .offensive]
+      | .defensive => [Event.signal i i .defensive] | .virtuose => [Event.signal i i .virtuose]
+    return (a,if notify then .signal i i .stanceChange :: entered else [])
+  | .removeShields src target count => do
+    let v ← a.get target
+    if count > v.shields then throw .stale
+    if count == 0 then return (a,[])
+    let lost := [Event.signal target src .shieldLost]
+    let broke := if src != target then [Event.signal src target .brokeShield] else []
+    return (a.put target {v with shields := v.shields-count},lost ++ broke)
+  | .spendBurn target count => do
+    let v ← a.get target
+    let old := v.stacks .burning
+    if old < count then throw .stale
+    let next := if old == count then v.remove .burning else
+      {v with statuses := v.statuses.map fun s => if s.tag == .burning then {s with stacks := old-count} else s}
+    return (a.put target next,[])
   | .bindField src holder kind enhanced => bindSpell a src holder kind enhanced
   | .pulse id serial moment hits => pulse a id serial moment hits
   | .tideHeal src => do
@@ -776,6 +883,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
       applyEffect book a src i .burn condition.stacks
     else
       let v := inflict book u condition stack
+      let v := if condition.tag == .shell && v.has .shell then {v with egide := egideExtension v.egide} else v
       let frozen := condition.tag == .frozen && !u.has .frozen && v.has .frozen
       return (a.put i v,if frozen then [.signal i i .frozenAdded] else [])
   | .effect src i op n => applyEffect book a src i op n
@@ -790,11 +898,22 @@ def expand (book : Book) (a : Arena) : Event → Expansion
       let all := elements.all (unit.style.stains.contains ·)
       pure (a.put i {unit with style.history.eachAtStart := all})
     else pure a
-    let (a,bonus) ← fateSignal book a i target sig
+    let unit ← a.get i
+    let unit := if sig == .death then {unit with egide := 0}
+      else if sig == .turn then {unit with egide := unit.egide-1}
+      else if sig == .parry && unit.alive then
+        {unit with style.sinceTurn := unit.style.sinceTurn.map fun t => {t with parries := t.parries+1}}
+      else unit
+    let (a,bonus) ← fateSignal book (a.put i unit) i target sig
+    let defensive := u.alive && u.style.stance == .defensive
+    let shield := hasTechnique book u .parryShield
+    let personal := if defensive && sig == .dodge then [Event.effect i i .ap 1]
+      else if defensive && shield && sig == .parry then [.effect i i .shield 1]
+      else if shield && sig == .turn then [.removeShields i i u.shields] else []
     let dark := sig == .base && u.style.stains.contains .dark && u.equipped.any (fun id =>
       (book[id]?.join).any (fun r => r.modifiers.any (·.units == .darkAttack)))
     let debit := if dark then [Event.consume i [.dark]] else []
-    let events := bonus ++ debit ++ u.equipped.map (.callback i target sig ·)
+    let events := personal ++ bonus ++ debit ++ u.equipped.map (.callback i target sig ·)
     if sig == .death && u.aureole then
       let (actor,index,canRevive) :: rest := a.aureoleChecks | throw .missingBranch
       if actor != i || index > events.length then throw .stale
@@ -804,7 +923,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
   | .callback i target sig id => do
     let u ← a.get i
     let some (some r) := book[id]? | throw (.unknownPassive id)
-    if r.op == .modifier || r.op == .rankRule || r.op == .fateRule || sig != r.trigger then return (a,[])
+    if r.op == .modifier || r.op == .rankRule || r.op == .fateRule || r.op == .stanceRule || sig != r.trigger then return (a,[])
     if r.op == .revive && sig == .death && u.alive then return (a,[])
     let some v := claim u id r.limit | return (a,[])
     let ids := recipients a u.team i target r.scope

@@ -163,6 +163,35 @@ class ActionEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Lune script"):
             encoder["check_lune"]("LightningDance", {"items": []}, action)
 
+    def test_maelle_forced_stance(self):
+        toggle = ["bool", False]
+        switch = call("SwitchStance", ["int", 3], toggle, ["bool", True], local("next"))
+        action = {"steps": [[541, "Context", None, None, ["SwitchStance"], [], []]],
+                  "operands": {"541": ["context", local("component"), switch]}}
+        encoder["check_maelle"]("LastChance", {"items": []}, action)
+        toggle[1] = True
+        with self.assertRaisesRegex(ValueError, "Maelle script"):
+            encoder["check_maelle"]("LastChance", {"items": []}, action)
+
+    def test_payback_requires_last_turn_count_and_cap(self):
+        counter = ["field", "Parry Count from Last Turn"]
+        cap = ["int", 9]
+        price = {"type": "Function", "name": "GetSkillCostOverride", "operands": {
+            "268": ["assign", local("difference"), call("Subtract_IntInt", local("price"), counter)],
+            "314": ["assign", local("cost"), call("Clamp", local("difference"), ["int", 0], cap)]}}
+        switch = call("SwitchStance", ["int", 2], ["bool", True], ["bool", True], local("next"))
+        action = {"steps": [[565, "Context", None, None, ["SwitchStance"], [], []]],
+                  "operands": {"565": ["context", local("component"), switch],
+                               "1517": ["guard", local("CallFunc_DealDamages_HasHit")]}}
+        package = {"items": [price]}
+        encoder["check_maelle"]("Payback", package, action)
+        for field, bad in [(counter, "ParryCountFromBattleStart"), (cap, 10)]:
+            old = field[1]
+            field[1] = bad
+            with self.assertRaisesRegex(ValueError, "Maelle script"):
+                encoder["check_maelle"]("Payback", package, action)
+            field[1] = old
+
     def test_units(self):
         check = encoder["verify_adjustments"]
         for key, good, bad in [("DoubleThird", "2", "1"), ("APDiscount", "-1", "1"),

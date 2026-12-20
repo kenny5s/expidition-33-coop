@@ -1,3 +1,4 @@
+import Coop.Combat.Stances
 import Coop.Combat.Stains
 import Coop.Combat.Foretell
 import Coop.Combat.Perfection
@@ -16,19 +17,19 @@ abbrev Actor := Nat
 inductive Team | expedition | enemy deriving Repr, DecidableEq
 inductive Life | ready | queued | dead deriving Repr, DecidableEq
 inductive Status
-  | fury | shell | powerful | rush | regen | slow | powerless | defenseless | frozen
+  | weakFire | greaterDefenseless | fury | shell | powerful | rush | regen | slow | powerless | defenseless | frozen
   | mark | curse | inverted | stunned | burning | foretell | poison | charm
   | blight | bound | dizzy | exhaust | silenced
   deriving Repr, DecidableEq, FromJson
 
 inductive Mask | agile | balanced | caster | heavy | almighty deriving Repr, DecidableEq
-inductive Stance | none | offensive | defensive | virtuose deriving Repr, DecidableEq
 
 structure Style where
   cycle : Option Cycle := none
   meter : Option Meter := none
   mask : Option Mask := none
   stance : Stance := .none
+  sinceTurn : Option SinceTurn := none
   stains : List Stain := []
   history : StainHistory := {}
   sun : Nat := 0
@@ -49,6 +50,7 @@ inductive Signal
   | fireUse | lightningUse | frozenAdded | overchargedHeal | stainUse | earthUse | lightUse | chargeUse | twilight | sunSkill | moonSkill
   | hitBurning | hitFrozen | hitSkillStunned | brokeShield | healingSkill | gradientCast
   | drawJustice | drawDeath | drawChariot | drawEmpress
+  | leftVirtuose | lowLiving
   | rankUp | rankDown | maskChange | stanceChange | lethal | other
   deriving Repr, DecidableEq, FromJson
 
@@ -74,6 +76,7 @@ def age (c : Condition) : Option Condition :=
 inductive Windup | charging | ready deriving Repr, DecidableEq
 
 structure Fighter where
+  egide : Nat := 0
   initiativeRemoved : Nat := 0
   windup : Option Windup := none
   aureole : Bool := false
@@ -124,6 +127,7 @@ def Fighter.applyStatus (u : Fighter) (c : Condition) (stack : Bool) : Fighter :
 
 def Fighter.turnEnd (u : Fighter) : Fighter :=
   {u with statuses := u.statuses.filterMap age, thisTurn := [], immediateTurn := false,
+          style.sinceTurn := u.style.sinceTurn.map (fun _ => {}),
           style.cycle := u.style.cycle.map (fun c => {c with hitCount := 0,lastFrame := none})}
 
 def Fighter.heal (u : Fighter) (amount : Nat) : Fighter :=
@@ -164,6 +168,12 @@ theorem gradient_capped (g : Gauge) (n) :
 
 structure Hit where
   amount : Nat
+  /-- Final physical recipient for an attack that can be intercepted. -/
+  recipient : Option Actor := none
+  /-- Final credited healing for a Burn conversion, including explicit zero. -/
+  burnRecovery : Option Nat := none
+  /-- Observed ordinary Mark debit when a hit can consume it. -/
+  removedMark : Option Bool := none
   shieldable : Bool := true
   shieldsRemoved : Nat := 1
   /-- Host observations, independent of final damage or shield consumption. -/

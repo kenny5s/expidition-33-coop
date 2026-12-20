@@ -1,4 +1,4 @@
-import Coop.Combat.Lune
+import Coop.Combat.Maelle
 
 /-! Action projections. Host facts include resource mode, ordered targets,
 final per-hit damage, overcharge and character-specific prerequisites.
@@ -54,13 +54,13 @@ def legalTargets (a : Arena) (team : Team) (sk : Skill) (ids : List Actor) : Boo
     match sk.target with
     | .oneAlly =>
       let multi := sk.program == .speedUp || sk.program == .revitalize ||
-        sk.program == .powerful || sk.program == .versoPower || sk.program == .shellParty
+        sk.program == .powerful || sk.program == .versoPower || sk.program == .shellParty || sk.program == .guardUp
       ids.length ≤ (if multi then 3 else 1) && ids.all (allies.contains ·)
     | .fallen => ids.length == 1 && ids.all ((a.members team .dead).contains ·)
     | .oneFoe => ids.length == 1 && ids.all (foes.contains ·)
     | .allies => exactSet allies
     | .foes => exactSet foes
-    | .unspecified => [.recovery,.mezzo,.versoRecovery,.overcharge].contains sk.program && ids.length == 1
+    | .unspecified => [.recovery,.mezzo,.versoRecovery,.overcharge,.lastChance].contains sk.program && ids.length == 1
 
 structure Pool where
   /-- Count for this item ID only. -/
@@ -71,7 +71,8 @@ inductive Forced | prepare | release | cancel deriving DecidableEq, Repr
 
 structure Cast where
   forced : Option Forced := none
-  /-- Host verdict after Blitz's archetype exclusions. -/
+  /-- Native boss and archetype decisions for execution skills. -/
+  targetBoss : Option Bool := none
   executionEligible : Option Bool := none
   /-- Burden recreates instances with copied duration. Host supplies the
   resulting stack counts and the transfer order. -/
@@ -116,6 +117,7 @@ def charge (book : Book) (u : Fighter) (sk : Skill) (c : Cast) (gauge : Option G
   | .ap =>
     let price := if sk.program == .cleanDark && sk.price.isNone then c.observedAP else sk.price
     let some price := price | throw .invalidCost
+    let price ← stancePrice sk.program u price
     let override ← if sk.program == .phantomStars then do
       let some exact := c.exactRank | throw .missingBranch
       let some meter := u.style.meter | throw .missingBranch
@@ -133,7 +135,7 @@ def Program.scielDamage (p : Program) : Bool :=
     .dance,.delayed,.focus,.grim,.drop,.absorption,.sacrifice].contains p
 
 def Program.damages (p : Program) : Bool :=
-  p.luneDamage || p.scielDamage || [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak,
+  p.maelleDamage || p.luneDamage || p.scielDamage || [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak,
    .unleash,.oldLight,.angels,.endBringer,.blitz,.fromFire,
    .versoCritical,.versoBreak,.quick,.defiant,.cleanseSelf,.lightHolder,.phantomStars,.steeled,
    .omen,.firing,.wave,.finalPath,.shadowMark,.strip,.phantom,.spark,.replayAttack].contains p
@@ -172,10 +174,6 @@ def maskOp : Mask → Op
   | .agile => .agile | .balanced => .balanced | .heavy => .heavy
   | .caster => .caster | .almighty => .almighty
 
-def stanceOp : Stance → Op
-  | .none => .stanceless | .offensive => .offensive
-  | .defensive => .defensive | .virtuose => .virtuose
-
 /-- Resource updates are driven by confirmed events, with no random draw
 or assumption about a character's current bestial wheel or stain slots. -/
 def resources (sk : Skill) (c : Cast) : Except Err (List Event × List Event) := do
@@ -202,9 +200,6 @@ def resources (sk : Skill) (c : Cast) : Except Err (List Event × List Event) :=
   if sk.evidence.calls.contains "AddMeterFromSkill" then
     let some mask := c.maskAfter | throw .missingBranch
     post := post ++ [.effect i i (maskOp mask) 1]
-  if sk.program == .spark || sk.program == .phantom then
-    let some stance := c.stanceAfter | throw .missingBranch
-    post := post ++ [.effect i i (stanceOp stance) 1]
   if sk.character == "Sciel" then
     let some (sun,moon) := c.flushed | throw .missingBranch
     let some isSun := c.tags.sunSkill | throw .missingBranch
@@ -295,6 +290,8 @@ def program (book : Book) (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q :
   let self := fun op n => Event.effect src src op n
   let n := sk.value
   let ts := talents book (← a.get src)
+  if sk.program.maelleDamage || [.lastChance,.egide,.guardUp].contains sk.program then
+    return ← maelleProgram book a sk src c.targets c.hits q c.perfectCount c.overcharge c.executionEligible c.targetBoss
   if sk.program.luneDamage || sk.program == .storm then
     return ← luneProgram a sk src c.targets c.hits q c.overcharge
   let damageSkill := sk.program.damages
@@ -406,6 +403,9 @@ def program (book : Book) (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q :
   let onContact := fun op amount =>
     (connected.map Strike.target).eraseDups.map (fun id => Event.effect src id op amount)
   match sk.program with
+  | .rulesBreak | .canvas | .degagement | .egide | .flurry | .rise | .fleuret | .gommage | .guardUp
+  | .memoire | .invigorate | .lastChance | .momentum | .switchAttack | .payback | .percee
+  | .pyrolyse | .rain | .revenge | .stendhal | .ballet
   | .native | .electrify | .lightningDance | .thunderfall | .genesis | .trick | .mayhem | .skyBreak
   | .rage | .hell | .wildfire | .iceGust | .immolation | .rockSlide | .thermal
   | .storm | .quake | .typhoon => throw .unverified
@@ -556,6 +556,7 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
   if a.fields.any (fun f => f.holder == c.actor && f.kind == .rage) then throw .wrongPhase
   if sk.character == "Sciel" then
     if u.style.cycle.isNone then throw .missingBranch
+  if sk.isMaelle && u.style.sinceTurn.isNone then throw .missingBranch
   if sk.character.endsWith "Verso" && !hasMeter u then throw .missingBranch
   if sk.program == .steeled then
     if c.forced != some .release then return ← stage book a sk c u q fuel
@@ -577,6 +578,12 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
   else charge book u sk c a.gauge
   let (pre,post) ← resources sk c
   let effects ← program book a u.team sk c q
+  let switch ← if sk.isMaelle then
+    stanceFinish a c.actor sk.program c.targets c.hits c.stanceAfter c.refreshNotifies
+    else pure []
+  let gradient := if sk.cost == .ap && u.style.stance == .defensive &&
+      hasTechnique book u .gradient && u.ap > v.ap then
+    [Event.effect c.actor c.actor .grantGradient (5*(u.ap-v.ap))] else []
   let v := if sk.character == "Lune" then
     {v with style.history := v.style.history.play c.overcharge (sk.program == .mayhem)} else v
   let start := a.put c.actor {v with activeSkill := true}
@@ -584,7 +591,7 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
   let castSignals := if sk.cost == .gradient then [Event.signal c.actor c.actor .gradientCast] else []
   let afterCast := if healing then [Event.signal c.actor c.actor .healingSkill] else []
   let settled ← resolve book fuel {start with gauge}
-    (spent ++ pre ++ effects ++ post ++ castSignals ++ afterCast ++ [.finishSkill c.actor])
+    (spent ++ gradient ++ pre ++ effects ++ post ++ switch ++ castSignals ++ afterCast ++ [.finishSkill c.actor])
   return (settled,pool)
 
 def playSkill (cat : Catalog) (id : Nat) (a : Arena) (c : Cast) (s : Room.State)
