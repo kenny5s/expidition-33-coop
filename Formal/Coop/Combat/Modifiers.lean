@@ -45,6 +45,7 @@ structure Modifier where
 inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
 inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
 inductive Op
+  | fateRule | fury | curse | resetCurse | focus | skillForetell | extendTime | randomCharge
   | aureole | aureoleOnS | extendStun | defiantCost | rankRule | setRank | raiseRank | lowerRank | rankBurn | healAtD | addPerfection
   | modifier | thaw | powerless | heavyAP | stancelessPower
   | loseForetell | clearForetell | clearShields | offensive | defensive | stanceless
@@ -64,6 +65,7 @@ structure Rule where
   limit : Limit
   modifiers : List Modifier := []
   perk : Option Perk := none
+  talent : Option Talent := none
   deriving Repr, DecidableEq, FromJson
 
 abbrev Book := Array (Option Rule)
@@ -73,6 +75,7 @@ structure Tags where
   healing : Option Bool := none
   support : Option Bool := none
   sunSkill : Option Bool := none
+  moonSkill : Option Bool := none
   requiredMask : Option Mask := none
   deriving Repr, DecidableEq
 
@@ -227,11 +230,64 @@ theorem defensive_no_damage_bonus (ps : List Perk) (m : Meter) (ctx : Context)
   simp only [rankAdjust,has,Bool.true_or,if_true]
   simp [direct]
 
+def talents (book : Book) (u : Fighter) : List Talent :=
+  u.equipped.filterMap fun id => (book[id]?.join).bind Rule.talent
+
+def validTalents (book : Book) (u : Fighter) : Bool :=
+  let ts := talents book u
+  (ts.isEmpty || u.style.cycle.isSome) && ts.Nodup &&
+  (ts.filter (fun t => [Talent.deathEmpress,.justiceChariot,.foolTower].contains t)).length ≤ 1 &&
+  !(ts.contains .sunAttack && ts.contains .rawSunDebit) &&
+  (ts.filter (fun t => [Talent.burnInstead,.moonBurn,.baseSpend].contains t)).length ≤ 1
+
+/-- Evaluate the element override before evaluating element-specific gear. -/
+def effectiveContext (ts : List Talent) (u : Fighter) (c : Context) : Context :=
+  if ts.contains .dark && u.style.cycle.any Cycle.active then {c with tags.element := some .dark}
+  else c
+
+def preservesMark (book : Book) (u : Fighter) : Bool :=
+  (talents book u).contains .keepMark && u.style.cycle.any Cycle.active
+
+def fateAdjust (book : Book) (axis : Axis) (u v : Fighter) (ctx : Context) :
+    Except Err (List Int) := do
+  if !validTalents book u then throw .missingBranch
+  let ts := talents book u
+  let mut out : List Int := []
+  if axis == .dealt && u.has .fury then out := 100 :: out
+  let some c := u.style.cycle | return out
+  if axis == .taken then
+    if ts.contains .sunMax then out := 100 :: out
+    if ts.contains .moonCrit then out := 100 :: out
+  if axis == .criticalChance then
+    if c.active && ts.contains .twilightCrit then out := 100 :: out
+    if ts.contains .moonCrit && u.style.moon > 0 && ctx.skill then
+      let some moon := ctx.tags.moonSkill | throw .missingBranch
+      if moon then out := 100 :: out
+  if axis == .dealt then
+    if c.active && c.bonus > 0 then out := Int.ofNat c.bonus :: out
+    if c.balanced && ts.contains .balance then out := 100 :: out
+    if u.has .curse && ts.contains .curse then out := 50 :: out
+    if c.active && ctx.mode == .burn && ts.contains .twilightBurn then out := 100 :: out
+    if ctx.mode == .aim then
+      if ts.contains .tower && c.card == some .tower then out := 100 :: out
+      if c.active && ts.contains .twilightAim then out := 100 :: out
+      if ts.contains .aimSpend && v.has .foretell then out := 100 :: out
+      if ts.contains .aimCharges && u.style.moon > 0 then out := 400 :: out
+    if ctx.mode == .base then
+      if ts.contains .baseSpend && v.has .foretell then out := 30 :: out
+      if ts.contains .consumeAP && c.active && u.ap > 0 then out := Int.ofNat (50*u.ap) :: out
+    if ts.contains .stopMoon && ctx.skill && v.has .foretell then
+      let some sun := ctx.tags.sunSkill | throw .missingBranch
+      if sun then out := Int.ofNat (10 * v.stacks .foretell) :: out
+  return out
+
 def adjustments (book : Book) (axis : Axis) (u v : Fighter) (c : Context) :
     Except Err (List Int) := do
   let ps ← perks book u
+  let c := effectiveContext (talents book u) u c
+  let extra ← fateAdjust book axis u v c
   let rankDelta := u.style.meter.map (fun m => rankAdjust ps m c axis) |>.getD 0
-  let mut changes := if rankDelta == 0 then [] else [rankDelta]
+  let mut changes := if rankDelta == 0 then extra else rankDelta :: extra
   for id in u.equipped do
     let some (some r) := book[id]? | throw (.unknownPassive id)
     for m in r.modifiers do

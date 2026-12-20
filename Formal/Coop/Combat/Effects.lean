@@ -27,7 +27,19 @@ structure Strike where
   hit : Hit
   deriving Repr, DecidableEq
 
+inductive Reward
+  | plain | harvest | absorb | delay | burn | pool
+  deriving Repr, DecidableEq
+
 inductive Event
+  | phase (actor : Actor) (enter : Option Nat) (limit : Nat)
+  | draw (actor : Actor) (card : Card)
+  | distribute (src : Actor) (order : List Actor)
+  | finishCycle (actor : Actor) (sunSkill : Option Bool) (sun moon : Nat)
+  | fourth (actor target : Actor) (frame : Nat)
+  | debitSun (actor : Actor)
+  | collect (src target : Actor) (quantity : Option Nat) (reward : Reward)
+  | delay (actor : Actor) (amount : Nat)
   | hit (s : Strike)
   | testAureole (actor : Actor) (eligible : Bool)
   | transfer (donor receiver : Actor) (effect : Condition)
@@ -49,6 +61,10 @@ structure Arena where
   roster : Array Fighter
   /-- One entry per Death Bomb victim in actual order, after all modifiers. -/
   blasts : List Strike := []
+  /-- Host credits for protected consumption, and random charge selections. -/
+  credits : List (Actor × Actor × Nat) := []
+  chargeDraws : List (Actor × Bool) := []
+  harvestPool : Nat := 0
   pendingRevives : Nat := 0
   /-- Ordered host reports, with insertion index in the equipped callback list. -/
   aureoleChecks : List (Actor × Nat × Bool) := []
@@ -186,7 +202,7 @@ def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
 
 /-- The cleanse set is an explicit modeling assumption. -/
 def negative : Status → Bool
-  | .powerful | .rush | .regen | .shell => false
+  | .powerful | .rush | .regen | .shell | .fury => false
   | _ => true
 
 def generate (u : Fighter) (element : Stain) : Except Err Fighter :=
@@ -218,6 +234,132 @@ theorem consume_exact {xs ys zs} (ok : consume xs ys = some zs) :
       simp only [List.length_cons]
       omega
     · contradiction
+
+/-- Foretell rewards use the observed callback count. A capped application
+cannot trigger payment on stacks that were never added. -/
+def putForetell (book : Book) (a : Arena) (src i : Actor) (amount : Nat) (skill : Bool) :
+    Expansion := do
+  let u ← a.get src
+  let v ← a.get i
+  if src == i || u.team == v.team then throw .invalidTarget
+  if !v.alive || amount == 0 then return (a,[])
+  let some c := u.style.cycle | throw .missingBranch
+  let ts := talents book u
+  let old := v.stacks .foretell
+  if old > c.limit then throw .stale
+  let n := stackCredit c.limit old (if c.balanced then amount*2 else amount)
+  if n == 0 then return (a,[])
+  let next := if skill then {c with applied := c.applied+n} else c
+  let victim := v.applyStatus ⟨.foretell,n,none⟩ true
+  let a := (a.put src {u with style.cycle := some next}).put i victim
+  let mut children := []
+  for t in ts do
+    if t == .healApply then children := Event.effect src src .heal (5*n) :: children
+    if t == .burnThird && skill then
+      let count := (c.applied % 3 + n) / 3
+      if count > 0 then children := Event.effect src i .burn count :: children
+  return (a,children.reverse)
+
+/-- The reported permutation distributes the remainder before AP caps. -/
+def splitAP (a : Arena) (src : Actor) (team : Team) (n : Nat) (order : List Actor) :
+    Except Err (List Event) := do
+  let alive := a.members team
+  if order.isEmpty || !order.Nodup || order.length != alive.length || !order.all (alive.contains ·) then
+    throw .invalidTarget
+  return order.zipIdx.filterMap fun (target,index) =>
+    let grant := share n order.length index
+    if grant > 0 then some (.effect src target .ap grant) else none
+
+def spendForetell (book : Book) (a : Arena) (src i : Actor) (requested : Option Nat)
+    (reward : Reward) : Expansion := do
+  let u ← a.get src
+  let v ← a.get i
+  if src == i || u.team == v.team then throw .invalidTarget
+  let some c := u.style.cycle | throw .missingBranch
+  let ts := talents book u
+  let old := v.stacks .foretell
+  if old > c.limit then throw .stale
+  let keep := c.active && ts.contains .keepStacks
+  let amount := requested.getD old
+  let mut reported := none
+  let mut reports := a.credits
+  if keep && old > 0 && amount > 0 then
+    let (owner,target,n) :: rest := reports | throw .missingBranch
+    if owner != src || target != i then throw .stale
+    reported := some n
+    reports := rest
+  let some (left,paid) := settleStacks old amount keep reported | throw .stale
+  let updated := if left == 0 then v.remove .foretell else
+    {v with statuses := v.statuses.map fun s => if s.tag == .foretell then {s with stacks := left} else s}
+  let next := {c with consumed := c.consumed+paid}
+  let result := (({a with credits := reports}).put src {u with style.cycle := some next}).put i updated
+  let mut children := []
+  if paid > 0 then
+    for t in ts do
+      if t == .markOnSpend then children := Event.effect src i .mark 1 :: children
+      if t == .burnOnSpend && u.style.sun > 0 then children := Event.effect src i .burn (2*u.style.sun) :: children
+      if t == .extraSunAP && u.style.sun > 0 then children := Event.effect src src .ap paid :: children
+  let result := if reward == .pool then {result with harvestPool := a.harvestPool + min amount old} else result
+  let more ← match reward with
+    | .plain => pure []
+    | .harvest => pure [Event.effect src src .heal (40+5*min amount old)]
+    | .absorb => pure ((a.members u.team).map fun j => Event.effect src j .heal (30+5*min amount old))
+    | .burn => pure [Event.effect src i .burn paid]
+    | .delay => pure [Event.delay i (100*paid)]
+    | .pool => pure []
+  return (result,children.reverse ++ more)
+
+/-- The decrease listener compares the new and previous values of a
+single channel. A multi-unit drop on one channel sends one signal. -/
+def clearedCharges (i : Actor) (u : Fighter) : List Event :=
+  [u.style.sun,u.style.moon].filterMap fun n =>
+    if n == 0 then none else some (.signal i i .chargeUse)
+
+def shiftPhase (book : Book) (a : Arena) (i : Actor) (enter : Option Nat) (limit : Nat) : Expansion := do
+  let u ← a.get i
+  let some c := u.style.cycle | throw .missingBranch
+  let ts := talents book u
+  if !u.alive then throw .invalidLife
+  if let some turns := enter then
+    let some next := c.enter u.style.sun u.style.moon turns limit ts | throw .wrongPhase
+    let v := {u with style.cycle := some next,style.sun := 0,style.moon := 0}
+    return (a.put i v,clearedCharges i u ++ [.signal i i .twilight])
+  let some next := c.tick limit | throw .wrongPhase
+  return (a.put i {u with style.cycle := some next},[])
+
+def fateSignal (book : Book) (a : Arena) (i target : Actor) (sig : Signal) : Expansion := do
+  let u ← a.get i
+  let ts := talents book u
+  let some c := u.style.cycle | return (a,[])
+  if !u.alive then return (a,[])
+  let mut next := c
+  let mut events := []
+  if sig == .turn && ts.contains .balance then
+    next := {next with balanced := u.style.sun == u.style.moon}
+  if sig == .base then
+    if ts.contains .baseSpend then events := [.collect i target (some 1) .plain]
+    if ts.contains .moonBurn || ts.contains .burnInstead then events := [.collect i target none .burn]
+    if ts.contains .moonBurn || ts.contains .healMoon then events := events ++ [.effect i i .moon 1]
+    if ts.contains .rawSunDebit && u.style.sun > 0 then
+      events := events ++ [.effect i target .foretell 5,.debitSun i]
+    if ts.contains .sunAttack && u.style.sun > 0 then
+      events := events ++ [.effect i target .foretell 5,.spendCharge i true]
+    if ts.contains .consumeAP && c.active then
+      events := events ++ [.effect i i .loseAP u.ap,.effect i target .foretell 1]
+  if sig == .aim then
+    if ts.contains .aimSpend then events := [.collect i target (some 1) .plain]
+    if ts.contains .aimCharges then
+      if u.style.sun > 0 then events := events ++ [.effect i target .foretell 5,.spendCharge i true]
+      if u.style.moon > 0 then events := events ++ [.spendCharge i false]
+  if sig == .damaged && ts.contains .sunHit && u.style.sun > 0 then
+    events := events ++ [.effect i target .burn 1]
+  if sig == .turn && ts.contains .healTurn && u.style.moon > 0 then
+    events := events ++ [.spendCharge i false] ++ (a.members u.team).map (fun j => .effect i j .heal 20)
+  if sig == .battle && ts.contains .curse then events := events ++ [.effect i i .curse 4]
+  if sig == .sunSkill && c.active && ts.contains .extendOrPower then
+    next := {next with bonus := next.bonus+50}
+  if sig == .moonSkill && ts.contains .extendOrPower then next := next.extend 1
+  return (a.put i {u with style.cycle := some next},events)
 
 def afterDefiant (hp : Nat) : Nat := max 1 ((7*hp+5)/10)
 
@@ -279,8 +421,25 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .iceStain => return set (← generate u .ice)
   | .lightningStain => return set (← generate u .lightning)
   | .lightStain => return set (← generate u .light)
-  | .sun => return set {u with style.sun := u.style.sun+n}
-  | .moon => return set {u with style.moon := u.style.moon+n}
+  | .sun | .moon =>
+    let count := if (talents book u).contains .doubleCharge then 2*n else n
+    if op == .sun then return set {u with style.sun := u.style.sun+count}
+    return set {u with style.moon := u.style.moon+count}
+  | .randomCharge =>
+    let (actor,sun) :: rest := a.chargeDraws | throw .missingBranch
+    if actor != i then throw .stale
+    let cleared := {u with style.sun := 0,style.moon := 0}
+    return (({a with chargeDraws := rest}).put i cleared,
+      clearedCharges i u ++ [.effect i i (if sun then .sun else .moon) 1])
+  | .fury => return set (buff .fury)
+  | .curse => return set (buff .curse)
+  | .resetCurse => return set (if u.has .curse then buff .curse else u)
+  | .extendTime =>
+    let some c := u.style.cycle | throw .missingBranch
+    return set {u with style.cycle := some (c.extend n)}
+  | .focus => putForetell book a src i (if u.has .foretell then 2 else 5) true
+  | .skillForetell => putForetell book a src i n true
+  | .fateRule => throw .unverified
   | .apPerMoon => grant (n*fromUnit.style.moon)
   | .burnPerSun => applyBurn (n*fromUnit.style.sun)
   | .burnPerFire => applyBurn (n*fromUnit.style.stains.count .fire)
@@ -319,11 +478,8 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .clearShields =>
     if u.shields == 0 then return (a,[])
     return (a.put i {u with shields := 0},[.signal i src .shieldLost,.signal src i .brokeShield])
-  | .clearForetell => return set (u.remove .foretell)
-  | .loseForetell =>
-    let left := (u.stacks .foretell) - n
-    if left == 0 then return set (u.remove .foretell)
-    return set (u.applyStatus ⟨.foretell,left,none⟩ false)
+  | .clearForetell => spendForetell book a src i none .plain
+  | .loseForetell => spendForetell book a src i (some n) .plain
   | .thaw =>
     if !u.has .frozen then return (a,[])
     return (a.put i (u.remove .frozen),[.effect i i .heal n])
@@ -334,6 +490,8 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     return (a,[.effect src i .powerful n])
   | .heal =>
     let bonuses ← adjustments book .healReceived u fromUnit {mode := .other}
+    let bonuses := if (talents book fromUnit).contains .healMoon && fromUnit.style.moon > 0 then
+      Int.ofNat (30*fromUnit.style.moon) :: bonuses else bonuses
     let percentage ← scaled (u.maxHP*n) bonuses a.stacking
     let v := u.heal (percentage/100)
     if src != i && fromUnit.team == u.team && v.hp > u.hp then
@@ -365,7 +523,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .slow => return set (buff .slow)
   | .mark => return notify (u.applyStatus ⟨.mark,1,none⟩ false) .appliedMark
   | .defenseless => return set (buff .defenseless)
-  | .foretell => return set (u.applyStatus ⟨.foretell,n,none⟩ true)
+  | .foretell => putForetell book a src i n false
   | .cleanse => return set {u with statuses := u.statuses.filter (!negative ·.tag)}
   | .recharge => return set {u with breakFull := true}
   | .play => return set {u with immediateTurn := true}
@@ -392,6 +550,44 @@ theorem aureole_consumed {u v} (success : tryAureole u true = .ok v) :
   simp [tryAureole]
 
 def expand (book : Book) (a : Arena) : Event → Expansion
+  | .phase i enter limit => shiftPhase book a i enter limit
+  | .distribute src order => do
+    let u ← a.get src
+    let shares ← splitAP a src u.team a.harvestPool order
+    return ({a with harvestPool := 0},shares)
+  | .debitSun i => do
+    let u ← a.get i
+    if !u.alive || u.style.sun == 0 then throw .invalidCost
+    return (a.put i {u with style.sun := u.style.sun-1},[.signal i i .chargeUse])
+  | .fourth i target frame => do
+    let u ← a.get i
+    let some c := u.style.cycle | throw .missingBranch
+    if !(talents book u).contains .onFourth then throw .stale
+    let some (next,trigger) := c.record frame | throw .stale
+    let a := a.put i {u with style.cycle := some next}
+    if !trigger then return (a,[])
+    let charge := if c.active then [] else [Event.effect i i .sun 1]
+    return (a,charge ++ [.effect i target .foretell 5])
+  | .finishCycle i sunSkill sun moon => do
+    let u ← a.get i
+    let some _ := u.style.cycle | throw .missingBranch
+    let ts := talents book u
+    let moon := if ts.contains .stopMoon && sunSkill == some false then 0 else moon
+    let signal := match sunSkill with
+      | none => [] | some isSun => [Event.signal i i (if isSun then .sunSkill else .moonSkill)]
+    return (a,[.effect i i .sun sun,.effect i i .moon moon] ++ signal)
+  | .collect src target n reward => spendForetell book a src target n reward
+  | .delay i n => do
+    let u ← a.get i
+    return (a.put i {u with initiativeRemoved := u.initiativeRemoved+n},[])
+  | .draw i card => do
+    let u ← a.get i
+    let some c := u.style.cycle | throw .missingBranch
+    if !u.alive || !allowedCard (talents book u) card then throw .stale
+    let sig := match card with
+      | .justice => [Signal.drawJustice] | .chariot => [.drawChariot]
+      | .death => [.drawDeath] | .empress => [.drawEmpress] | _ => []
+    return (a.put i {u with style.cycle := some {c with card := some card}},sig.map (.signal i i ·))
   | .testAureole i eligible => do
     let u ← a.get i
     let v ← tryAureole u eligible
@@ -430,7 +626,8 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     let u ← a.get i
     let a := if sig == .turn && u.windup == some .charging && u.alive then
       a.put i {u with windup := some .ready} else a
-    let events := u.equipped.map (.callback i target sig ·)
+    let (a,bonus) ← fateSignal book a i target sig
+    let events := bonus ++ u.equipped.map (.callback i target sig ·)
     if sig == .death && u.aureole then
       let (actor,index,canRevive) :: rest := a.aureoleChecks | throw .missingBranch
       if actor != i || index > events.length then throw .stale
@@ -440,7 +637,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
   | .callback i target sig id => do
     let u ← a.get i
     let some (some r) := book[id]? | throw (.unknownPassive id)
-    if r.op == .modifier || r.op == .rankRule || sig != r.trigger then return (a,[])
+    if r.op == .modifier || r.op == .rankRule || r.op == .fateRule || sig != r.trigger then return (a,[])
     if r.op == .revive && sig == .death && u.alive then return (a,[])
     let some v := claim u id r.limit | return (a,[])
     let ids := recipients a u.team i target r.scope
@@ -484,7 +681,7 @@ def drain (book : Book) : Nat → Arena → List Event → Except Err Arena
     drain book n {b with trace := e :: b.trace} (children ++ rest)
 
 def supported (book : Book) (a : Arena) : Bool :=
-  a.roster.all fun u => (perks book u).toOption.isSome
+  a.roster.all fun u => (perks book u).toOption.isSome && validTalents book u
 
 def resolve (book : Book) (fuel : Nat) (a : Arena) (events : List Event) : Except Err Arena :=
   if a.valid && supported book a then

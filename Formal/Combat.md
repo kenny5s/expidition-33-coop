@@ -24,10 +24,10 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
-| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 70 ability projections and 3 Energy Tints. The remaining 101 programs require native resolution. |
-| 657 passives | Event folders, handlers, effects and settings | 182 event callbacks, 113 modifier rules and 24 Perfection rules. The remaining 338 block standalone resolution when equipped. |
+| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 89 ability projections and 3 Energy Tints. The remaining 82 programs require native resolution. |
+| 657 passives | Event folders, handlers, effects and settings | 187 event callbacks, 113 modifier rules, 24 Perfection rules and 35 Foretell rules. The remaining 298 block standalone resolution when equipped. |
 | 342 Pictos | 288 explicit links, 54 unresolved | 128 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 206 point to projected rules. Supply active slots and the host callback order. |
+| 117 weapons | 351 effect slots | 239 point to projected rules. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
@@ -46,7 +46,7 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 | Julie | 8 | 8 |
 | Lune | 8 | 25 |
 | Maelle and Alicia | 6 | 27 |
-| Sciel | 7 | 26 |
+| Sciel | 26 | 26 |
 | Monoco | 11 | 49 |
 
 ## Operand evidence
@@ -71,6 +71,24 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 The order of the reported hits matters. Firing Shadow spends one available Foretell before each hit on that enemy. Dark Wave consumes Foretell after each target's final hit. Tremor strips shields before its damage pass. For Chapelier Axe Slash, Bruler Anchor Smash, Storm Blood and Rocher Hammering, the importer checks the action-number comparison and its conjunction with the contact result. The host supplies the engine action number separately from the hit ordinal. Only a qualifying hit can trigger the associated Mark or a confirmed Break.
 
 Cruler Shield awards one shield plus the perfect count. Potier grants AP to all living allies using both ordinary and perfect successes. The host also supplies observed stain consumption and generation, mask and stance transitions and queued Sun and Moon increments where required. An observed empty resource change differs from an absent report. The importer checks selected call sites and operand chains. It cannot establish which path Unreal actually took.
+
+## Sciel, Foretell and Twilight
+
+All 26 Sciel skill rows have replay programs. [Foretell](Coop/Combat/Foretell.lean) models the phase, effective stack cap, card, cumulative credits and hit counter. [Effects](Coop/Combat/Effects.lean) runs the ordered callbacks. [Actions](Coop/Combat/Actions.lean) checks cast observations and expands them into events. These programs still need final damage and host observations.
+
+| Mechanic | Replay contract |
+|---|---|
+| Charges and Twilight | Supply both affinity flags. Both false denotes a neutral skill. Report Sun and Moon gains before equipment adjustments. A separate phase event supplies entry duration or a tick and the new stack limit from 1 to 20. Entry needs both charges, clears them and adds 25 percentage points per charge. The last tick removes the bonus. |
+| Applying Foretell | Limit the gain to the available space on the enemy. Track the amount added by skills for every-third-stack Burn. Focused Foretell applies five to an empty target or two to a target with existing stacks. |
+| Spending Foretell | Separate the amount available, the amount removed and the credit reported by the consume callback. In protected Twilight, keep stacks and require an ordered source, target and credit for each positive spend. Missing, mismatched or excessive credit blocks replay. End Slice uses cumulative credit for its coefficient. |
+| Healing, AP and delay | Harvest and Dark Absorption use the pre-debit amount for healing. Dark Absorption can make the spend on a miss, with healing gated on contact. Plentiful Harvest distributes the pre-debit pool evenly, using the host's permutation of living allies for the remainder before AP caps. Postponed removes 100 initiative per credited stack. |
+| Multihit skills | Supply the resolved hit count and critical flags on contact. Spectral Sweep accepts 2–6 hits, with one additional stack on a critical. Sealed Fate accepts 5–7 hits and skips the one-stack debit on a critical. Twilight Dance and Postponed check for any contact before spending at the end. |
+| Targets and time | For Shadow Bringer report ten damage targets and an independent Foretell target for each contact. Searing Bond checks the secondary targets against living burning enemies. Fourth Hit Foretell advances once per distinct connected host frame, even across enemies, and resets at turn end. |
+| Cards and buffs | Supply the card draw or random charge result. Equipment can restrict the draw. Dark Cleansing requires the observed AP price and the list of shared buffs. The replay accepts only Powerful, Rush, Shell and Regen already present on the selected ally. |
+
+The projection assumes each lowered charge channel fires one decrease notification, and that a queued fourth-hit effect settles after that frame's hits. It uses confirmed contacts for raw damage callbacks. The host still determines native listener order, effective caps, phase transitions, frame timing and eligibility for buff propagation. The Dark conversion and Mark retention queries expose policies for callers. They do not control the engine. Some Sciel passives remain unresolved, including propagation and damage on Twilight entry. `Foretell_HealSelfOnConsume` is blocked because its description says 5% on application while its consume handler references a 2% setting.
+
+The proofs cover stack bounds and conservation, protected consumption with missing or bounded credit, the initial and expired Twilight bonus, duplicate frames and the distribution of AP before caps. [CombatCheck](CombatCheck.lean) also exercises every Foretell rule and tests missing observations, reordered hits, draws and payouts against this catalog.
 
 ## Gustave's charge and legacy skills
 

@@ -1,3 +1,4 @@
+import Coop.Combat.Foretell
 import Coop.Combat.Perfection
 import Coop.Presentation
 import Coop.Survival
@@ -14,7 +15,7 @@ abbrev Actor := Nat
 inductive Team | expedition | enemy deriving Repr, DecidableEq
 inductive Life | ready | queued | dead deriving Repr, DecidableEq
 inductive Status
-  | shell | powerful | rush | regen | slow | powerless | defenseless | frozen
+  | fury | shell | powerful | rush | regen | slow | powerless | defenseless | frozen
   | mark | curse | inverted | stunned | burning | foretell | poison | charm
   | blight | bound | dizzy | exhaust | silenced
   deriving Repr, DecidableEq, FromJson
@@ -24,6 +25,7 @@ inductive Stance | none | offensive | defensive | virtuose deriving Repr, Decida
 inductive Stain | earth | fire | ice | lightning | light | dark deriving Repr, DecidableEq
 
 structure Style where
+  cycle : Option Cycle := none
   meter : Option Meter := none
   mask : Option Mask := none
   stance : Stance := .none
@@ -44,6 +46,7 @@ inductive Signal
   | offensive | defensive | gradientSpent | stainSpent | belowHalf | hitMarked | hitStunned
   | stainUse | earthUse | lightUse | chargeUse | twilight | sunSkill | moonSkill
   | hitBurning | hitFrozen | hitSkillStunned | brokeShield | healingSkill | gradientCast
+  | drawJustice | drawDeath | drawChariot | drawEmpress
   | rankUp | rankDown | maskChange | stanceChange | lethal | other
   deriving Repr, DecidableEq, FromJson
 
@@ -69,6 +72,7 @@ def age (c : Condition) : Option Condition :=
 inductive Windup | charging | ready deriving Repr, DecidableEq
 
 structure Fighter where
+  initiativeRemoved : Nat := 0
   windup : Option Windup := none
   aureole : Bool := false
   team : Team
@@ -98,7 +102,7 @@ def Fighter.valid (u : Fighter) : Bool := decide (
   0 < u.maxHP ∧ u.hp ≤ u.maxHP ∧ u.ap ≤ u.maxAP ∧
   (u.life = .ready ↔ 0 < u.hp) ∧ (u.life = .queued → u.activeSkill = true) ∧
   u.style.stains.length ≤ 4 ∧ u.style.charges ≤ u.style.chargeCap.getD 0 ∧
-  u.style.meter.all Meter.valid = true ∧
+  u.style.cycle.all Cycle.valid = true ∧ u.style.meter.all Meter.valid = true ∧
   u.equipped.Nodup ∧ (u.statuses.map Condition.tag).Nodup ∧
   ∀ c ∈ u.statuses, 0 < c.stacks ∧ c.remaining ≠ some 0)
 
@@ -116,7 +120,8 @@ def Fighter.applyStatus (u : Fighter) (c : Condition) (stack : Bool) : Fighter :
   {u with statuses := {c with stacks := total} :: (u.remove c.tag).statuses}
 
 def Fighter.turnEnd (u : Fighter) : Fighter :=
-  {u with statuses := u.statuses.filterMap age, thisTurn := [], immediateTurn := false}
+  {u with statuses := u.statuses.filterMap age, thisTurn := [], immediateTurn := false,
+          style.cycle := u.style.cycle.map (fun c => {c with hitCount := 0,lastFrame := none})}
 
 def Fighter.heal (u : Fighter) (amount : Nat) : Fighter :=
   if u.alive then {u with hp := min u.maxHP (u.hp + amount)} else u
@@ -162,6 +167,7 @@ structure Hit where
   connected : Option Bool := none
   /-- Observed engine action number. Separate from the hit ordinal. -/
   actionEffect : Option Nat := none
+  frame : Option Nat := none
   /-- Observed ordinary gain, excluding explicit bonuses in the skill script. -/
   gain : Option Gain := none
   /-- Unmodified loss on damage. If protection changes at a threshold,

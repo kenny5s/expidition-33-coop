@@ -16,6 +16,8 @@ inductive Program
   | sanctuary | tree | guardDown | intervention | speedUp | damageOnly
   | criticalCharge | lightningBreak | recovery | powerful | mezzo
   | omen | firing | wave | finalPath | shadowMark | strip | phantom | spark
+  | allSet | fortunefury | cleanDark | doom | endSlice | weaver | harvest | plentiful
+  | sealedFate | searing | bringer | sweep | dance | delayed | focus | grim | drop | absorption | sacrifice
   | unleash | oldLight
   | angels | burden | endBringer | fromFire | blitz
   | versoCritical | versoBreak | quick | defiant | cleanseSelf | leadership | overcharge
@@ -237,6 +239,8 @@ def Catalog.valid (c : Catalog) : Bool :=
     f.settings.all (· < c.settings.size)) &&
   c.passives.all (fun p => p.evidence.valid c && (!p.conflict || p.rule.isNone) &&
     p.rule.all (fun r =>
+      (r.talent.isSome == (r.op == .fateRule)) &&
+      (r.op != .fateRule || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
       (r.perk.isSome == (r.op == .rankRule || (r.op == .setRank && r.perk == some .sealed))) &&
       (r.op != .rankRule || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
       (r.op == .modifier) == !r.modifiers.isEmpty &&

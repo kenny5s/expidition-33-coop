@@ -120,6 +120,27 @@ class ActionEvidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             check("ChapelierAxeSlash", script)
 
+    def test_protected_foretell_switch(self):
+        key = "BP_LU_TwilightForetellNotConsumed"
+        operands = {pc: ["context", local("component"), call("UpdateCanConsumeForetell", ["bool", value])]
+                    for pc, value in [("103", True), ("600", False)]}
+        pkg = {"items": [{"name": "ExecuteUbergraph_" + key, "type": "Function",
+                          "steps": [], "operands": operands}]}
+        encoder["check_fate_handler"](key, pkg)
+        operands["600"] = operands["103"]
+        with self.assertRaisesRegex(ValueError, "Foretell handler"):
+            encoder["check_fate_handler"](key, pkg)
+
+    def test_shadow_bringer_needs_independent_draw(self):
+        rows = [[pc, "Context", None, None, [name], [], []] for pc, name in [
+            (780, "Array_Random"), (1024, "DealDamages"), (1101, "Array_Random"),
+            (1579, "Array_Random"), (1610, "ApplyForetell")]]
+        action = {"steps": rows, "operands": {"1317": ["guard", local("CallFunc_DealDamages_HasHit")]}}
+        encoder["check_sciel"]("ShadowBringer", {}, action)
+        del rows[3]
+        with self.assertRaisesRegex(ValueError, "Foretell script"):
+            encoder["check_sciel"]("ShadowBringer", {}, action)
+
     def test_units(self):
         check = encoder["verify_adjustments"]
         for key, good, bad in [("DoubleThird", "2", "1"), ("APDiscount", "-1", "1"),

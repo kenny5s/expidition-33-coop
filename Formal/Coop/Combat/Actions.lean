@@ -92,7 +92,13 @@ structure Cast where
   maskAfter : Option Mask := none
   stanceAfter : Option Stance := none
   stains : Option (List Stain × List Stain) := none
+  /-- Gross queued or direct charge additions, before gear. -/
   flushed : Option (Nat × Nat) := none
+  resolvedHits : Option Nat := none
+  foretellTargets : Option (List Actor) := none
+  apOrder : Option (List Actor) := none
+  sharedBuffs : Option (List Status) := none
+  observedAP : Option Nat := none
   deriving Repr
 
 def charge (book : Book) (u : Fighter) (sk : Skill) (c : Cast) (gauge : Option Gauge) :
@@ -108,7 +114,8 @@ def charge (book : Book) (u : Fighter) (sk : Skill) (c : Cast) (gauge : Option G
     let spent := List.replicate cost (Event.signal c.actor c.actor .gradientSpent)
     return (u,c.pool,some paid,spent)
   | .ap =>
-    let some price := sk.price | throw .invalidCost
+    let price := if sk.program == .cleanDark && sk.price.isNone then c.observedAP else sk.price
+    let some price := price | throw .invalidCost
     let override ← if sk.program == .phantomStars then do
       let some exact := c.exactRank | throw .missingBranch
       let some meter := u.style.meter | throw .missingBranch
@@ -121,14 +128,18 @@ def charge (book : Book) (u : Fighter) (sk : Skill) (c : Cast) (gauge : Option G
     let some v := u.pay (if free then 0 else discounted price cuts) | throw .invalidCost
     return (v,c.pool,gauge,[])
 
+def Program.scielDamage (p : Program) : Bool :=
+  [.doom,.endSlice,.weaver,.harvest,.plentiful,.sealedFate,.searing,.bringer,.sweep,
+    .dance,.delayed,.focus,.grim,.drop,.absorption,.sacrifice].contains p
+
 def Program.damages (p : Program) : Bool :=
-  [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak,
+  p.scielDamage || [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak,
    .unleash,.oldLight,.angels,.endBringer,.blitz,.fromFire,
    .versoCritical,.versoBreak,.quick,.defiant,.cleanseSelf,.lightHolder,.phantomStars,.steeled,
    .omen,.firing,.wave,.finalPath,.shadowMark,.strip,.phantom,.spark,.replayAttack].contains p
 
 def Program.needsContact (p : Program) : Bool :=
-  [.unleash,.angels,.endBringer,.blitz,.fromFire,.spark,.omen,.finalPath,.shadowMark,.shot,.tsunami,.defiant,.versoCritical,.versoBreak,.quick,.phantomStars].contains p
+  p.scielDamage || [.unleash,.angels,.endBringer,.blitz,.fromFire,.spark,.omen,.finalPath,.shadowMark,.shot,.tsunami,.defiant,.versoCritical,.versoBreak,.quick,.phantomStars].contains p
 
 /-- A qualifying contact is necessary for the guarded effect. It never
 proves that an attempted Break succeeded. -/
@@ -184,25 +195,106 @@ def resources (sk : Skill) (c : Cast) : Except Err (List Event × List Event) :=
   if sk.program == .spark || sk.program == .phantom then
     let some stance := c.stanceAfter | throw .missingBranch
     post := post ++ [.effect i i (stanceOp stance) 1]
-  if [.omen,.wave,.firing].contains sk.program then
+  if sk.character == "Sciel" then
     let some (sun,moon) := c.flushed | throw .missingBranch
-    post := post ++ [.effect i i .sun sun,.effect i i .moon moon]
+    let some isSun := c.tags.sunSkill | throw .missingBranch
+    let some isMoon := c.tags.moonSkill | throw .missingBranch
+    if isSun && isMoon then throw .stale
+    let affinity := if isSun || isMoon then some isSun else none
+    post := post ++ [.finishCycle i affinity sun moon]
   return (pre,post)
+
+/-- Validate the host's actually executed hit sequence. An all-enemies
+target selector can be a draw pool rather than a fan-out per hit. -/
+def scielTargets (a : Arena) (team : Team) (sk : Skill) (c : Cast) : Except Err Unit := do
+  let ids := c.hits.map Strike.target
+  if c.hits.any (·.source != c.actor) then throw .invalidActor
+  match sk.program with
+  | .bringer =>
+    if ids.length != 10 || !ids.all (c.targets.contains ·) then throw .invalidTarget
+    let some rolls := c.foretellTargets | throw .missingBranch
+    if rolls.length != (c.hits.filter (·.hit.connected == some true)).length ||
+        !rolls.all (c.targets.contains ·) then throw .stale
+  | .searing =>
+    let [main] := c.targets | throw .invalidTarget
+    let others := ((a.members team.other).erase main).filter fun i =>
+      a.roster[i]?.any (·.has .burning)
+    if ids.head? != some main || !ids.Nodup || ids.length != others.length+1 ||
+        !(ids.drop 1).all (others.contains ·) then throw .invalidTarget
+  | .sweep | .sealedFate =>
+    let some count := c.resolvedHits | throw .missingBranch
+    let maxHits := if sk.program == .sweep then 6 else 7
+    if count < sk.value || count > maxHits || ids.length != count ||
+        !ids.all (c.targets.contains ·) then throw .stale
+  | _ => throw .unverified
+
+/-- The historical End Slice coefficient is per battle, not the target's
+current Foretell count. Final HP damage still comes from the host. -/
+def endSliceRatio (cycle : Cycle) : Nat × Nat := (10*(5+cycle.consumed),5)
+
+def scielFinish (a : Arena) (team : Team) (sk : Skill) (c : Cast)
+    (hits : List Event) : Except Err (List Event) := do
+  let src := c.actor
+  let targets := c.targets
+  let onAll := fun op n => targets.map (fun i => Event.effect src i op n)
+  let connected := c.hits.any (·.hit.connected == some true)
+  match sk.program with
+  | .allSet => return targets.flatMap fun t =>
+      [.effect src t .powerful 3,.effect src t .rush 3,.effect src t .shell 3]
+  | .fortunefury => return onAll .fury 1
+  | .cleanDark =>
+    let [target] := targets | throw .invalidTarget
+    let u ← a.get target
+    let some copy := c.sharedBuffs | throw .missingBranch
+    if !copy.Nodup then throw .stale
+    let mut events := onAll .cleanse 1
+    for tag in copy do
+      if !u.has tag then throw .stale
+      let op ← match tag with
+        | .powerful => pure Op.powerful | .rush => pure .rush
+        | .shell => pure .shell | .regen => pure .regen
+        | _ => throw .missingBranch
+      events := events ++ ((a.members team).erase target).map fun j => .effect src j op 3
+    return events
+  | .sacrifice =>
+    return ((a.members team).erase src).map (fun i => .effect src i .setOne 1) ++ hits
+  | .weaver =>
+    if !connected then return hits
+    let [chosen] := targets | throw .invalidTarget
+    let count := (← a.get chosen).stacks .foretell
+    let spread := ((a.members team.other).erase chosen).map (fun i => Event.effect src i .skillForetell count)
+    return hits ++ spread ++ [.effect src src .play 1]
+  | .delayed | .dance =>
+    let extra := if sk.program == .dance then [Event.effect src src .extendTime 1] else []
+    let reward := if sk.program == .delayed then Reward.delay else .plain
+    let consume := if connected then targets.map (fun i => Event.collect src i none reward) else []
+    return hits ++ consume ++ extra
+  | .plentiful =>
+    if a.harvestPool != 0 then throw .stale
+    if !connected then return hits
+    let some order := c.apOrder | throw .missingBranch
+    return hits ++ [.distribute src order]
+  | _ => return hits
 
 /-- Emit one ordered program. A host-supplied final hit is mandatory for
 each damage slot. A QTE coefficient alone does not determine HP loss. -/
-def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
+def program (book : Book) (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
     Except Err (List Event) := do
   let src := c.actor
   let all := fun op n => c.targets.map fun i => Event.effect src i op n
   let self := fun op n => Event.effect src src op n
   let n := sk.value
+  let ts := talents book (← a.get src)
   let damageSkill := sk.program.damages
   if !damageSkill && !c.hits.isEmpty then throw .stale
   let mut hits := []
   if damageSkill then
-    if c.hits.length != n*c.targets.length then throw .missingBranch
-    for target in c.targets do
+    let special := [Program.searing,.bringer,.sweep,.sealedFate].contains sk.program
+    if special then scielTargets a team sk c
+    else if c.hits.length != n*c.targets.length then throw .missingBranch
+    if sk.program == .doom && c.hits.map (·.hit.actionEffect) != [some 0,some 1,some 2] then
+      throw .missingBranch
+    for target in (if special then [] else c.targets) do
       let group := c.hits.filter (fun h => h.source == src && h.target == target)
       if group.length != n then throw (.missingDamage src target)
       if sk.program == .oldLight && group.map (·.hit.actionEffect) != (List.range n).map some then
@@ -213,8 +305,20 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
         if !indices.Nodup then throw .stale
     let mut seen : List Actor := []
     let mut touched := false
+    let mut rolls := c.foretellTargets.getD []
+    let mut position := 0
+    let mut pending : Option (Actor × Nat) := none
     for h in c.hits do
-      if (sk.program.needsContact || sk.triggerEffect.isSome) && h.hit.connected.isNone then
+      position := position + 1
+      if ts.contains .onFourth then
+        let some frame := h.hit.frame | throw .missingBranch
+        if let some (target,prev) := pending then
+          if frame < prev then throw .stale
+          if prev != frame then
+            hits := .fourth src target prev :: hits
+            pending := none
+        if h.hit.connected == some true && pending.isNone then pending := some (h.target,frame)
+      if (sk.program.needsContact || sk.triggerEffect.isSome || ts.contains .onFourth || ts.contains .sunMax) && h.hit.connected.isNone then
         throw .missingBranch
       if let some k := sk.triggerEffect then
         if h.hit.brokeTarget == some true && !qualifies k h.hit then throw .stale
@@ -232,7 +336,31 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
       if sk.program == .wave then
         seen := h.target :: seen
         if seen.count h.target == n then hits := .effect src h.target .clearForetell 1 :: hits
+      -- Dark Absorption calls ConsumeForetell unconditionally. Only the
+      -- later party heal is gated on the stored HasHit result.
+      if sk.program == .absorption then
+        let reward := if h.hit.connected == some true then Reward.absorb else .plain
+        hits := .collect src h.target none reward :: hits
       if h.hit.connected == some true then
+        if ts.contains .sunMax && c.tags.sunSkill == some true then
+          hits := .effect src h.target .foretell 10 :: hits
+        if [.sweep,.sealedFate].contains sk.program && h.hit.criticalHit.isNone then throw .missingBranch
+        if sk.program == .sweep then
+          hits := .effect src h.target .skillForetell (if h.hit.criticalHit == some true then 2 else 1) :: hits
+        if sk.program == .sealedFate && h.hit.criticalHit == some false then
+          hits := .collect src h.target (some 1) .plain :: hits
+        if sk.program == .doom then
+          let debuff := if position == 1 then Op.powerless else if position == 2 then .defenseless else .slow
+          hits := .effect src h.target debuff 3 :: hits
+        if sk.program == .bringer then
+          let id :: rest := rolls | throw .missingBranch
+          rolls := rest
+          hits := .effect src id .skillForetell 1 :: hits
+        if sk.program == .focus then hits := .effect src h.target .focus 1 :: hits
+        if sk.program == .searing then hits := .effect src h.target .skillForetell 5 :: hits
+        if [.grim,.drop,.sacrifice].contains sk.program then hits := .collect src h.target none .plain :: hits
+        if sk.program == .harvest then hits := .collect src h.target none .harvest :: hits
+        if sk.program == .plentiful then hits := .collect src h.target none .pool :: hits
         if sk.program == .unleash then hits := self .resetCharges 1 :: hits
         if sk.program == .angels then hits := self .addPerfection 1 :: hits
         if sk.program == .fromFire then hits := .checkBurn src h.target :: hits
@@ -240,8 +368,8 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
           hits := .effect src h.target .extendStun 1 :: hits
           touched := true
         if sk.program == .quick && c.overcharge then hits := self .addPerfection 10 :: hits
-        if sk.program == .omen then hits := .effect src h.target .foretell 2 :: hits
-        if sk.program == .finalPath then hits := .effect src h.target .foretell 10 :: hits
+        if sk.program == .omen then hits := .effect src h.target .skillForetell 2 :: hits
+        if sk.program == .finalPath then hits := .effect src h.target .skillForetell 10 :: hits
         if sk.program == .spark then
           hits := .effect src h.target .burn (if c.overcharge then 5 else 3) :: hits
       if [.criticalCharge,.versoCritical].contains sk.program && h.hit.criticalHit.isNone then throw .missingBranch
@@ -260,12 +388,16 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
         if sk.program == .lightningBreak then
           let some bonus := sk.bonus | throw .unverified
           hits := self .addCharge bonus :: hits
+    if let some (target,prev) := pending then hits := .fourth src target prev :: hits
     hits := hits.reverse
   let connected := c.hits.filter (·.hit.connected == some true)
   let onContact := fun op amount =>
     (connected.map Strike.target).eraseDups.map (fun id => Event.effect src id op amount)
   match sk.program with
   | .native => throw .unverified
+  | .allSet | .fortunefury | .cleanDark | .doom | .endSlice | .weaver | .harvest | .plentiful
+  | .sealedFate | .searing | .bringer | .sweep | .dance | .delayed | .focus | .grim | .drop
+  | .absorption | .sacrifice => scielFinish a team sk c hits
   | .unleash | .oldLight => return hits
   | .angels => return hits ++ [self .aureole 1]
   | .endBringer => return hits
@@ -333,7 +465,7 @@ def program (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q : Nat) :
   | .omen | .finalPath | .firing | .spark | .wave => return hits
   | .shadowMark =>
     let some last := c.hits.getLast? | throw .missingBranch
-    if last.hit.connected == some true then return hits ++ all .mark 1 ++ all .foretell 3
+    if last.hit.connected == some true then return hits ++ all .mark 1 ++ all .skillForetell 3
     return hits
   | .strip => return all .clearShields 1 ++ hits
   | .phantom => return hits ++ [self .grantGradient 35]
@@ -407,6 +539,8 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
   if a.pendingAureole then throw .pending
   if !sk.qte && q != 0 then throw .unmatchedPrompt
   let u ← a.get c.actor
+  if sk.character == "Sciel" then
+    if u.style.cycle.isNone then throw .missingBranch
   if sk.character.endsWith "Verso" && !hasMeter u then throw .missingBranch
   if sk.program == .steeled then
     if c.forced != some .release then return ← stage book a sk c u q fuel
@@ -427,7 +561,7 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
     pure ({u with windup := none},c.pool,a.gauge,[])
   else charge book u sk c a.gauge
   let (pre,post) ← resources sk c
-  let effects ← program a u.team sk c q
+  let effects ← program book a u.team sk c q
   let start := a.put c.actor {v with activeSkill := true}
   let healing := [.light,.revitalize,.tree,.recovery,.versoRecovery].contains sk.program
   let castSignals := if sk.cost == .gradient then [Event.signal c.actor c.actor .gradientCast] else []

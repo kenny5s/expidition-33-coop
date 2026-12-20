@@ -18,7 +18,7 @@ def add(keys, trigger, op, amount, scope="owner", limit="always"):
     for key in keys.split():
         if key in RULES:
             raise ValueError("Duplicate rule " + key)
-        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None)
+        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None)
 
 
 add("AutoDeath", "battle", "suicide", 1)
@@ -227,6 +227,140 @@ add("Perfection_BurnOnBaseAtkPerRank", "base", "rankBurn", 2, "target")
 add("Perfection_AttackLifestealOnD", "base", "healAtD", 20)
 
 
+# Foretell passives with a persistent policy or a stack-dependent callback.
+FATE = {
+    "HealOnApply": "healApply", "ApplyBurnEveryXForetell": "burnThird",
+    "ApplyBurnPerSunChargeOnConsume": "burnOnSpend", "MarkOnConsume": "markOnSpend",
+    "DoubleChargeGain": "doubleCharge", "ExtendTwilight": "extend",
+    "ExtendOrIncreaseTwilight": "extendOrPower", "SunSkillsDMG+PerForetell": "stopMoon",
+    "ChangeTwilightAlwaysCrit": "twilightCrit", "TwilightFreeAimDMG+": "twilightAim",
+    "OnTwilightBurnDMG+": "twilightBurn", "DarkConversionOnTwilight": "dark",
+    "DontRemoveMarkOnTwilight": "keepMark", "MoonSkillsAlwaysCritOnMoon": "moonCrit",
+    "ApplyMaxForetellOnSunSkills": "sunMax", "HealEfficiencyPerMoonCharge": "healMoon",
+    "CurseSelfButDMG+": "curse", "TowerFreeAimDMG+": "tower",
+    "OnlyDeathEmpress": "deathEmpress", "OnlyJusticeChariot": "justiceChariot",
+    "OnlyFoolTower": "foolTower", "SunAPIncrease": "extraSunAP",
+    "ConsumeOnBaseAttack": "baseSpend", "FreeAimShotsConsumeForDMG+": "aimSpend",
+    "AttackConsumeToApplyBurn": "burnInstead", "AttackConsumeToApplyBurnMoonCharge": "moonBurn",
+    "AttackConsumeSunCharge": "sunAttack", "AttackConsumeBurnToApplyForetell": "rawSunDebit",
+    "ConsumeChargesOnFreeAim": "aimCharges", "BaseAttackConsumeAllAPOnTwilight": "consumeAP",
+    "ApplyBurnOnHitTakenOnSun": "sunHit", "HealOnTurnStartConsumeMoonCharge": "healTurn",
+}
+FATE = {"Foretell_" + suffix: kind for suffix, kind in FATE.items()}
+FATE.update(TwilightForetellNotConsumed="keepStacks", ChargesBalance="balance", FourthHitForetell="onFourth")
+for key, talent in FATE.items():
+    add(key, "other", "fateRule", 0)
+    RULES[key]["talent"] = talent
+add("Foretell_Justice+AP", "drawJustice", "ap", 1)
+add("Foretell_ChariotPlayTwice", "drawChariot", "play", 1)
+add("Foretell_OnTwilightSwitchApplyMarkAOE", "twilight", "mark", 1, "enemies")
+add("Foretell_ResetCurseOnTwilight", "twilight", "resetCurse", 6)
+add("RandomChargeTurnStart", "turn", "randomCharge", 1)
+
+SCIEL = {
+    "AllSet": ("allSet", 3), "FortunesFury": ("fortunefury", 1), "DarkCleansing": ("cleanDark", 3),
+    "Doom": ("doom", 3), "EndSlice": ("endSlice", 1), "CardWeaver": ("weaver", 1),
+    "Harvest": ("harvest", 1), "PlentifulHarvest": ("plentiful", 2), "SealedFate": ("sealedFate", 5),
+    "SearingBond": ("searing", 1), "ShadowBringer": ("bringer", 10), "SpectralSweep": ("sweep", 2),
+    "TwilightDance": ("dance", 4), "Postponed": ("delayed", 2), "Foretelling2": ("focus", 1),
+    "GrimPrediction": ("grim", 1), "ShadowDrop": ("drop", 1), "DarkAbsorption": ("absorption", 1),
+    "OurSacrifice": ("sacrifice", 1),
+}
+
+
+def verify_foretell(luminas, skills):
+    for table, expected in [(luminas, {
+        "Foretell_HealOnApply_HealPerForetell": "0.05",
+        "Foretell_ApplyBurnPerSunChargeOnConsume_BurnStackPerSunCharge": 2,
+        "Foretell_ApplyBurnEveryXForetell_BurnStackInterval": 3,
+        "Foretell_ConsumeOnBaseAttack_DamageMultiplier": "1.3", "Foretell_Justice+AP_APGain": 1,
+        "Foretell_CurseSelfButDMG+_CurseDuration": 4, "Foretell_FreeAimShotsConsumeForDMG+_DamageMultiplier": 2,
+        "Foretell_SunSkillsDMG+PerForetell_DamageIncreasePerForetell": "0.1",
+        "Foretell_AttackConsumeSunCharges_ForetellAmount": 5, "Foretell_HealEfficiencyPerMoonCharge_HealIncrease": "0.3",
+        "Foretell_ConsumeChargesOnFreeAim_MoonChargeDamageMultiplier": 5,
+        "Foretell_ConsumeChargesOnFreeAim_SunChargeForetellAmount": 5, "Foretell_ResetCurseOnTwilight_CurseDuration": 6,
+        "Foretell_ApplyMaxForetellOnSunSkills_MaxForetell": 10, "Foretell_OnTwilightBurnDMG+_BurnDamageMultiplier": 2,
+        "Foretell_HealOnTurnStartConsumeMoonCharge_HealPercent": "0.2",
+        "Foretell_ApplyBurnOnHitTakenOnSun_BurnStackAmount": 1, "_TwilightDamageIncreaseOnSunSkill": "0.5",
+        "Foretell_ExtendTwilight_TwilightDurationExtend": 1, "Foretell_BaseAttackConsumeAllAPOnTwilight_DamageIncreasePerAP": "0.5",
+        "Foretell_TwilightFreeAimDMG+_TwilightFreeAimDamageMultiplier": 2, "ChargesBalance_DamageMultiplier": 2,
+    }), (skills, {
+        "Generic_MaxForetell": 20, "Sciel_Foretell_TwilightDamageBonusPerCharge": "0.25",
+        "FocusedForetell_BaseForetell": 2, "FocusedForetell_ForetellIfTarfet0": 3,
+        "DarkAbsorption_BaseHeal": "0.3", "DarkAbsorption_HealPercentPerForetell": "0.05",
+        "Harvest_BaseHeal": "0.4", "Harvest_HealPercentPerForetell": "0.05",
+        "SpectralSweep_ForetellPerHit": 1, "SpectralSweep_ForetellPerCrit": 2,
+        "SearingBond_Foretell": 5, "ShadowBringer_BaseForetell": 1, "Postponed_InitiativeReductionPerForetell": 100,
+        "EndSlice_BaseDamage": 10, "EndSlice_DamageIncreasePerForetell": "0.2",
+    })]:
+        for key, amount in expected.items():
+            if table.get(key) != Decimal(amount):
+                raise ValueError("Review Foretell evidence for " + key)
+
+
+def check_sciel(key, package, action):
+    """Pin selected branches, including independent draws and delayed payouts."""
+    steps, expr = action["steps"], action["operands"]
+
+    def require(ok):
+        if not ok:
+            raise ValueError("Review Foretell script for " + key)
+
+    calls = {name for row in steps for name in row[4]}
+    if key not in {"AllSet", "FortunesFury", "DarkCleansing"}:
+        require("DealDamages" in calls)
+    if key in {"DarkAbsorption", "Harvest", "ShadowDrop", "GrimPrediction", "OurSacrifice",
+               "SealedFate", "PlentifulHarvest", "Postponed", "TwilightDance"}:
+        require("ConsumeForetell" in calls)
+    if key == "Doom":
+        for pc, tag in zip((1830, 1971, 2112), ("Powerless", "Defenseless", "Slow"), strict=True):
+            row, = (r for r in steps if r[0] == pc)
+            require(any(ref.endswith("BP_BattleBuff_" + tag) for ref in row[6]))
+        require([expr[str(pc)][2][2][1] for pc in (1393, 1463, 1533)] == [["int", i] for i in range(3)])
+    elif key == "ShadowBringer":
+        require([r[0] for r in steps if "Array_Random" in r[4]] == [780, 1101, 1579])
+        require(expr["1317"] == ["guard", ["local", "CallFunc_DealDamages_HasHit"]] and "ApplyForetell" in calls)
+    elif key == "SealedFate":
+        require(expr["1679"][2][1] == "Not_PreBool" and expr["1679"][2][2][0][-1] == ["field", "IsCriticalHit"]
+                and expr["1730"][2][2] == [["local", "CallFunc_DealDamages_HasHit"], expr["1679"][1]]
+                and expr["1768"] == ["guard", expr["1730"][1]] and expr["1959"][2][2][1] == ["int", 1])
+    elif key == "SpectralSweep":
+        require(expr["2129"][2][-1] == ["field", "IsCriticalHit"] and "ApplyForetell" in calls)
+    elif key == "PlentifulHarvest":
+        require(expr["3697"][2][2] == [["local", "Local_ForetellToConsume"], ["field", "ForetellConsumed"]])
+        require({"Divide_IntInt", "Percent_IntInt", "Array_Shuffle", "GainAP"} <= calls and
+                expr["864"][2][2][0] == expr["1284"][2][2][0] == ["field", "ForetellConsumed"])
+    elif key in {"TwilightDance", "Postponed"}:
+        guard = expr["1790" if key == "TwilightDance" else "1848"][2]
+        require(guard[1] == "BooleanAND" and guard[2][0] == ["field", "HasHitAtLeastOnce"])
+        if key == "TwilightDance":
+            require(expr["2605"][2][2] == [["int", 1]] and "IsInTwilightMode" in calls)
+        else:
+            require("RemoveInitiative" in calls and expr["2285"][2][2][0] == expr["2052"][2][2][-1])
+    elif key == "CardWeaver":
+        helper, = [f for f in package["items"] if f.get("name") == "PropagateForetell"]
+        require({"ApplyForetell", "Force Play Again", "GetAllEnemies"} <= {y for s in helper["steps"] for y in s[4]})
+    elif key == "OurSacrifice":
+        require(expr["740"][2][2][0] == ["decimal", "1.0"] and "NotEqual_ObjectObject" in calls)
+    elif key in {"AllSet", "DarkCleansing"}:
+        require(expr["610" if key == "AllSet" else "2537"][2][1:] == [["name", "TurnDuration"], ["int", 3]])
+    elif key == "FortunesFury":
+        require(any(ref.endswith("BP_Buff_FortunesFuryDMGBuff") for r in steps for ref in r[6]))
+    elif key in {"Harvest", "DarkAbsorption"}:
+        require("RecoverHP" in calls)
+        if key == "DarkAbsorption":
+            require(expr["502"] == ["guard", ["field", "HasHit"]] and
+                    expr["3201"][1:] == [["field", "HasHit"], ["local", "CallFunc_DealDamages_HasHit"]] and
+                    not any(e[0] == "guard" for pc, e in expr.items() if 3147 < int(pc) < 3622) and
+                    expr["887"][2][2][0] == expr["3622"][2][2][1] == ["field", "ForetellToConsume"])
+        else:
+            require(expr["2149"][2][2] == [["local", "Local_ForetellToConsume"], ["field", "ForetellConsumed"]])
+    elif key == "SearingBond":
+        require(sum("ApplyForetell" in r[4] for r in steps) == 2 and "HasBuffOfClass" in calls)
+    elif key == "Foretelling2":
+        require("ApplyForetell" in calls and "GetForetellCountOnCharacter" in calls)
+
+
 def verify_ranks(luminas, skills):
     def require(table, key, expected):
         if table.get(key) != Decimal(str(expected)):
@@ -397,6 +531,7 @@ def verify_adjustments(name, keys, settings):
 
 # Value is percentage, AP amount, or number of final damage inputs per target.
 SKILLS = {
+    **SCIEL,
     "UnleashCharge": ("unleash", 1), "OldLightHolder": ("oldLight", 6),
     "Blitz": ("blitz", 1), "Burden": ("burden", 1), "AngelsEyes": ("angels", 8),
     "EndBringer": ("endBringer", 6), "FromFire": ("fromFire", 3),
@@ -436,6 +571,7 @@ for level, amount in enumerate((3, 5, 7)):
     SKILLS[f"Consumable_Energy_Level{level}"] = ("energy", amount)
 # Six Health/Revive rows have a conflicting raw enemy selector. Withhold them.
 CONFLICTS = {
+    "Foretell_HealSelfOnConsume": "Tooltip says 5% on application, handler uses 2% on consumption",
     "ReviveWithRegen": "Regen duration: tooltip 3 turns vs setting 2",
     "GradientCounterCharge": "Counter gain: tooltip 10 percent vs setting 5 percent",
 }
@@ -642,8 +778,62 @@ def check_verso(key, package, action):
         require("DealDamages" in calls)
 
 
-def check_rank_handlers(raw):
-    """Guard native rank numbers and resurrection eligibility on this build."""
+FATE_HANDLERS = {
+    "BP_LU_FourthHitForetell", "BP_LU_Foretell_GivesAPOnConsumingCharge", "BP_LU_ChargesBalance",
+    "BP_LU_RandomChargeTurnStart", "BP_LU_TwilightForetellNotConsumed",
+    "BP_LU_Foretell_AttackConsumeBurnToApplyForetell", "BP_LU_Foretell_AttackConsumeSunCharges",
+    "BP_LU_Foretell_ApplyMaxForetellOnSunSkills",
+}
+
+
+def check_fate_handler(key, package):
+    scripts = {f["name"]: f for f in package["items"] if f["type"] == "Function"}
+    calls = {c for f in scripts.values() for r in f["steps"] for c in r[4]}
+
+    def require(condition):
+        if not condition:
+            raise ValueError("Review Foretell handler for " + key)
+
+    def expr(name):
+        return scripts[name]["operands"]
+
+    graph = "ExecuteUbergraph_" + key
+    if key == "BP_LU_FourthHitForetell":
+        hit = expr("ProcessDealtRawDamages")
+        require(expr("IfFourthHit")["0"][2] == ["call", "Percent_IntInt", [["field", "HitCounter"], ["int", 4]]])
+        require({"GetFrameCount", "IfFourthHit", "K2_SetTimerForNextTickDelegate"} <= calls)
+        require(hit["299"][2][2][0] == ["field", "PreviousHitFrameCount"] and
+                hit["365"][2][2][0] == ["field", "FirstFrameCount"])
+        require(expr("QueueInstantForetellAndFeedback")["180"][2][2][:2] == [["field", "LastHitTarget"], ["int", 5]])
+        require(expr(graph)["10"] == ["assign", ["field", "HitCounter"], ["int", 0]])
+    elif key == "BP_LU_Foretell_GivesAPOnConsumingCharge":
+        require(expr(graph)["247"][2] == ["call", "Less_IntInt", [
+            ["local", "K2Node_CustomEvent_NewValue"], ["local", "K2Node_CustomEvent_PreviousValue"]]])
+    elif key == "BP_LU_ChargesBalance":
+        require("PreventTwilight" in calls and expr("AreChargesBalanced")["217"][2][1] == "EqualEqual_IntInt")
+    elif key == "BP_LU_RandomChargeTurnStart":
+        op = expr(graph)
+        require(op["621"][2][1] == "TryConsumeCharges" and op["675"][2][1] == "RandomBool")
+        for pc, channel in [("814", "AddMoonCharges"), ("968", "AddSunCharges")]:
+            require(op[pc][2][1] == channel and op[pc][2][2][0] == ["int", 1])
+    elif key == "BP_LU_TwilightForetellNotConsumed":
+        for pc, enabled in [("103", True), ("600", False)]:
+            require(expr(graph)[pc][2] == ["call", "UpdateCanConsumeForetell", [["bool", enabled]]])
+    elif key == "BP_LU_Foretell_AttackConsumeBurnToApplyForetell":
+        op = expr("ProcessDealtRawDamages")
+        require(op["402"][2][2][1] == ["int", 5] and op["549"][2][1] == "AddSunCharges" and
+                op["549"][2][2][0] == ["int", -1])
+    elif key == "BP_LU_Foretell_AttackConsumeSunCharges":
+        require({"ApplyForetell", "TryConsumeCharges"} <= calls)
+    elif key == "BP_LU_Foretell_ApplyMaxForetellOnSunSkills":
+        require(expr("ProcessDealtRawDamages")["382"][2][2][1] == ["int", 1] and
+                {"ApplyForetell", "GetChargeType", "AddDamageModifier"} <= calls)
+    else:
+        raise ValueError("Unreviewed Foretell handler " + key)
+
+
+def check_passive_handlers(raw):
+    """Guard rank, resurrection and Foretell branches on this build."""
     wanted = {
         "BP_LU_Perfection_AlwaysCritOnRankS": ("ProcessDealtDamageCriticalHitChance", "170", 5),
         "BP_LU_Perfection_AttackLifestealOnD": ("ProcessDealtRawDamages", "281", 1),
@@ -654,7 +844,10 @@ def check_rank_handlers(raw):
         for line in stream:
             pkg = json.loads(line)
             key = pkg["path"].rsplit("/", 1)[-1]
-            if key in wanted:
+            if key in FATE_HANDLERS:
+                check_fate_handler(key, pkg)
+                found.add(key)
+            elif key in wanted:
                 name, pc, expected = wanted[key]
                 fn, = [f for f in pkg["items"] if f.get("name") == name]
                 _, op, (left, right) = fn["operands"][pc][2]
@@ -669,13 +862,13 @@ def check_rank_handlers(raw):
                         or expr["222"][2][2][0] != ["local", "CallFunc_GetMaxHP_MaxHP"]):
                     raise ValueError("Review Aureole revival predicate and HP")
                 found.add(key)
-    if missing := (wanted.keys() | {"BP_LU_aureole"}) - found:
-        raise ValueError(f"Missing Perfection handlers: {missing}")
+    if missing := (wanted.keys() | FATE_HANDLERS | {"BP_LU_aureole"}) - found:
+        raise ValueError(f"Missing passive handlers: {missing}")
 
 
 def action_evidence(raw, skills):
     """Read the immediate charge gain and validate reviewed skill branches."""
-    checked = RANK_SKILLS | set(CONTACT_GATES) | {
+    checked = RANK_SKILLS | set(SCIEL) | set(CONTACT_GATES) | {
         "FiringShadow", "DarkWave", "CrulerShield", "PotierBuff", "Tremor", "OldLightHolder", "UnleashCharge",
     }
     scripts = {r["script"]: r["id"] for r in skills if r["id"] in checked}
@@ -695,7 +888,10 @@ def action_evidence(raw, skills):
                 skill = scripts[owner]
                 if skill in observed:
                     raise ValueError("Duplicate source for " + skill)
-                if skill in RANK_SKILLS:
+                if skill in SCIEL:
+                    check_sciel(skill, pkg, script)
+                    observed[skill] = None
+                elif skill in RANK_SKILLS:
                     check_verso(skill, pkg, script)
                     observed[skill] = None
                 else:
@@ -735,6 +931,7 @@ def encode(db, raw):
     skills_balance = {r["setting"]: Decimal(str(r["value"])) for r in settings
                       if r["group"] == "MainCharacterSkills"}
     verify_ranks(luminas, skills_balance)
+    verify_foretell(luminas, skills_balance)
     for key, expected in {"LightHolder_BaseDamage": "0.3", "UnleashCharge_BaseDamage": "1.5",
                           "UnleashCharge_DamageIncreasePerCharge": "0.2", "Generic_DamageIncreaseForEachQTE": "0.1",
                           "UnleashCharge_DamageMultiplierFullCharges": "1.25",
@@ -801,7 +998,7 @@ def encode(db, raw):
                for key, effects in group(rows("weapon_effects", "id, slot"), "id").items()]
     skills = []
     skill_rows = rows("skills", "id")
-    check_rank_handlers(raw)
+    check_passive_handlers(raw)
     bonuses, observed = action_evidence(raw, skill_rows)
     if missing := SKILLS.keys() - index(skill_rows, "id").keys():
         raise ValueError(f"Missing skills: {sorted(missing)}")
@@ -928,6 +1125,8 @@ def export_flow(raw, db, output):
 def model(rule):
     if not rule:
         return "needs host"
+    if rule["op"] == "fateRule":
+        return "foretell"
     if rule["op"] == "rankRule":
         return "perfection"
     return "modifier" if rule["modifiers"] else "callback"
@@ -974,5 +1173,5 @@ if __name__ == "__main__":
     report(data, coverage)
     mods = sum(r["op"] == "modifier" for r in RULES.values())
     ranks = sum(r["op"] == "rankRule" for r in RULES.values())
-    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks} callback, {mods} modifier, {ranks} Perfection "
+    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)} callback, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell "
           f"and {len(SKILLS)} skill programs")
