@@ -28,7 +28,9 @@ The model assumes trusted save verification, password checks outside Lean, authe
 
 ## What the game scan covers
 
-The optional atlas check prints two separate inventories. The asset totals count catalog entries. The deadline totals cover the subset of sequences with identified hit groups. Only the extracted dependency kind, time gap and tick rate go into the generated Lean timing checks. A repeated timing pattern can occur in many attacks. A safe timing calculation assumes the underlying dependency list is complete.
+The [combat model](Combat.md) imports the private catalog, traces branches and delayed callbacks, and projects a subset of skills and passive effects. Run `-Atlas` to generate the per-entry coverage report in `dist/combat-lean/coverage.csv`. Run the default check for synthetic fights that need no game installation.
+
+The deadline totals cover the subset of sequences with identified hit groups. Only the extracted dependency kind, time gap and tick rate go into the generated Lean timing proofs. A repeated timing pattern can occur in many attacks. A safe timing calculation assumes the underlying dependency list is complete.
 
 On Steam build 23765773, 530 of 1,075 sequences contributed 1,777 hit groups and 3,271 dependency edges. At the baseline assumptions, 870 groups fit, 26 need a hold and 881 need review. Review includes unknown consumers and sequence boundaries. The other 545 sequences are outside those checks. No conclusion about their safety follows. Skills, equipment, enemy action handlers and animation tracks in the catalog are not full executable combat models.
 
@@ -48,6 +50,7 @@ The individual commands from the `Formal` folder are
 lake build
 lake env lean -DwarningAsError=true Audit.lean
 lake env lean -DwarningAsError=true --run LobbyDemo.lean
+lake env lean -DwarningAsError=true --run CombatDemo.lean
 lake env lean -DwarningAsError=true --run Oracle.lean .lake/decisions.txt
 dotnet run --project ../NativeCoop.Tests -c Release -- --lean-decisions .lake/decisions.txt
 dotnet run --project ../NativeCoop.Tests -c Release

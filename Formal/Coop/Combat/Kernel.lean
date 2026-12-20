@@ -1,0 +1,207 @@
+import Coop.Presentation
+import Coop.Survival
+import Lean.Data.Json
+
+/-! Pure combat state. HP and AP are integral units supplied by the host.
+Damage has already passed the game's elemental, critical, status and difficulty
+calculations. A missing final value cannot be synthesized from a skill tooltip. -/
+namespace Coop.Combat
+
+open Lean (FromJson)
+abbrev Actor := Nat
+
+inductive Team | expedition | enemy deriving Repr, DecidableEq
+inductive Life | ready | queued | dead deriving Repr, DecidableEq
+inductive Status
+  | shell | powerful | rush | regen | slow | powerless | defenseless | frozen
+  | mark | curse | inverted | stunned | burning | foretell | poison | charm
+  deriving Repr, DecidableEq, FromJson
+
+inductive Mask | agile | balanced | caster | heavy | almighty deriving Repr, DecidableEq
+inductive Stance | none | offensive | defensive | virtuose deriving Repr, DecidableEq
+inductive Stain | earth | fire | ice | lightning | light | dark deriving Repr, DecidableEq
+
+structure Style where
+  mask : Option Mask := none
+  stance : Stance := .none
+  stains : List Stain := []
+  sun : Nat := 0
+  moon : Nat := 0
+  deriving Repr, DecidableEq
+
+inductive Signal
+  | battle | turn | base | strike | critical | skillCritical | appliedMark | aim | counter | kill | death | revived
+  | parry | dodge | perfectDodge | jump | jumpCounter | gradient | breakEnemy
+  | damaged | shieldLost | healingAlly | weakness | weakPoint | item | skip
+  | appliedBurn | appliedShield | appliedShell | appliedRush | appliedPowerful
+  | agile | balanced | caster | heavy | almighty | virtuose | perfectionLoss | upgraded
+  | stainUse | earthUse | lightUse | chargeUse | twilight | sunSkill | moonSkill
+  | rankUp | rankDown | maskChange | stanceChange | lethal | other
+  deriving Repr, DecidableEq, FromJson
+
+inductive Err
+  | invalidActor | invalidTarget | invalidLife | invalidCost | pending | wrongPhase
+  | unknownPassive (id : Nat) | missingDamage (source target : Actor)
+  | missingBranch | stale | unverified | overflow | unmatchedPrompt
+  deriving Repr, DecidableEq
+
+structure Condition where
+  tag : Status
+  stacks : Nat
+  /-- A permanent condition has no expiry. Turns are target-relative. -/
+  remaining : Option Nat
+  deriving Repr, DecidableEq
+
+def age (c : Condition) : Option Condition :=
+  match c.remaining with
+  | none => some c
+  | some 0 | some 1 => none
+  | some (n+2) => some {c with remaining := some (n+1)}
+
+structure Fighter where
+  team : Team
+  hp : Nat
+  maxHP : Nat
+  ap : Nat := 0
+  maxAP : Nat := 9
+  shields : Nat := 0
+  life : Life := .ready
+  activeSkill : Bool := false
+  killer : Option Actor := none
+  style : Style := {}
+  survivor : Bool := false
+  breakFull : Bool := false
+  broken : Bool := false
+  immediateTurn : Bool := false
+  statuses : List Condition := []
+  /-- Passive IDs in host callback order, already deduplicated across sources. -/
+  equipped : List Nat := []
+  spent : List Nat := []
+  thisTurn : List Nat := []
+  deriving Repr, DecidableEq
+
+def Fighter.alive (u : Fighter) : Bool := decide (u.life = .ready ∧ 0 < u.hp)
+
+def Fighter.valid (u : Fighter) : Bool := decide (
+  0 < u.maxHP ∧ u.hp ≤ u.maxHP ∧ u.ap ≤ u.maxAP ∧
+  (u.life = .ready ↔ 0 < u.hp) ∧ (u.life = .queued → u.activeSkill = true) ∧
+  u.style.stains.length ≤ 4 ∧ u.equipped.Nodup ∧ (u.statuses.map Condition.tag).Nodup ∧
+  ∀ c ∈ u.statuses, 0 < c.stacks ∧ c.remaining ≠ some 0)
+
+def Fighter.has (u : Fighter) (s : Status) : Bool := u.statuses.any (·.tag == s)
+
+def Fighter.remove (u : Fighter) (s : Status) :=
+  {u with statuses := u.statuses.filter (·.tag != s)}
+
+/-- The operation is supplied by the host's effect program. Stack addition
+and replacement are distinct. Refreshing sets the supplied duration. -/
+def Fighter.applyStatus (u : Fighter) (c : Condition) (stack : Bool) : Fighter :=
+  if !u.alive || c.stacks == 0 || c.remaining == some 0 then u else
+  let old := (u.statuses.find? (·.tag == c.tag)).map Condition.stacks |>.getD 0
+  let total := if stack then old + c.stacks else c.stacks
+  {u with statuses := {c with stacks := total} :: (u.remove c.tag).statuses}
+
+def Fighter.turnEnd (u : Fighter) : Fighter :=
+  {u with statuses := u.statuses.filterMap age, thisTurn := [], immediateTurn := false}
+
+def Fighter.heal (u : Fighter) (amount : Nat) : Fighter :=
+  if u.alive then {u with hp := min u.maxHP (u.hp + amount)} else u
+
+def Fighter.gain (u : Fighter) (amount : Nat) : Fighter :=
+  if u.alive then {u with ap := min u.maxAP (u.ap + amount)} else u
+
+def Fighter.pay (u : Fighter) (cost : Nat) : Option Fighter :=
+  if u.alive ∧ cost ≤ u.ap then some {u with ap := u.ap - cost} else none
+
+def Fighter.revive (u : Fighter) (amount : Nat) : Option Fighter :=
+  if u.life = .dead ∧ 0 < amount ∧ 0 < u.maxHP then
+    some {u with hp := min u.maxHP amount, life := .ready, activeSkill := false}
+  else none
+
+structure Hit where
+  amount : Nat
+  shieldable : Bool := true
+  shieldsRemoved : Nat := 1
+  deriving Repr, DecidableEq
+
+inductive Impact | ignored | absorbed | hurt | survived | deferred | lethal
+  deriving Repr, DecidableEq
+
+/-- A zero-HP active caster remains pending until turn end. This is the
+standard damage path. Special kill and immunity branches need their own facts. -/
+def damage (u : Fighter) (h : Hit) : Fighter × Impact :=
+  if !u.alive || h.amount == 0 then (u,.ignored)
+  else if h.shieldable ∧ 0 < u.shields ∧ 0 < h.shieldsRemoved then
+    ({u with shields := u.shields - h.shieldsRemoved}, .absorbed)
+  else if h.amount < u.hp then ({u with hp := u.hp - h.amount}, .hurt)
+  else if u.activeSkill then ({u with hp := 0, life := .queued}, .deferred)
+  else if u.survivor then ({u with hp := 1, survivor := false}, .survived)
+  else ({u with hp := 0, life := .dead}, .lethal)
+
+def finish (u : Fighter) : Fighter × Bool :=
+  if u.life = .queued then ({u with activeSkill := false, life := .dead}, true)
+  else ({u with activeSkill := false}, false)
+
+theorem payment {u v : Fighter} {n} (ok : u.pay n = some v) :
+    u.alive = true ∧ v.ap + n = u.ap := by
+  simp [Fighter.pay] at ok
+  obtain ⟨⟨alive,enough⟩,rfl⟩ := ok
+  exact ⟨alive,Nat.sub_add_cancel enough⟩
+
+theorem capped (u : Fighter) (living : u.alive = true) (n) :
+    (u.heal n).hp ≤ u.maxHP ∧ (u.gain n).ap ≤ u.maxAP := by
+  simp [Fighter.heal,Fighter.gain,living]
+  omega
+
+theorem heal_not_revive (u : Fighter) (h : u.life ≠ .ready) (n) : u.heal n = u := by
+  simp [Fighter.heal,Fighter.alive,h]
+
+theorem revive_once {u v : Fighter} {amount} (ok : u.revive amount = some v) (n) :
+    u.life = .dead ∧ v.alive = true ∧ v.revive n = none := by
+  simp [Fighter.revive] at ok
+  obtain ⟨⟨dead,pos,cap⟩,rfl⟩ := ok
+  simp [Fighter.alive,Fighter.revive,dead]
+  omega
+
+theorem absorbed (u : Fighter) (h : Hit) (a : u.alive = true) (positive : 0 < h.amount)
+    (guarded : h.shieldable = true) (shields : 0 < u.shields) (cost : 0 < h.shieldsRemoved) :
+    (damage u h).1.hp = u.hp ∧ (damage u h).1.shields = u.shields - h.shieldsRemoved ∧
+    (damage u h).2 = .absorbed := by
+  simp [damage,a,Nat.ne_of_gt positive,guarded,shields,cost]
+
+theorem active_lethal (u : Fighter) (h : Hit) (a : u.alive = true) (lethal : u.hp ≤ h.amount)
+    (active : u.activeSkill = true) (unshielded : u.shields = 0) :
+    (damage u h).2 = .deferred ∧ (damage u h).1.life = .queued ∧
+    (finish (damage u h).1).2 = true := by
+  have pos := (of_decide_eq_true a).2
+  have nz : h.amount ≠ 0 := by omega
+  simp [damage,a,nz,unshielded,Nat.not_lt.mpr lethal,active,finish]
+
+theorem finish_once (u : Fighter) : (finish (finish u).1).2 = false := by
+  by_cases q : u.life = .queued <;> simp [finish,q]
+
+theorem survivor_used (u : Fighter) (h : Hit) (used : (damage u h).2 = .survived) :
+    (damage u h).1.hp = 1 ∧ (damage u h).1.survivor = false := by
+  unfold damage at *
+  split <;> simp_all
+  split <;> simp_all
+  split <;> simp_all
+  split <;> simp_all
+  split <;> simp_all
+
+theorem damage_safe (u : Fighter) (h : Hit) :
+    (damage u h).1.hp ≤ u.hp ∧ (damage u h).1.shields ≤ u.shields := by
+  unfold damage
+  split
+  · simp
+  · rename_i taken
+    simp [Fighter.alive] at taken
+    split
+    · simp
+    split
+    · simp
+    split
+    · simp
+    split <;> simp <;> omega
+
+end Coop.Combat

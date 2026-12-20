@@ -33,6 +33,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Axiom audit failed.' }
     & lake env lean -DwarningAsError=true --run LobbyDemo.lean
     if ($LASTEXITCODE -ne 0) { throw 'Lobby and combat scenario checks failed.' }
+    & lake env lean -DwarningAsError=true --run CombatDemo.lean
+    if ($LASTEXITCODE -ne 0) { throw 'Combat projection checks failed.' }
     if ($Atlas) {
         $data = Join-Path $root 'dist/combat-atlas'
         & python -I -X utf8 "$root/Tools/CombatAtlas/test_dependencies.py"
@@ -44,6 +46,10 @@ try {
         & lake env lean -DwarningAsError=true .lake/Mined.lean
         if ($LASTEXITCODE -ne 0) { throw 'Mined deadline verification failed.' }
         Write-Output "Lean checked the local deadline plans."
+        & python -I -X utf8 Encode.py $data .lake/Combat.json "$root/dist/combat-lean/coverage.csv" "$root/.local/atlas" .lake/Flow.json
+        if ($LASTEXITCODE -ne 0) { throw 'Could not export the local combat catalog.' }
+        & lake env lean -DwarningAsError=true --run CombatCheck.lean .lake/Combat.json .lake/Flow.json
+        if ($LASTEXITCODE -ne 0) { throw 'Combat catalog checks failed.' }
     }
     if ($ProofsOnly) { return }
 
