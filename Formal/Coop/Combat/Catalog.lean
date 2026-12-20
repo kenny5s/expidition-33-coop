@@ -18,6 +18,9 @@ inductive Program
   | omen | firing | wave | finalPath | shadowMark | strip | phantom | spark
   | allSet | fortunefury | cleanDark | doom | endSlice | weaver | harvest | plentiful
   | sealedFate | searing | bringer | sweep | dance | delayed | focus | grim | drop | absorption | sacrifice
+  | electrify | lightningDance | thunderfall | genesis | trick | mayhem | skyBreak
+  | rage | hell | wildfire | iceGust | immolation | rockSlide | thermal
+  | storm | quake | typhoon
   | unleash | oldLight
   | angels | burden | endBringer | fromFire | blitz
   | versoCritical | versoBreak | quick | defiant | cleanseSelf | leadership | overcharge

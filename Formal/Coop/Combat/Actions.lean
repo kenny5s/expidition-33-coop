@@ -1,4 +1,4 @@
-import Coop.Combat.Catalog
+import Coop.Combat.Lune
 
 /-! Action projections. Host facts include resource mode, ordered targets,
 final per-hit damage, overcharge and character-specific prerequisites.
@@ -133,7 +133,7 @@ def Program.scielDamage (p : Program) : Bool :=
     .dance,.delayed,.focus,.grim,.drop,.absorption,.sacrifice].contains p
 
 def Program.damages (p : Program) : Bool :=
-  p.scielDamage || [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak,
+  p.luneDamage || p.scielDamage || [.shot,.tsunami,.shift,.fire,.damageOnly,.criticalCharge,.lightningBreak,
    .unleash,.oldLight,.angels,.endBringer,.blitz,.fromFire,
    .versoCritical,.versoBreak,.quick,.defiant,.cleanseSelf,.lightHolder,.phantomStars,.steeled,
    .omen,.firing,.wave,.finalPath,.shadowMark,.strip,.phantom,.spark,.replayAttack].contains p
@@ -182,13 +182,23 @@ def resources (sk : Skill) (c : Cast) : Except Err (List Event × List Event) :=
   let mut pre := []
   let mut post := []
   let i := c.actor
-  if sk.evidence.calls.contains "GenerateStainsFromSkill" then
+  if sk.program == .genesis then
+    let some (used,[]) := c.stains | throw .missingBranch
+    if !genesisReady used then throw .invalidCost
+    pre := [.consume i used]
+  else if sk.program == .trick || sk.program == .mayhem then
+    if c.stains != some ([],[]) || c.overcharge then throw .stale
+  else if sk.evidence.calls.contains "GenerateStainsFromSkill" then
     let some (used,made) := c.stains | throw .missingBranch
+    if c.overcharge && used.isEmpty && sk.character == "Lune" then throw .invalidCost
     if !used.isEmpty then
       if !c.overcharge || !sk.evidence.calls.contains "TryConsumeOverchargeStainsFromSkill" then
         throw .stale
       pre := [.consume i used]
     post := made.map (Event.generateStain i ·)
+    if sk.program == .electrify && c.overcharge then post := .generateStain i .light :: post
+    if !used.isEmpty && [.light,.revitalize,.rebirth].contains sk.program then
+      post := post ++ [.signal i i .overchargedHeal]
   if sk.evidence.calls.contains "AddMeterFromSkill" then
     let some mask := c.maskAfter | throw .missingBranch
     post := post ++ [.effect i i (maskOp mask) 1]
@@ -285,6 +295,8 @@ def program (book : Book) (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q :
   let self := fun op n => Event.effect src src op n
   let n := sk.value
   let ts := talents book (← a.get src)
+  if sk.program.luneDamage || sk.program == .storm then
+    return ← luneProgram a sk src c.targets c.hits q c.overcharge
   let damageSkill := sk.program.damages
   if !damageSkill && !c.hits.isEmpty then throw .stale
   let mut hits := []
@@ -394,7 +406,9 @@ def program (book : Book) (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q :
   let onContact := fun op amount =>
     (connected.map Strike.target).eraseDups.map (fun id => Event.effect src id op amount)
   match sk.program with
-  | .native => throw .unverified
+  | .native | .electrify | .lightningDance | .thunderfall | .genesis | .trick | .mayhem | .skyBreak
+  | .rage | .hell | .wildfire | .iceGust | .immolation | .rockSlide | .thermal
+  | .storm | .quake | .typhoon => throw .unverified
   | .allSet | .fortunefury | .cleanDark | .doom | .endSlice | .weaver | .harvest | .plentiful
   | .sealedFate | .searing | .bringer | .sweep | .dance | .delayed | .focus | .grim | .drop
   | .absorption | .sacrifice => scielFinish a team sk c hits
@@ -536,9 +550,10 @@ theorem no_early_release (u : Fighter) (c : Cast) (h : u.windup ≠ some .ready)
 def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
     Except Err (Arena × Pool) := do
   if sk.conflict || sk.program == .native then throw .unverified
-  if a.pendingAureole then throw .pending
+  if a.pendingAureole || a.fields.any (·.pending > 0) then throw .pending
   if !sk.qte && q != 0 then throw .unmatchedPrompt
   let u ← a.get c.actor
+  if a.fields.any (fun f => f.holder == c.actor && f.kind == .rage) then throw .wrongPhase
   if sk.character == "Sciel" then
     if u.style.cycle.isNone then throw .missingBranch
   if sk.character.endsWith "Verso" && !hasMeter u then throw .missingBranch
@@ -562,6 +577,8 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
   else charge book u sk c a.gauge
   let (pre,post) ← resources sk c
   let effects ← program book a u.team sk c q
+  let v := if sk.character == "Lune" then
+    {v with style.history := v.style.history.play c.overcharge (sk.program == .mayhem)} else v
   let start := a.put c.actor {v with activeSkill := true}
   let healing := [.light,.revitalize,.tree,.recovery,.versoRecovery].contains sk.program
   let castSignals := if sk.cost == .gradient then [Event.signal c.actor c.actor .gradientCast] else []

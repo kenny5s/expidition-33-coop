@@ -48,7 +48,7 @@ def sizes (c : Catalog) : IO Unit := do
   IO.println s!"Lean checked {c.build}, {c.enemies.size} enemies, {damage.size} handlers with damage calls."
   let modeled := (links.filter (fun slot => (book[slot.2]?.join).isSome)).size
   let pictos := (c.pictos.filter fun p => p.passive.any (fun i => (book[i]?.join).isSome)).size
-  ensure (modeled == 239 && pictos == 128) "modeled equipment links"
+  ensure (modeled == 255 && pictos == 128) "modeled equipment links"
   IO.println s!"Mapped {modeled}/{links.size} weapon slots and {pictos}/{c.pictos.size} Pictos to modeled rules."
 
 def hero : Fighter := {team := .expedition,hp := 10,maxHP := 100,ap := 9}
@@ -72,6 +72,7 @@ def witness (book : Book) (i : Nat) (key : String) (m : Modifier) : IO Unit := d
     | _ => .none
   let stains : List Stain := if m.gate == .fullStains then [.fire,.ice,.light,.earth] else
     match m.units with
+    | .darkAttack => [.dark]
     | .fire => [.fire] | .earth => [.earth] | .ice => [.ice]
     | .lightning => [.lightning] | .light => [.light] | _ => []
   let mode := match m.gate with
@@ -85,7 +86,8 @@ def witness (book : Book) (i : Nat) (key : String) (m : Modifier) : IO Unit := d
               support := some true,sunSkill := some true}}
   let u := {hero with
     equipped := [i],hp := if m.gate == .fullHP then 100 else 5,
-    style := {mask := some mask,stance,stains,sun := 1,moon := 1},shields := 1,
+    style := {mask := some mask,stance,stains,sun := 1,moon := 1,
+              history := if m.units == .boostedStreak then ⟨0,1,true⟩ else ⟨1,0,true⟩},shields := 1,
     statuses := [⟨m.status.getD .shell,1,none⟩]}
   let v := {enemy with statuses := [⟨m.status.getD (if m.units == .foretell then .foretell else .burning),1,none⟩]}
   let ds ← expect (adjustments book m.axis u v ctx)
@@ -305,7 +307,10 @@ def rules (c : Catalog) : IO Unit := do
     let a := scene.put 0 (if r.trigger == .death then {actor with hp := 0,life := .dead} else actor)
     let target := if r.scope == .target && [.healingAlly,.appliedShield,.appliedShell,.appliedRush,
       .appliedPowerful].contains r.trigger then 1 else 2
-    let b ← expect (resolve book 80 {a with chargeDraws := [(0,true)],blasts := [⟨0,2,{amount := 1}⟩]} [.signal 0 target r.trigger])
+    let inputs := {a with
+        chargeDraws := [(0,true)],blasts := [⟨0,2,{amount := 1}⟩],
+        draws := [(0,.ice),(0,.earth)],stainTargets := [(0,r.op,if r.op == .rushDraw then 1 else 2)]}
+    let b ← expect (resolve book 80 inputs [.signal 0 target r.trigger])
     ensure (b.trace.any fun e => match e with
       | .effect _ _ op n => op == r.op && n == r.amount
       | _ => false) p.key
@@ -350,7 +355,7 @@ def rules (c : Catalog) : IO Unit := do
   let charged ← expect (resolve book 60 (scene.put 0 {hero with ap := 0,equipped := [moon,bonus]})
     [.signal 0 2 .base,.spendCharge 0 false])
   ensure (charged.roster[0]?.any fun u => u.style.moon == 0 && u.ap == 1) "moon charge"
-  ensure (count == 187 && modifiers == 113 && ranks == 24 && fates == 35) "passive programs"
+  ensure (count == 199 && modifiers == 119 && ranks == 24 && fates == 35) "passive programs"
   IO.println s!"Lean exercised {count} callbacks, {modifiers} modifiers, {ranks} Perfection and {fates} Foretell rules across {c.passives.size} passives and rejected every opaque passive."
 
 def modifierChains (c : Catalog) : IO Unit := do
@@ -818,6 +823,240 @@ def scielBranches (cat : Catalog) (a b : Arena) (sk : Skill) (cast : Cast) : IO 
       !(← expect (neutral.get 2)).has .foretell) sk.key
   | _ => pure ()
 
+def stainChains (c : Catalog) : IO Unit := do
+  let book := c.book
+  let id := fun k => lookup c.passives (·.key == k)
+  let ring ← ["Stains_LightningOnFire","Stains_EarthOnLightning","Stains_IceOnEarth",
+    "Stains_FireOnIce"].mapM id
+  let spend ← id "Stains_APOnConsumption"
+  let start := scene.put 0 {hero with equipped := spend :: ring,ap := 0}
+  let proc := [Event.generateStain 0 .fire]
+  let run := resolve book 150
+  ensure ((run start proc).toOption.isNone &&
+    (run {start with flushes := [(0,.ice,1)]} proc).toOption.isNone &&
+    (run {start with flushes := [(0,.fire,4)]} proc).toOption.isNone) "fifth stain needs matching slot"
+  let b ← expect (run {start with flushes := [(0,.fire,0)]} proc)
+  let v ← expect (b.get 0)
+  ensure (v.ap == 0 && v.style.stains == [.lightning,.earth,.ice,.fire] &&
+    v.thisTurn.length == 4 && b.flushes.isEmpty) "finite generation chain and eviction without spending"
+  let d ← expect (run b [.consume 0 v.style.stains,.generateStain 0 .fire])
+  ensure (d.roster[0]?.any (fun u => u.ap == 1 && u.style.stains == [.fire])) "one proc per turn"
+  let aim ← id "Stains_RandomGeneration"
+  let attack ← id "Stains_RandomGenerationOnAttack"
+  let empty ← id "Stains_TurnStart+StainsIfNoStain"
+  let draw := scene.put 0 {hero with equipped := [aim,attack,empty]}
+  let shot := [Event.signal 0 2 .aim]
+  ensure ((run draw shot).toOption.isNone && (run {draw with draws := [(0,.dark)]} shot).toOption.isNone &&
+    (run {draw with draws := [(1,.ice)]} shot).toOption.isNone) "invalid random stain evidence"
+  let random ← expect (run {draw with draws := [(0,.ice),(0,.lightning),(0,.earth)]}
+    (shot ++ [.signal 0 0 .turn,.signal 0 2 .base]))
+  ensure (random.draws.isEmpty && random.roster[0]?.any (·.style.stains == [.ice,.lightning,.earth]))
+    "turn-start guard and exact draws"
+  let fire ← id "Stains_FireAppliesBurn"
+  let rush ← id "Stains_LightningAppliesRush"
+  let slow ← id "Stains_IceAppliesSlow"
+  let queue := [Stain.fire,.light,.fire,.lightning]
+  let pay := scene.put 0 {hero with style.stains := queue,equipped := [fire,slow,rush]}
+  let es := [Event.consume 0 queue]
+  let targets := [(0,Op.slowDraw,2),(0,.rushDraw,1),(0,.burnDraw,2)]
+  let settled ← expect (run {pay with stainTargets := targets} es)
+  ensure (settled.stainTargets.isEmpty && settled.roster[2]?.any (fun u => u.has .slow && u.stacks .burning == 2) &&
+    settled.roster[1]?.any (·.has .rush) && (run pay es).toOption.isNone &&
+    (run {pay with stainTargets := targets.reverse} es).toOption.isNone) "grouped fire stacks and random recipients"
+  let ice ← id "Stains_Ice+IfSelfFrozen"
+  let heal ← id "Stains_HealEfficiencyIceStains"
+  let crit ← id "Stains_IncreaseCritChancePerFireStain"
+  let chilled := scene.put 0 {hero with ap := 0,equipped := [ice,heal,crit]}
+  let boosted ← expect (run chilled [.status 2 0 ⟨.frozen,1,some 2⟩ false,.effect 0 1 .heal 10])
+  let owner ← expect (boosted.get 0)
+  ensure (owner.ap == 3 && owner.style.stains == [.ice,.ice] && boosted.roster[1]?.any (·.hp == 26) &&
+    (← expect (adjustments book .criticalChance owner enemy {mode := .skill})) == [60])
+    "Ice boosts outgoing healing and crit chance"
+  let each ← id "SimonimOvercharge"
+  let snap ← expect (run (scene.put 0 {hero with equipped := [each],style.stains := elements})
+    [.signal 0 0 .turn,.consume 0 elements])
+  let prior ← expect (snap.get 0)
+  let again ← expect (run snap [.signal 0 0 .turn])
+  ensure ((← expect (adjustments book .dealt prior enemy {mode := .skill})) == [100] &&
+    (← expect (adjustments book .dealt (← expect (again.get 0)) enemy {mode := .skill})).isEmpty)
+    "four-element snapshot"
+  let dark ← id "Stains_ConsumeDarkStainsOnAttackDMG+"
+  let base := {hero with equipped := [dark],style.stains := [.dark,.earth]}
+  let debit ← expect (run (scene.put 0 base) [.signal 0 2 .base])
+  ensure ((← expect (adjustments book .dealt base enemy {mode := .base})) == [200] &&
+    debit.roster[0]?.any (·.style.stains == [.earth])) "dark debit"
+  let over ← id "Stains_OverchargeDMG+"
+  let plain ← id "NoOverchargeSkillBuff"
+  let streak := (List.range 7).foldl (fun (h : StainHistory) _ => h.play true false) {}
+  let striker := {hero with equipped := [over,plain],style.history := streak}
+  let reset := {striker with style.history := streak.play false false}
+  let mayhem := {reset with style.history := reset.style.history.play false true}
+  let adjust := fun u => expect (adjustments book .dealt u enemy {mode := .skill})
+  ensure ((← adjust striker) == [100] && (← adjust reset) == [20] && (← adjust mayhem).isEmpty)
+    "overcharge cap, reset and Mayhem exception"
+  IO.println "Stain overflow, chained passives, recipient draws and turn snapshots passed."
+
+def spellChecks (book : Book) (sk : Skill) (a b : Arena) (cast : Cast) : IO Unit := do
+  let run := resolve book 150
+  let strikes : List Strike := [⟨0,2,{amount := 1,connected := some true,stormProc := some false}⟩]
+  let tick := fun n => Event.pulse 0 n .start strikes
+  let boostedStart := a.put 0 {hero with style.stains := [.light]}
+  let boostedCast := {cast with overcharge := true,stains := some ([.light],[])}
+  let (boosted,_) ← expect (project book boostedStart sk boostedCast 1 180)
+  ensure ((run b [.pulse 0 0 .start []]).toOption.isNone &&
+    (run b [.pulse 0 1 .start strikes]).toOption.isNone) "missing strike or wrong serial"
+  let killed ← expect (run b [.hit ⟨2,0,{amount := 999,reason := some 1}⟩])
+  ensure (killed.fields.isEmpty) "caster death removes spells"
+  match sk.program with
+  | .storm =>
+    let hit := fun proc => Event.hit ⟨0,2,{amount := 1,connected := some true,stormProc := proc}⟩
+    let react := Event.pulse 0 0 .reaction strikes
+    let twice := Event.pulse 0 0 .finish (strikes ++ strikes)
+    ensure ((run b [react]).toOption.isNone && (run b [hit none]).toOption.isNone &&
+      (run b [tick 0]).toOption.isNone && (run b [twice]).toOption.isNone) "storm callback evidence"
+    let waiting ← expect (run b [hit (some true)])
+    ensure (outcome waiting == .wait && (run waiting [.pulse 0 0 .finish strikes]).toOption.isNone &&
+      (project book waiting sk cast 1 180 matches .error .pending))
+      "delayed storm response"
+    let answered ← expect (run waiting [react])
+    ensure (answered.fields.head?.any (fun f => f.remaining == some 3 && f.pending == 0) &&
+      (run answered [react]).toOption.isNone && (run answered [.pulse 0 1 .reaction strikes]).toOption.isNone)
+      "exactly one response without aging the buff"
+    let done ← expect (run answered ([1,2,3].map fun n => .pulse 0 n .finish strikes))
+    let charged ← expect (run boosted [twice])
+    ensure (done.fields.isEmpty && done.roster[2]?.any (·.hp == 95) &&
+      charged.roster[2]?.any (·.hp == 98)) "three turns and enhanced double strike"
+  | .rage =>
+    let again ← expect (run b [tick 0,tick 1])
+    ensure ((project book again sk cast 1 100).toOption.isNone &&
+      (run again [.hit ⟨2,0,{amount := 1}⟩]).toOption.isNone) "forced rage continuation and damage reason"
+    let unhurt ← expect (run again [.hit ⟨2,0,{amount := 1,reason := some 2}⟩])
+    let stopped ← expect (run unhurt [.hit ⟨2,0,{amount := 1,reason := some 1}⟩])
+    ensure (!unhurt.fields.isEmpty && stopped.fields.isEmpty && stopped.roster[0]?.any (·.has .stunned) &&
+      (run stopped [tick 2]).toOption.isNone) "Fire Rage single interruption"
+  | .typhoon | .quake =>
+    let done ← expect (run b [tick 0,tick 1,tick 2])
+    let extended ← expect (run boosted [tick 0,tick 1,tick 2,tick 3,tick 4])
+    ensure (done.fields.isEmpty && extended.fields.isEmpty && (run done [tick 3]).toOption.isNone &&
+      (run b [tick 0,tick 0]).toOption.isNone) "pulse expiry and replay"
+    if sk.program == .typhoon then
+      ensure (done.roster[1]?.any (·.hp == 90) && extended.roster[1]?.any (·.hp == 100)) "tide heals"
+    else
+      ensure ((← expect (quakeBreakPercent b 2)) == 150 &&
+        (← expect (quakeBreakPercent done 2)) == 100) "Terraquake exposure"
+  | _ => throw <| IO.userError sk.key
+
+def luneBranches (c : Catalog) (sk : Skill) (a b : Arena) (cast : Cast) : IO Unit := do
+  let run := fun start data q => (project c.book start sk data q 300).map Prod.fst
+  let replay := fun start data q => expect (run start data q)
+  let p := sk.program
+  let foe ← expect (b.get 2)
+  let ready := fun xs => a.put 0 {hero with style.stains := xs}
+  let strike := fun n => (⟨0,2,{
+    amount := 5,actionEffect := some n,connected := some true,criticalHit := some false,brokeTarget := some false}⟩ : Strike)
+  if p.luneDamage || p == .storm then
+    ensure ((run a {cast with stains := none} 2).toOption.isNone) "missing stain input"
+  if p.luneDamage then
+    let unknown := cast.hits.map (fun h => {h with hit.connected := none})
+    ensure ((run a {cast with hits := unknown} (if p.backfire then 2 else 0)).toOption.isNone)
+      "missing Lune contact"
+  match p with
+  | .light =>
+    let extra ← lookup c.passives (·.key == "InstantReplayOnOverchargedHealSkills")
+    let payer := a.put 0 {hero with equipped := [extra],style.stains := [.ice]}
+    let paid ← replay payer {cast with overcharge := true,stains := some ([.ice],[])} 1
+    ensure (paid.roster[0]?.any (fun u => u.immediateTurn && u.ap == 9) &&
+      (run payer {cast with overcharge := true} 1).toOption.isNone) "free heal needs a real debit"
+  | .electrify | .thunderfall | .lightningDance =>
+    let crit := {(strike 0) with hit.criticalHit := some true}
+    let boosted := [crit,crit] ++ cast.hits.drop 1
+    let pair ← replay a {cast with hits := boosted} 0
+    ensure (pair.roster[2]?.any (·.hp == 95-5*sk.value) &&
+      (run a {cast with hits := crit :: cast.hits.drop 1} 0).toOption.isNone &&
+      (run a {cast with hits := crit :: boosted} 0).toOption.isNone &&
+      (run a {cast with hits := {(strike 0) with hit.criticalHit := none} :: cast.hits.drop 1} 0).toOption.isNone)
+      "one bonus per primary critical"
+    if p == .thunderfall then
+      let three := {a with roster := #[hero,hero,enemy,enemy,enemy]}
+      for q in [0,1,2] do
+        let chain := (List.range (thunderCount q)).map fun j => {(strike j) with target := 2+j%3}
+        let combo := {cast with targets := [2,3,4],hits := chain}
+        let _ ← replay three combo q
+        ensure ((run three {combo with hits := chain.dropLast} q).toOption.isNone) "QTE attack count"
+      ensure ((run three {cast with targets := [2,3,4]} 0).toOption.isNone)
+        "Thunderfall excludes previous target while three live"
+    if p == .electrify then
+      let charged ← replay (ready [.light]) {cast with stains := some ([.light],[]),overcharge := true} 0
+      ensure (charged.roster[0]?.any (fun u => u.style.stains == [.light] && u.style.history.boosted == 1))
+        "Electrify extra Light"
+  | .genesis =>
+    let wild := [Stain.earth,.fire,.light,.light]
+    let valid := {cast with stains := some (wild,[])}
+    let result ← replay (ready wild) valid 1
+    let invalid := [Stain.earth,.fire,.fire,.light]
+    let two := {a with roster := #[{hero with style.stains := wild},hero,enemy,enemy]}
+    let fan := cast.hits.flatMap (fun h => [h,{h with target := 3}])
+    let both := {valid with hits := fan,targets := [2,3]}
+    let _ ← replay two both 1
+    let mixed := fan.map (fun h => if h.target == 3 then {h with hit.stainElement := some .earth} else h)
+    ensure (result.roster[0]?.any (·.style.stains.isEmpty) &&
+      (run two {both with hits := mixed} 1).toOption.isNone &&
+      (run (ready invalid) {cast with stains := some (invalid,[])} 1).toOption.isNone)
+      "one Light per missing element and one roll per wave"
+  | .trick =>
+    let noFire := cast.hits.map (fun h =>
+      if h.hit.stainElement == some .fire then {h with hit.criticalHit := some false} else h)
+    let partialResult ← replay a {cast with hits := noFire} 1
+    let repeated := cast.hits.map (fun h => {h with hit.stainElement := some .ice})
+    ensure (b.roster[0]?.any (·.style.stains == elements) &&
+      partialResult.roster[0]?.any (·.style.stains == [.ice,.lightning,.earth]) &&
+      (run a {cast with hits := repeated} 1).toOption.isNone) "one stain per critical element"
+  | .mayhem =>
+    let xs := [Stain.fire,.ice,.earth,.fire]
+    let stack := xs.reverse.zipIdx.map (fun (s,j) => {(strike j) with
+      hit.stainElement := some s,hit.brokeTarget := some (j == 3)})
+    let ok ← replay (ready xs) {cast with hits := stack} 1
+    let premature := stack.map (fun h => {h with hit.brokeTarget := some true})
+    ensure (ok.roster[2]?.any (·.broken) && ok.roster[0]?.any (·.style.stains.isEmpty) &&
+      (run (ready xs) {cast with hits := premature} 1).toOption.isNone &&
+      (run a {cast with hits := [{(strike 0) with hit.stainElement := some .fire,hit.brokeTarget := some true}]} 1).toOption.isNone &&
+      (run (ready []) cast 1).toOption.isNone && (run (ready [.dark]) cast 1).toOption.isNone)
+      "last-slot consumption and four-stain Break"
+  | .skyBreak =>
+    let meteor := fun s => {cast with hits := [{(strike 0) with hit.stainElement := some s}]}
+    let tie := ready [.fire,.ice]
+    ensure ((run tie (meteor .ice) 1).toOption.isSome && (run tie (meteor .fire) 1).toOption.isSome &&
+      (run (ready [.fire,.ice,.ice]) (meteor .fire) 1).toOption.isNone &&
+      (run (ready []) (meteor .earth) 1).toOption.isNone) "dominant stain and tie"
+  | .hell | .wildfire =>
+    let recoil := {(strike 0) with target := 0}
+    let failed ← replay a {cast with hits := [recoil]} 1
+    let first := cast.hits.take 1
+    let misses := cast.hits.map fun h => {h with hit.amount := 0,hit.connected := some false,hit.criticalHit := some false}
+    let safe ← replay a {cast with hits := misses} 2
+    ensure (failed.roster[0]?.any (·.hp == 5) && failed.roster[2]? == some enemy &&
+      foe.stacks .burning == (if p == .hell then 10 else 3) && safe.roster[2]? == some enemy &&
+      (run a cast 0).toOption.isNone && (run a {cast with hits := first} 3).toOption.isNone)
+      "self-hit and enemy branches are exclusive"
+  | .immolation =>
+    let marked ← replay (a.put 2 {enemy with statuses := [⟨.mark,1,none⟩]}) cast 1
+    ensure (foe.stacks .burning == 3 && marked.roster[2]?.any (·.stacks .burning == 5)) "Mark bonus"
+  | .iceGust => ensure (foe.statuses.any (fun s => s.tag == .slow && s.remaining == some 3)) sk.key
+  | .rockSlide =>
+    let early := [{(strike 0) with hit.brokeTarget := some true},strike 1]
+    let late := [strike 0,{(strike 1) with hit.brokeTarget := some true}]
+    let last ← replay a {cast with hits := late} 1
+    ensure (last.roster[2]?.any (·.broken) && (run a {cast with hits := early} 1).toOption.isNone)
+      "Rock Slide last hit only"
+  | .thermal =>
+    let hot := (a.put 0 {hero with ap := 2,style.stains := [.ice]}).put 2 {enemy with statuses := [⟨.burning,1,none⟩]}
+    let paid ← replay hot {cast with overcharge := true,stains := some ([.ice],[])} 1
+    let missed := cast.hits.map fun h => {h with hit.amount := 0,hit.connected := some false,hit.criticalHit := some false}
+    let cold ← replay hot {cast with hits := missed} 1
+    ensure (paid.roster[0]?.any (fun u => u.ap == 4 && u.immediateTurn) &&
+      cold.roster[0]?.any (fun u => u.ap == 0 && !u.immediateTurn)) "one thermal payout per action"
+  | _ => pure ()
+
 def skills (c : Catalog) : IO Unit := do
   let book := c.book
   let mut count := 0
@@ -833,6 +1072,8 @@ def skills (c : Catalog) : IO Unit := do
       a.put 1 {hero with statuses := [⟨.poison,1,some 2⟩,⟨.shell,1,some 1⟩]} else a
     let ranked := sk.character.endsWith "Verso"
     let a := a.put 0 (if ranked then verso 10 else if sk.character == "Sciel" then sciel else {hero with style.chargeCap := some 10})
+    let a := if sk.program == .genesis then a.put 0 {hero with style.stains := elements}
+      else if sk.program == .mayhem then a.put 0 {hero with style.stains := [.fire]} else a
     let targets := match sk.target with
       | .unspecified => [0]
       | .allies => [0,1]
@@ -841,7 +1082,8 @@ def skills (c : Catalog) : IO Unit := do
       | _ => [1]
     let hits : List Strike := if sk.program.damages then
       (List.range sk.value).map fun j =>
-        ⟨0,2,{amount := 5,connected := some true,criticalHit := some true,
+        ⟨0,2,{amount := 5,connected := some true,criticalHit := some (!sk.program.lightningChain),
+              stainElement := if sk.program == .trick then elements[j]? else some .fire,
               gain := if ranked then some ⟨.skill,0⟩ else none,
               actionEffect := some j,brokeTarget := some (sk.program == .lightningBreak)}⟩
       else []
@@ -850,13 +1092,16 @@ def skills (c : Catalog) : IO Unit := do
        transfers := if sk.program == .burden then some [(1,⟨.poison,1,some 2⟩)] else none,
        tags := {sunSkill := some true,moonSkill := some false},resolvedHits := some sk.value,observedAP := some 0,
        apOrder := some [0,1],sharedBuffs := some [],foretellTargets := some (List.replicate sk.value 2),
-       exactRank := some .s,maskAfter := some .agile,stanceAfter := some .defensive,stains := some ([],[]),flushed := some (0,0)}
+       exactRank := some .s,maskAfter := some .agile,stanceAfter := some .defensive,
+       stains := some ((if sk.program == .genesis then elements else []),[]),flushed := some (0,0)}
     let (a,cast) ← if sk.program == .steeled then do
       let (paid,_) ← expect (project book a sk {cast with forced := some .prepare,hits := []} 0 100)
       let armed ← expect (resolve book 40 paid [.signal 0 0 .turn])
       pure (armed,{cast with forced := some .release})
     else pure (a,cast)
-    let projected := project book a sk cast (if sk.qte then 1 else 0) 160
+    let successes := if sk.program.backfire then 2 else if sk.program == .thunderfall then 0
+      else if sk.qte then 1 else 0
+    let projected := project book a sk cast successes 160
     if let .error e := projected then throw <| IO.userError s!"{sk.key}: {repr e}"
     let (b,pool) ← expect projected
     let u ← expect (b.get 0)
@@ -865,6 +1110,8 @@ def skills (c : Catalog) : IO Unit := do
     ensure (b.valid && !u.activeSkill) sk.key
     try
       skillBranches book a b sk cast
+      if sk.character == "Lune" then luneBranches c sk a b cast
+      if [.typhoon,.quake,.storm,.rage].contains sk.program then spellChecks book sk a b cast
       if ranked then versoBranches book a b sk cast
       if sk.character == "Sciel" then scielBranches c a b sk cast
     catch e => throw <| IO.userError s!"{sk.key}: {e}"
@@ -874,7 +1121,8 @@ def skills (c : Catalog) : IO Unit := do
       | .ap => pool == cast.pool && ([.shift,.mezzo,.partyAP,.overcharge].contains sk.program || u.ap + cost == 9)) sk.key
     if sk.program == .light then
       ensure (v.hp == 45) "Healing Light QTE"
-      let (free,_) ← expect (project book a sk {cast with overcharge := true} 4 100)
+      let payer := a.put 0 {hero with style.stains := [.ice]}
+      let (free,_) ← expect (project book payer sk {cast with overcharge := true,stains := some ([.ice],[])} 4 100)
       ensure (free.roster[0]?.any (·.ap == 9) && free.roster[1]?.any (·.hp == 60)) "overcharge"
     if sk.program == .rebirth then ensure (v.alive && v.hp == 40) "Rebirth QTE"
     if sk.program == .phoenix then ensure (v.alive && v.hp == 60) "Phoenix Flame QTE"
@@ -911,7 +1159,9 @@ def skills (c : Catalog) : IO Unit := do
   ensure (gustave.size == 22 && gustave.all (·.program != .native)) "Gustave skill coverage"
   let scielSkills := c.skills.filter (·.character == "Sciel")
   ensure (scielSkills.size == 26 && scielSkills.all (·.program != .native)) "Sciel skill coverage"
-  ensure (count == 92) "skill programs"
+  let lune := c.skills.filter (·.character == "Lune")
+  ensure (lune.size == 25 && lune.all (·.program != .native)) "Lune skill coverage"
+  ensure (count == 109) "skill programs"
   IO.println s!"Lean exercised {count}/{c.skills.size} skill and item programs and rejected every opaque skill."
 
 /-- Exercise the entire path from a controller's report through a real
@@ -1084,6 +1334,7 @@ def main (args : List String) : IO Unit := do
   let c : Catalog ← IO.ofExcept (Lean.fromJson? json)
   Check.sizes c
   Check.rules c
+  Check.stainChains c
   Check.scielChains c
   Check.rankChains c
   Check.modifierChains c

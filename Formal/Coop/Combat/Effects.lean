@@ -32,6 +32,9 @@ inductive Reward
   deriving Repr, DecidableEq
 
 inductive Event
+  | bindField (src holder : Actor) (kind : Spell) (enhanced : Bool)
+  | pulse (id serial : Nat) (moment : Moment) (hits : List Strike)
+  | tideHeal (source : Actor)
   | phase (actor : Actor) (enter : Option Nat) (limit : Nat)
   | draw (actor : Actor) (card : Card)
   | distribute (src : Actor) (order : List Actor)
@@ -50,6 +53,9 @@ inductive Event
   | signal (owner target : Actor) (sig : Signal)
   | callback (owner target : Actor) (sig : Signal) (id : Nat)
   | effect (owner target : Actor) (op : Op) (amount : Nat)
+  | spendLast (actor : Actor) (stain : Stain)
+  | finishThermal (actor : Actor)
+  | thunderTarget (src target : Actor) (previous : Option Actor)
   | generateStain (actor : Actor) (stain : Stain)
   | consume (actor : Actor) (stains : List Stain)
   | spendCharge (actor : Actor) (sun : Bool)
@@ -59,6 +65,12 @@ inductive Event
 
 structure Arena where
   roster : Array Fighter
+  fields : List FieldEffect := []
+  nextField : Nat := 0
+  /-- Host observations in callback order. Flush indices are zero-based. -/
+  flushes : List (Actor × Stain × Nat) := []
+  draws : List (Actor × Stain) := []
+  stainTargets : List (Actor × Op × Actor) := []
   /-- One entry per Death Bomb victim in actual order, after all modifiers. -/
   blasts : List Strike := []
   /-- Host credits for protected consumption, and random charge selections. -/
@@ -87,7 +99,16 @@ def Arena.members (a : Arena) (team : Team) (life : Life := .ready) : List Actor
     a.roster[i]?.any fun v => v.team == team && v.life == life
 
 def Arena.valid (a : Arena) : Bool :=
-  a.roster.all Fighter.valid && a.gauge.all (fun g => g.points ≤ g.cap)
+  a.roster.all Fighter.valid && (a.fields.map FieldEffect.id).Nodup &&
+  (a.fields.map (fun f => (f.holder,f.kind))).Nodup &&
+  a.fields.all (fun f => f.id < a.nextField && f.remaining != some 0 &&
+    (f.kind == .storm || f.pending == 0) &&
+    (match f.kind.duration f.enhanced, f.remaining with
+     | some cap,some left => decide (left ≤ cap)
+     | none,none => true
+     | _,_ => false) &&
+    (a.roster[f.source]?.any fun src => a.roster[f.holder]?.any fun holder =>
+      if f.kind == .storm then src.team != holder.team else f.source == f.holder)) && a.gauge.all (fun g => g.points ≤ g.cap)
 
 def Team.other : Team → Team | .expedition => .enemy | .enemy => .expedition
 
@@ -166,6 +187,52 @@ def rankedDamage (ps : List Perk) (attacker u : Fighter) (h : Hit) (i : Actor) :
       return ({u with hp := 1,style.meter := some next},.survived,events)
   return ({v with style.meter := some next},impact,events)
 
+def Arena.dispel (a : Arena) (id : Nat) : Arena :=
+  {a with fields := a.fields.filter (·.id != id)}
+
+/-- Callbacks fire in the native order supplied by the host. A storm reaction
+is a separate delayed damage callback, never a turn-end tick. -/
+def pulse (a : Arena) (id serial : Nat) (moment : Moment) (hits : List Strike) : Expansion := do
+  let some f := a.fields.find? (·.id == id) | throw .stale
+  if !f.accepts moment serial then throw .wrongPhase
+  let owner ← a.get f.source
+  let holder ← a.get f.holder
+  if !owner.alive || !holder.alive then throw .invalidLife
+  let victims := hits.map Strike.target
+  if hits.any (fun h => h.source != f.source || h.hit.connected.isNone || !h.hit.consistent) then
+    throw .missingBranch
+  if f.kind == .storm then
+    let count := if moment == .finish && f.enhanced then 2 else 1
+    if victims != List.replicate count f.holder then throw .invalidTarget
+    if hits.any (·.hit.stormProc != some false) then throw .stale
+  else
+    let foes := a.members owner.team.other
+    if victims.isEmpty || !victims.Nodup || victims.length != foes.length ||
+        !victims.all (foes.contains ·) then throw .invalidTarget
+  let a := a.dispel id
+  let a := match f.advance moment with
+    | none => a
+    | some next => {a with fields := next :: a.fields}
+  let heal := if f.kind == .typhoon then [Event.tideHeal f.source] else []
+  return (a,hits.map Event.hit ++ heal)
+
+def bindSpell (a : Arena) (src holder : Actor) (kind : Spell) (boost : Bool) : Expansion := do
+  let u ← a.get src
+  let v ← a.get holder
+  if !u.alive || !v.alive then throw .invalidLife
+  if (if kind == .storm then u.team == v.team else src != holder) then throw .invalidTarget
+  if a.fields.any (fun f => f.holder == holder && f.kind == kind) then throw .missingBranch
+  let field : FieldEffect := ⟨a.nextField,src,holder,kind,boost,kind.duration boost,0,0⟩
+  return ({a with nextField := a.nextField+1,fields := field :: a.fields},[])
+
+/-- Optional pre-rounding Break projection. Host-reported final hits already
+include this modifier. -/
+def quakeBreakPercent (a : Arena) (target : Actor) : Except Err Nat := do
+  let v ← a.get target
+  let quake := a.fields.any fun f => f.kind == .quake &&
+    a.roster[f.source]?.any (fun u => u.alive && u.team != v.team)
+  return if quake then 150 else 100
+
 def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
   if !s.hit.consistent then throw .stale
   let attacker ← a.get s.source
@@ -182,11 +249,25 @@ def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
   else if s.hit.gain.isSome then throw .stale
   let (v,outcome,changes) ← rankedDamage (← perks book u) attacker u s.hit s.target
   let v := if v.hp < u.hp then {v with windup := none} else v
-  let next := a.put s.target v
+  let mut next := a.put s.target v
+  let mut interruption := []
+  if outcome != .ignored then
+    if let some storm := a.fields.find? (fun f => f.kind == .storm && f.holder == s.target) then
+      let some proc := s.hit.stormProc | throw .missingBranch
+      if proc then
+        let fields := a.fields.map fun f =>
+          if f.id == storm.id then {f with pending := f.pending+1} else f
+        next := {next with fields}
+    if let some rage := a.fields.find? (fun f => f.kind == .rage && f.holder == s.target) then
+      let some reason := s.hit.reason | throw .missingBranch
+      if reason == 1 then
+        next := next.dispel rage.id
+        interruption := [Event.status s.source s.target ⟨.stunned,1,some 1⟩ false]
+  let changes := changes ++ interruption
   let send := fun sig => Event.signal s.target s.source sig
   match outcome with
   | .lethal => return (next,gain ++ changes ++ deathEvents s.target (some s.source))
-  | .deferred => return (a.put s.target {v with killer := some s.source},gain ++ changes)
+  | .deferred => return (next.put s.target {v with killer := some s.source},gain ++ changes)
   | .survived | .hurt =>
     let crossed := u.hp*2 ≥ u.maxHP && v.hp*2 < v.maxHP
     let marks := if u.has .mark then [Event.signal s.source s.target .hitMarked] else []
@@ -197,7 +278,7 @@ def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
     let children := [send .damaged] ++ (if crossed then [send .belowHalf] else []) ++ marks ++
       stuns ++ skill ++ onHit .burning .hitBurning ++ onHit .frozen .hitFrozen
     return (next,gain ++ changes ++ children)
-  | .absorbed => return (next,gain ++ [send .shieldLost,.signal s.source s.target .brokeShield])
+  | .absorbed => return (next,gain ++ changes ++ [send .shieldLost,.signal s.source s.target .brokeShield])
   | .ignored => return (next,gain)
 
 /-- The cleanse set is an explicit modeling assumption. -/
@@ -205,13 +286,44 @@ def negative : Status → Bool
   | .powerful | .rush | .regen | .shell | .fury => false
   | _ => true
 
-def generate (u : Fighter) (element : Stain) : Except Err Fighter :=
-  if u.style.stains.length < 4 then
-    .ok {u with style.stains := u.style.stains ++ [element]}
-  else .error .missingBranch
-
 theorem fifth_requires_host (u : Fighter) (s) (full : u.style.stains.length = 4) :
-    generate u s = .error .missingBranch := by simp [generate,full]
+    appendStain u.style.stains s none = none := by simp [appendStain,full]
+
+def onStain : Stain → Option Signal
+  | .ice => some .iceMade | .earth => some .earthMade
+  | .fire => some .fireMade | .lightning => some .lightningMade
+  | _ => none
+
+def addStain (a : Arena) (i : Actor) (s : Stain) : Expansion := do
+  let u ← a.get i
+  if !u.alive then throw .invalidLife
+  let mut a := a
+  let mut slot := none
+  if u.style.stains.length == 4 then
+    let (who,incoming,index) :: rest := a.flushes | throw .missingBranch
+    if who != i || incoming != s then throw .stale
+    slot := some index
+    a := {a with flushes := rest}
+  let some xs := appendStain u.style.stains s slot | throw .stale
+  let events := (onStain s).toList.map (Event.signal i i ·)
+  return (a.put i {u with style.stains := xs},events)
+
+def drawStains (a : Arena) (i n : Nat) (emptyOnly : Bool) : Expansion := do
+  let u ← a.get i
+  if emptyOnly && !u.style.stains.isEmpty then return (a,[])
+  let (chosen,rest) := a.draws.splitAt n
+  if chosen.length != n then throw .missingBranch
+  if chosen.any (fun (who,s) => who != i || !elements.contains s) then throw .stale
+  return ({a with draws := rest},chosen.map fun (_,s) => Event.generateStain i s)
+
+def randomRecipient (a : Arena) (i : Actor) (op : Op) (amount : Nat) : Expansion := do
+  let (src,kind,target) :: rest := a.stainTargets | throw .missingBranch
+  if src != i || kind != op then throw .stale
+  let u ← a.get i
+  let v ← a.get target
+  if !v.alive || ((u.team == v.team) != (op == .rushDraw)) then throw .invalidTarget
+  let effect := if op == .rushDraw then Op.rush else if op == .slowDraw then .slow else .burn
+  return ({a with stainTargets := rest},[.effect i target effect amount])
 
 def consume : List Stain → List Stain → Option (List Stain)
   | haveStains, [] => some haveStains
@@ -416,11 +528,14 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .offensiveIfNone | .defensiveIfNone =>
     if u.style.stance != .none then return (a,[])
     return switchStance (if op == .offensiveIfNone then .offensive else .defensive)
-  | .earthStain => return set (← generate u .earth)
-  | .fireStain => return set (← generate u .fire)
-  | .iceStain => return set (← generate u .ice)
-  | .lightningStain => return set (← generate u .lightning)
-  | .lightStain => return set (← generate u .light)
+  | .earthStain => addStain a i .earth
+  | .fireStain => addStain a i .fire
+  | .iceStain => addStain a i .ice
+  | .lightningStain => addStain a i .lightning
+  | .lightStain => addStain a i .light
+  | .randomStain | .emptyStains => drawStains a i n (op == .emptyStains)
+  | .burnDraw | .rushDraw | .slowDraw => randomRecipient a i op n
+  | .frozenGift => return (a,[.generateStain i .ice,.generateStain i .ice,.effect i i .ap n])
   | .sun | .moon =>
     let count := if (talents book u).contains .doubleCharge then 2*n else n
     if op == .sun then return set {u with style.sun := u.style.sun+count}
@@ -490,6 +605,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     return (a,[.effect src i .powerful n])
   | .heal =>
     let bonuses ← adjustments book .healReceived u fromUnit {mode := .other}
+    let bonuses := bonuses ++ (← adjustments book .healDealt fromUnit u {mode := .other})
     let bonuses := if (talents book fromUnit).contains .healMoon && fromUnit.style.moon > 0 then
       Int.ofNat (30*fromUnit.style.moon) :: bonuses else bonuses
     let percentage ← scaled (u.maxHP*n) bonuses a.stacking
@@ -549,7 +665,36 @@ theorem aureole_consumed {u v} (success : tryAureole u true = .ok v) :
   subst v
   simp [tryAureole]
 
+def spendStains (book : Book) (a : Arena) (i : Actor) (stains : List Stain) (last : Bool) :
+    Expansion := do
+    let u ← a.get i
+    if stains.isEmpty || !u.alive then throw .invalidCost
+    let rest ← if last then do
+      if u.style.stains.getLast?.toList != stains then throw .stale
+      pure u.style.stains.dropLast
+    else do
+      let some rest := consume u.style.stains stains | throw .invalidCost
+      pure rest
+    let more := stains.filterMap fun stain =>
+      match stain with
+      | .lightning => some (Event.signal i i .lightningUse)
+      | .earth => some (Event.signal i i .earthUse)
+      | .light => some (Event.signal i i .lightUse)
+      | _ => none
+    -- The fire handler draws one recipient for the entire map entry.
+    let fire := stains.count .fire
+    let burns := if fire > 0 && u.equipped.any (fun id =>
+      (book[id]?.join).any (·.op == .burnDraw)) then [Event.effect i i .burnDraw fire] else []
+    let spent := List.replicate stains.length (Event.signal i i .stainSpent)
+    return (a.put i {u with style.stains := rest},.signal i i .stainUse :: (more ++ burns ++ spent))
+
 def expand (book : Book) (a : Arena) : Event → Expansion
+  | .bindField src holder kind enhanced => bindSpell a src holder kind enhanced
+  | .pulse id serial moment hits => pulse a id serial moment hits
+  | .tideHeal src => do
+    let u ← a.get src
+    if !u.alive then return (a,[])
+    return (a,(a.members u.team).map fun j => .effect src j .heal 20)
   | .phase i enter limit => shiftPhase book a i enter limit
   | .distribute src order => do
     let u ← a.get src
@@ -605,6 +750,16 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     let u ← a.get i
     if u.has .burning then return ({a with burningContact := some src},[])
     return (a,[])
+  | .thunderTarget src target previous => do
+    let u ← a.get src
+    let foes := a.members u.team.other
+    if !foes.contains target || (foes.length > 2 && previous == some target) then throw .invalidTarget
+    return (a,[])
+  | .finishThermal src => do
+    if let some i := a.burningContact then
+      if i != src then throw .stale
+      return ({a with burningContact := none},[.effect src src .ap 4])
+    return (a,[])
   | .finishFire src => do
     if let some i := a.burningContact then
       if i != src then throw .stale
@@ -620,14 +775,26 @@ def expand (book : Book) (a : Arena) : Event → Expansion
       if condition.remaining.isSome || !stack then throw .unverified
       applyEffect book a src i .burn condition.stacks
     else
-      return (a.put i (inflict book u condition stack),[])
+      let v := inflict book u condition stack
+      let frozen := condition.tag == .frozen && !u.has .frozen && v.has .frozen
+      return (a.put i v,if frozen then [.signal i i .frozenAdded] else [])
   | .effect src i op n => applyEffect book a src i op n
   | .signal i target sig => do
     let u ← a.get i
     let a := if sig == .turn && u.windup == some .charging && u.alive then
       a.put i {u with windup := some .ready} else a
+    let a := if sig == .death then
+      {a with fields := a.fields.filter (fun f => f.holder != i && f.source != i)} else a
+    let a ← if sig == .turn then do
+      let unit ← a.get i
+      let all := elements.all (unit.style.stains.contains ·)
+      pure (a.put i {unit with style.history.eachAtStart := all})
+    else pure a
     let (a,bonus) ← fateSignal book a i target sig
-    let events := bonus ++ u.equipped.map (.callback i target sig ·)
+    let dark := sig == .base && u.style.stains.contains .dark && u.equipped.any (fun id =>
+      (book[id]?.join).any (fun r => r.modifiers.any (·.units == .darkAttack)))
+    let debit := if dark then [Event.consume i [.dark]] else []
+    let events := bonus ++ debit ++ u.equipped.map (.callback i target sig ·)
     if sig == .death && u.aureole then
       let (actor,index,canRevive) :: rest := a.aureoleChecks | throw .missingBranch
       if actor != i || index > events.length then throw .stale
@@ -642,21 +809,9 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     let some v := claim u id r.limit | return (a,[])
     let ids := recipients a u.team i target r.scope
     return (a.put i v, ids.map fun j => .effect i j r.op r.amount)
-  | .generateStain i stain => do
-    let u ← a.get i
-    if !u.alive then throw .invalidLife
-    return (a.put i (← generate u stain),[])
-  | .consume i stains => do
-    let u ← a.get i
-    if stains.isEmpty || !u.alive then throw .invalidCost
-    let some rest := consume u.style.stains stains | throw .invalidCost
-    let more := stains.filterMap fun stain =>
-      match stain with
-      | .earth => some (Event.signal i i .earthUse)
-      | .light => some (Event.signal i i .lightUse)
-      | _ => none
-    let spent := List.replicate stains.length (Event.signal i i .stainSpent)
-    return (a.put i {u with style.stains := rest},.signal i i .stainUse :: (more ++ spent))
+  | .generateStain i stain => addStain a i stain
+  | .consume i stains => spendStains book a i stains false
+  | .spendLast i s => spendStains book a i [s] true
   | .spendCharge i sun => do
     let u ← a.get i
     if !u.alive || (if sun then u.style.sun else u.style.moon) == 0 then throw .invalidCost
@@ -714,12 +869,15 @@ def Arena.pendingAureole (a : Arena) :=
   a.roster.any (fun u => u.life == .dead && u.aureole)
 
 def outcome (a : Arena) : Outcome :=
-  if a.pendingRevives > 0 || a.pendingAureole || a.roster.any (·.life == .queued) then .wait
+  if a.fields.any (·.pending > 0) || a.pendingRevives > 0 || a.pendingAureole || a.roster.any (·.life == .queued) then .wait
   else match (a.members .expedition).isEmpty, (a.members .enemy).isEmpty with
     | false,false => .fighting
     | false,true => .victory
     | true,false => .defeat
     | true,true => .simultaneous
+
+theorem storm_blocks (a : Arena) (waiting : a.fields.any (·.pending > 0) = true) :
+    outcome a = .wait := by simp [outcome,waiting]
 
 theorem aureole_blocks (a : Arena) (pending : a.pendingAureole = true) :
     outcome a = .wait := by simp [outcome,pending]

@@ -141,6 +141,28 @@ class ActionEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Foretell script"):
             encoder["check_sciel"]("ShadowBringer", {}, action)
 
+    def test_lune_element_operand_beats_identifier(self):
+        key = "BP_LU_Stains_IncreaseCritChancePerFireStain"
+        operand = ["int", 3]
+        fn = {"type": "Function", "steps": [[138, "Context", None, None, ["GetStainCountOfType"], [], []]],
+              "operands": {"138": ["context", local("holder"), call("GetStainCountOfType", operand)]}}
+        encoder["check_lune_handler"](key, {"items": [fn]})
+        operand[1] = 2
+        with self.assertRaisesRegex(ValueError, "Lune handler"):
+            encoder["check_lune_handler"](key, {"items": [fn]})
+
+    def test_lightning_needs_both_contact_and_critical(self):
+        check = local("check")
+        args = [local("HasHit"), ["field", "IsCriticalHit"]]
+        action = {"steps": [[pc, "Local", None, None, ["DealDamageAndFeedback"], [], []]
+                            for pc in (1027, 1147)],
+                  "operands": {"1077": ["assign", check, ["call", "BooleanAND", args]],
+                               "1137": ["guard", check]}}
+        encoder["check_lune"]("LightningDance", {"items": []}, action)
+        args.pop()
+        with self.assertRaisesRegex(ValueError, "Lune script"):
+            encoder["check_lune"]("LightningDance", {"items": []}, action)
+
     def test_units(self):
         check = encoder["verify_adjustments"]
         for key, good, bad in [("DoubleThird", "2", "1"), ("APDiscount", "-1", "1"),

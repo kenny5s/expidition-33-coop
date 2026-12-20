@@ -1,3 +1,4 @@
+import Coop.Combat.Stains
 import Coop.Combat.Foretell
 import Coop.Combat.Perfection
 import Coop.Presentation
@@ -22,7 +23,6 @@ inductive Status
 
 inductive Mask | agile | balanced | caster | heavy | almighty deriving Repr, DecidableEq
 inductive Stance | none | offensive | defensive | virtuose deriving Repr, DecidableEq
-inductive Stain | earth | fire | ice | lightning | light | dark deriving Repr, DecidableEq
 
 structure Style where
   cycle : Option Cycle := none
@@ -30,6 +30,7 @@ structure Style where
   mask : Option Mask := none
   stance : Stance := .none
   stains : List Stain := []
+  history : StainHistory := {}
   sun : Nat := 0
   moon : Nat := 0
   /-- Gustave's individual meter, in whole charges. -/
@@ -44,7 +45,8 @@ inductive Signal
   | appliedBurn | appliedShield | appliedShell | appliedRush | appliedPowerful
   | agile | balanced | caster | heavy | almighty | virtuose | perfectionLoss | upgraded
   | offensive | defensive | gradientSpent | stainSpent | belowHalf | hitMarked | hitStunned
-  | stainUse | earthUse | lightUse | chargeUse | twilight | sunSkill | moonSkill
+  | earthMade | iceMade | fireMade | lightningMade
+  | fireUse | lightningUse | frozenAdded | overchargedHeal | stainUse | earthUse | lightUse | chargeUse | twilight | sunSkill | moonSkill
   | hitBurning | hitFrozen | hitSkillStunned | brokeShield | healingSkill | gradientCast
   | drawJustice | drawDeath | drawChariot | drawEmpress
   | rankUp | rankDown | maskChange | stanceChange | lethal | other
@@ -101,6 +103,7 @@ def Fighter.alive (u : Fighter) : Bool := decide (u.life = .ready ∧ 0 < u.hp)
 def Fighter.valid (u : Fighter) : Bool := decide (
   0 < u.maxHP ∧ u.hp ≤ u.maxHP ∧ u.ap ≤ u.maxAP ∧
   (u.life = .ready ↔ 0 < u.hp) ∧ (u.life = .queued → u.activeSkill = true) ∧
+  u.style.history.boosted ≤ 5 ∧ u.style.history.ordinary * u.style.history.boosted = 0 ∧
   u.style.stains.length ≤ 4 ∧ u.style.charges ≤ u.style.chargeCap.getD 0 ∧
   u.style.cycle.all Cycle.valid = true ∧ u.style.meter.all Meter.valid = true ∧
   u.equipped.Nodup ∧ (u.statuses.map Condition.tag).Nodup ∧
@@ -168,6 +171,11 @@ structure Hit where
   /-- Observed engine action number. Separate from the hit ordinal. -/
   actionEffect : Option Nat := none
   frame : Option Nat := none
+  /-- Host-selected element for a variable-element skill and native damage reason. -/
+  stainElement : Option Stain := none
+  reason : Option Nat := none
+  /-- Result of the native damage-reason whitelist on the Storm Caller listener. -/
+  stormProc : Option Bool := none
   /-- Observed ordinary gain, excluding explicit bonuses in the skill script. -/
   gain : Option Gain := none
   /-- Unmodified loss on damage. If protection changes at a threshold,

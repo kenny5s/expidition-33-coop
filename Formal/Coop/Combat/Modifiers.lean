@@ -7,7 +7,7 @@ namespace Coop.Combat
 open Lean (FromJson)
 
 inductive Axis
-  | dealt | taken | breakPower | criticalChance | discount | healReceived
+  | healDealt | dealt | taken | breakPower | criticalChance | discount | healReceived
   | immunity | burnStacks | extraAP | extraShieldsBroken
   deriving Repr, DecidableEq, FromJson
 
@@ -29,6 +29,7 @@ inductive Gate
 
 inductive Units
   | one | shields | sun | moon | ice | lightning | earth | fire | light
+  | ordinaryStreak | boostedStreak | eachElement | darkAttack
   | foretell | burn | statuses | previousHits | turns
   deriving Repr, DecidableEq, FromJson
 
@@ -52,6 +53,7 @@ inductive Op
   | resetCharges | addCharge | breakTarget | grantGradient | shieldIfEmpty | shieldIfSun | doubleShields
   | ap | heal | revive | shield | burn | shell | rush | powerful | regen | slow
   | agile | balanced | caster | heavy | almighty | virtuose | offensiveIfNone | defensiveIfNone
+  | randomStain | emptyStains | frozenGift | burnDraw | rushDraw | slowDraw
   | earthStain | fireStain | iceStain | lightningStain | lightStain
   | sun | moon | apPerMoon | burnPerSun | burnPerFire | loseAP
   | mark | defenseless | foretell | cleanse | recharge | play | bomb | suicide | setOne | survivor
@@ -146,6 +148,10 @@ def Fighter.stacks (u : Fighter) (tag : Status) : Nat :=
   ((u.statuses.find? (·.tag == tag)).map Condition.stacks).getD 0
 
 def quantity (u v : Fighter) (c : Context) : Units → Option Nat
+  | .ordinaryStreak => some u.style.history.ordinary
+  | .boostedStreak => some u.style.history.boosted
+  | .eachElement => some (if u.style.history.eachAtStart then 1 else 0)
+  | .darkAttack => some (if u.style.stains.contains .dark then 1 else 0)
   | .one => some 1
   | .shields => some u.shields
   | .sun => some u.style.sun

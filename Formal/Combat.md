@@ -24,10 +24,10 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
-| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 89 ability projections and 3 Energy Tints. The remaining 82 programs require native resolution. |
-| 657 passives | Event folders, handlers, effects and settings | 187 event callbacks, 113 modifier rules, 24 Perfection rules and 35 Foretell rules. The remaining 298 block standalone resolution when equipped. |
+| 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 106 ability projections and 3 Energy Tints. The remaining 65 programs require native resolution. |
+| 657 passives | Event folders, handlers, effects and settings | 199 event callbacks, 119 modifier rules, 24 Perfection rules and 35 Foretell rules. The remaining 280 block standalone resolution when equipped. |
 | 342 Pictos | 288 explicit links, 54 unresolved | 128 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 239 point to projected rules. Supply active slots and the host callback order. |
+| 117 weapons | 351 effect slots | 255 point to projected rules. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
@@ -44,7 +44,7 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 | Verso | 27 | 27 |
 | Gustave | 22 | 22 |
 | Julie | 8 | 8 |
-| Lune | 8 | 25 |
+| Lune | 25 | 25 |
 | Maelle and Alicia | 6 | 27 |
 | Sciel | 26 | 26 |
 | Monoco | 11 | 49 |
@@ -66,11 +66,39 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 
 * `projectValues` takes unmodified values. It evaluates outgoing and incoming damage, Break power, critical chance and shields removed independently. For a base attack of 100 against a burning target, bonuses of 50% and 25% give 175 under addition or 187 under compounding with one final rounding down. With no policy selected, the projection holds. Neither policy establishes the game's actual stacking order.
 * Replay consumes host-confirmed final hit values exactly once. It applies modeled AP discounts at payment and adjusts positive AP gains, healing received and Burn stacks during event resolution. The model treats the eleven Anti effects as immunity to their corresponding status. A blocked Burn cannot award the source AP for applying it.
-* The importer checks numeric settings for 59 of the 113 modifier rules. Other rules use reviewed assumptions, including conditions and constants without corresponding table entries. The coverage report labels these programs `modifier` separately from callbacks. A modeled slot means a rule exists for that slot. It does not establish that a weapon's entire behavior is covered.
+* The importer checks numeric settings for 65 of the 119 modifier rules. Other rules use reviewed assumptions, including conditions and constants without corresponding table entries. The coverage report labels these programs `modifier` separately from callbacks. A modeled slot means a rule exists for that slot. It does not establish that a weapon's entire behavior is covered.
 
 The order of the reported hits matters. Firing Shadow spends one available Foretell before each hit on that enemy. Dark Wave consumes Foretell after each target's final hit. Tremor strips shields before its damage pass. For Chapelier Axe Slash, Bruler Anchor Smash, Storm Blood and Rocher Hammering, the importer checks the action-number comparison and its conjunction with the contact result. The host supplies the engine action number separately from the hit ordinal. Only a qualifying hit can trigger the associated Mark or a confirmed Break.
 
 Cruler Shield awards one shield plus the perfect count. Potier grants AP to all living allies using both ordinary and perfect successes. The host also supplies observed stain consumption and generation, mask and stance transitions and queued Sun and Moon increments where required. An observed empty resource change differs from an absent report. The importer checks selected call sites and operand chains. It cannot establish which path Unreal actually took.
+
+## Lune and stains
+
+All 25 Lune rows have replay programs. [Stains](Coop/Combat/Stains.lean) handles queue bounds, element selection, consecutive skill counts and the lifetime of persistent effects. [Lune](Coop/Combat/Lune.lean) validates each cast against the host's ordered damage reports. Every hit still uses native final damage. Elemental coefficients and the Terraquake Break adjustment are separate queries.
+
+### Replaying a cast
+
+* Report the actual stains consumed and generated. The replay treats ordinary overcharge costs as a pre-cast debit and gross generation as a post-cast gain. Direct effects such as Electrify's extra Light are separate. Overcharged casts need evidence of payment. The host determines which recipe and substitutions Unreal accepted.
+* An incoming fifth stain needs a report identifying the actor, incoming stain and zero-based slot to flush. The replacement grants no consumption benefits. The once-per-turn generation chain can visit Fire, Lightning, Earth and Ice in one action. The model uses the shared parent handler and the listed per-item mapping and limits for these four callbacks.
+* Elemental Genesis requires four stains. Each Light can cover one missing basic element. Report one of the four basic elements for each of eight waves, consistently across that wave's targets. Elemental Trick needs the four distinct elements in observed order. A connected critical hit generates the corresponding stain.
+* Mayhem consumes the newest stain before its hit. The replay supports one to four reported ordinary or Light stains and holds on Dark queues. Only the last connected hit of a four-stain cast is eligible for Break. Sky Break accepts a host choice among tied maxima and uses the Fire fallback when empty.
+* Electrify and Lightning Dance require three and six primary strikes respectively. Thunderfall starts at two and adds two for each of the first two combo successes. A connected critical requires exactly one follow-up on the same target with the same action number. A bonus critical never starts a third strike. Thunderfall excludes the preceding target when more than two enemies are alive.
+* The Hell and Wildfire scripts route combo counts zero and one to self-damage and two to enemy damage. The model accepts one reported self-hit on the failure path and holds for counts above two. Successful contacts apply five Burn per hit for Hell and three for Wildfire. Immolation uses the pre-hit Mark check. Thermal Transfer pays four AP once when any strike connects against a burning target and grants a replay on overcharge.
+
+### Persistent effects and timing
+
+A host callback supplies the effect ID, next serial, moment and ordered strikes. Reuse of a serial, a missing target, overlapping instances of the same effect on one holder or an expired effect blocks that projection. The host determines when the callback occurs. The model counts subsequent ticks separately from the initial cast and assumes the effect ends on caster or holder death.
+
+| Effect | Replay behavior |
+|---|---|
+| Typhoon | Initial damage and 20% healing for living allies, then three turn-start callbacks or five with overcharge. |
+| Terraquake | Initial damage and three or five turn-start callbacks. The optional Break calculation returns 150% against enemies while active. |
+| Storm Caller | Three enemy turn ends with one strike each or two on overcharge. A qualifying damage notification queues one delayed strike. The host must supply the result of the native damage-reason check. The pending response blocks the next skill and turn-end tick. Resolving it leaves the duration unchanged. |
+| Fire Rage | The host reports forced repeats without paying the initial cost again. Damage reason 1 interrupts the effect and applies a one-turn Stun. A missing reason holds resolution. Native damage includes the escalation across repeats. |
+
+The importer checks the 17 newly added action scripts and selected operands from 21 related handlers. Two misleading passive IDs deserve attention. `Stains_IncreaseCritChancePerFireStain` counts Ice (type 3). `Stains_IceAppliesSlow` responds to Light (type 7). Random draws, target choices and the order of native notifications still need host evidence. The replay groups Fire spent together into one Burn application, uses one recipient per Light or Lightning spent and restricts random basic stains to Fire, Ice, Lightning and Earth. The passive that reacts to overflow, Dark conversions, extra Fire generation, random Light or Dark generation and elemental cycling remain unresolved.
+
+The proofs cover queue capacity, the Light substitution budget, dominant elements, bounds on Thunderfall and overcharge streaks, and the serial and expiry rules for persistent effects. [CombatCheck](CombatCheck.lean) exercises the cast and callback combinations, including stale reports and missing random choices.
 
 ## Sciel, Foretell and Twilight
 

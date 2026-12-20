@@ -503,7 +503,7 @@ MULTIPLIERS = set("""
 SoloFighter EffectiveHeal Stance_Heal+OnDStance Masks_DMG+FreeAimIfNotAlmighty
 Masks_CritDMG+OnBalanced GradientBreaker BreakDamageOnBurn BreakDamageOnCrit
 BreakDamageOnWeakness BreakDamageOnSlow IncreaseCounterDamage DoubleFreeAimDamageAlmighty
-ReducedDamageOnHeavy DoubleThird BreakSpecialist
+ReducedDamageOnHeavy DoubleThird BreakSpecialist SimonimOvercharge Stains_ConsumeDarkStainsOnAttackDMG+
 """.split())
 
 
@@ -529,9 +529,132 @@ def verify_adjustments(name, keys, settings):
             raise ValueError(f"{name}: review {key} = {raw}, expected {expected}")
 
 
+LUNE = {
+    "Electrify": ("electrify", 3), "LightningDance": ("lightningDance", 6), "Thunderfall": ("thunderfall", 2),
+    "ElementalGenesis": ("genesis", 8), "ElementalTrick": ("trick", 4), "Mayhem": ("mayhem", 1),
+    "SkyBreak": ("skyBreak", 1), "RockSlide": ("rockSlide", 2), "ThermalTransfer": ("thermal", 2),
+    "IceGust": ("iceGust", 1), "Immolation": ("immolation", 1), "Wildfire": ("wildfire", 1),
+    "Hell": ("hell", 2), "StormCaller": ("storm", 0), "FireRage": ("rage", 1),
+    "Terraquake": ("quake", 1), "Typhoon": ("typhoon", 1),
+}
+
+for created, extra in [("Fire", "Lightning"), ("Lightning", "Earth"), ("Earth", "Ice"), ("Ice", "Fire")]:
+    add(f"Stains_{extra}On{created}", created.lower() + "Made", extra.lower() + "Stain", 1, limit="turn")
+add("Stains_RandomGeneration", "aim", "randomStain", 1)
+add("Stains_RandomGenerationOnAttack", "base", "randomStain", 2)
+add("Stains_TurnStart+StainsIfNoStain", "turn", "emptyStains", 2)
+add("Stains_FireAppliesBurn", "fireUse", "burnDraw", 1)
+add("Stains_LightningAppliesRush", "lightningUse", "rushDraw", 3)
+add("Stains_IceAppliesSlow", "lightUse", "slowDraw", 3)
+add("Stains_Ice+IfSelfFrozen", "frozenAdded", "frozenGift", 3)
+add("InstantReplayOnOverchargedHealSkills", "overchargedHeal", "play", 1)
+# Both GetStainCountOfType operands are 3 (Ice), despite the second identifier.
+adjust("SimonimOvercharge", "dealt", 100, units="eachElement")
+adjust("Stains_ConsumeDarkStainsOnAttackDMG+", "dealt", 200, "base", "darkAttack")
+adjust("Stains_OverchargeDMG+", "dealt", 20, "skill", "boostedStreak")
+adjust("NoOverchargeSkillBuff", "dealt", 20, units="ordinaryStreak")
+adjust("Stains_HealEfficiencyIceStains", "healDealt", 30, units="ice")
+adjust("Stains_IncreaseCritChancePerFireStain", "criticalChance", 30, units="ice")
+
+
+def verify_lune(luminas, skills):
+    for table, expected in [(luminas, {
+        "Stains_RandomGenerationOnAttack_StainsAmount": 2, "Stains_TurnStart+StainsIfNoStain_RandomStainAmount": 2,
+        "Stains_Ice+IfSelfFrozen_StainsAmount": 2, "Stains_Ice+IfSelfFrozen_APAmount": 3,
+        "Stains_LightningAppliesRush_SpeedDuration": 3, "Stains_IceAppliesSlow_SlowDuration": 3,
+    }), (skills, {
+        "Immolation_BaseBurnToApply": 3, "Immolation_OverchargeBurnStacks": 5, "ThermalTransfer_APGain": 4,
+        "Hell_BurnPerHit": 5, "Wildfire_BurnOnHit": 3, "StormCaller_BaseAmountOfHits": 1,
+        "StormCaller_OverchargeAmountOfHits": 2, "StormCaller_StormCallerDuration": 3,
+        "Terraquake_BaseDuration": 3, "Terraquake_OverchargeDuration": 5,
+        "Terraquake_BreakBarDamageMultiplier": "1.5", "Typhoon_BaseDuration": 3,
+        "Typhoon_OverchargeDuration": 5, "Typhoon_HealPercent": "0.2",
+        "Mayhem_OneStainDamageMultiplier": "1.15", "Mayhem_TwoStainsDamageMultiplier": "1.5",
+        "Mayhem_ThreeStainsDamageMultiplier": 2, "Mayhem_FourStainsDamageMultiplier": 3,
+    })]:
+        for key, amount in expected.items():
+            if table.get(key) != Decimal(amount):
+                raise ValueError("Review Lune setting " + key)
+
+
+def check_lune(key, package, action):
+    steps, expr = action["steps"], action["operands"]
+    functions = {f["name"]: f for f in package["items"] if f["type"] == "Function"}
+    calls = {c for r in steps for c in r[4]}
+
+    def require(ok):
+        if not ok:
+            raise ValueError("Review Lune script for " + key)
+
+    def graph():
+        data, = [f for name, f in functions.items() if name.startswith("ExecuteUbergraph_")]
+        return data["operands"]
+
+    def has_ref(pc, name):
+        return any(r[0] == pc and any(x.endswith("/" + name) for x in r[6]) for r in steps)
+
+    lightning = {"Electrify": (1035, 1085, 1123, 1192), "LightningDance": (1027, 1077, 1137, 1147),
+                 "Thunderfall": (1476, 1526, 1586, 1596)}
+    if key in lightning:
+        first, test, guard, second = lightning[key]
+        require([r[0] for r in steps if "DealDamageAndFeedback" in r[4]] == [first, second])
+        cond = expr[str(test)]
+        require(cond[2][1] == "BooleanAND" and expr[str(guard)] == ["guard", cond[1]])
+        fields = [x[-1] if x[0] != "context" else x[-1][-1] for x in cond[2][2]]
+        require(any("HasHit" in x for x in fields) and any("IsCriticalHit" in x for x in fields))
+        if key == "Electrify":
+            require(expr["273"][2][2][0] == ["int", 7])
+        if key == "Thunderfall":
+            require({"Array_Random", "Array_RemoveItem"} <= calls and expr["1290"][2][2][1] == ["int", 2])
+            require([expr[pc][2][2][1] for pc in ("1141", "1737")] == [["int", 0], ["int", 1]])
+        return
+    if key != "StormCaller":
+        require("DealDamages" in calls)
+    if key in {"Hell", "Wildfire"}:
+        base, fail, normal, builder = (858, 3198, 1541, "3463") if key == "Hell" else (777, 3206, 1460, "3327")
+        edges = {r[0]: r[2] for r in steps}
+        require([edges[base + 48*i] for i in range(3)] == [fail, fail, normal])
+        require([expr[str(base - 34 + 48*i)][2][2][1] for i in range(3)] == [["int", i] for i in range(3)])
+        require(expr[builder][2][2][2][0][1] == ["field", "CurrentCharacter"] and "ChangeStackCount" in calls)
+    elif key == "ElementalGenesis":
+        validate = functions["ValidateSkillAvailability"]["operands"]
+        require(validate["5"][2] == ["int", 7] and validate["1692"][2][2] == [["local", "LightStainsAmount"], ["int", 1]])
+        require(graph()["217"][2][2][-1] == ["int", 7] and graph()["20"][2][1] == "Array_Random")
+    elif key == "ElementalTrick":
+        require(expr["1464"][2][1] == "BooleanAND" and expr["1464"][2][2][1][-1] == ["field", "IsCriticalHit"]
+                and expr["1524"] == ["guard", expr["1464"][1]] and "CreateStainByType" in calls)
+    elif key == "Mayhem":
+        require({"Array_Reverse", "ConsumeStainAtIndex", "HasFullyValidStains", "TryPerformBreakStun"} <= calls)
+        require(expr["1631"][2][2][1] == ["int", 6] and expr["1902"][2][2][1] == ["int", 1])
+        require(functions["HasFullyValidStains"]["operands"]["458"][2][2][-1] == ["int", 4])
+        require(expr["3682"][2][2] == [expr["3644"][1], ["field", "CanBreak"]])
+    elif key == "SkyBreak":
+        require(graph()["274"][2][1] == "GetMaxElementType" and graph()["366"][2][1] == "Array_Random")
+        require(graph()["346"][2] == ["int", 2] and "TryPerformBreakStun" in calls)
+    elif key in {"RockSlide", "IceGust"}:
+        require(expr["2066"][2][1] == "BooleanAND" and expr["2104"] == ["guard", expr["2066"][1]])
+        if key == "IceGust":
+            require(has_ref(2217, "BP_BattleBuff_Slow") and expr["2217"][2][2] == ["int", 3])
+        else:
+            require("TryPerformBreakStun" in calls)
+    elif key == "Immolation":
+        require(has_ref(1008, "BP_BattleBuff_Marked") and expr["2285"][2] == ["field", "IsTargetMarked"])
+    elif key == "ThermalTransfer":
+        require(has_ref(2065, "BP_BattleBuff_Burn") and expr["3106"] == ["guard", expr["3068"][1]])
+        require(expr["3116"][1:] == [["field", "ShouldApplyAPGain"], ["bool", True]] and
+                {"Force Play Again", "GainAP"} <= calls)
+    elif key in {"Terraquake", "Typhoon"}:
+        require(has_ref(747, "BP_BattleBuff_" + key) and expr["1077"][2][1] == ["name", "TurnDuration"])
+    elif key == "StormCaller":
+        require(has_ref(1280, "BP_BattleBuff_StormCaller") and has_ref(1583, "BP_Buff_Lune_LightningCarved_Parent"))
+    elif key == "FireRage":
+        require(has_ref(872, "BP_Buff_FireRage_HasTakenAnyDamage") and graph()["540"][2][1] == "GetHasTakenDamage")
+        require(graph()["266"][1] == graph()["1162"][1] == "ForceSkillOnNextTurn")
+
+
 # Value is percentage, AP amount, or number of final damage inputs per target.
 SKILLS = {
-    **SCIEL,
+    **SCIEL, **LUNE,
     "UnleashCharge": ("unleash", 1), "OldLightHolder": ("oldLight", 6),
     "Blitz": ("blitz", 1), "Burden": ("burden", 1), "AngelsEyes": ("angels", 8),
     "EndBringer": ("endBringer", 6), "FromFire": ("fromFire", 3),
@@ -778,6 +901,63 @@ def check_verso(key, package, action):
         require("DealDamages" in calls)
 
 
+# Keyed by the actual Blueprint export. The four once-per-turn stain
+# conversions inherit the same handler and differ in their data defaults.
+LUNE_SITES = {
+    "BP_BattleBuff_Typhoon": {494: "RecoverHP", 1992: "DealDamages"},
+    "BP_BattleBuff_Terraquake": {1780: "DealDamages"},
+    "BP_BattleBuff_TerraQuakeBreakDamage": {63: "AddBreakBarDamageMultiplier"},
+    "BP_BattleBuff_StormCaller": {462: "DealDamages"},
+    "BP_Buff_Lune_LightningCarved_Parent": {182: "DealDamages", 538: "Array_Contains", 630: "Delay"},
+    "BP_Buff_FireRage_HasTakenAnyDamage": {327: "SpawnObject", 357: "SetIntPropertyByName"},
+    "BP_LU_Stains_Stains_+StainOnSpecificStainGenerated": {889: "CreateStainByType"},
+    "BP_LU_Stains_RandomGeneration": {412: "Array_RemoveItem", 492: "Array_RemoveItem", 749: "CreateStainByType"},
+    "BP_LU_Stains_RandomGenerationOnAttack": {413: "Array_RemoveItem", 493: "Array_RemoveItem", 939: "CreateStainByType"},
+    "BP_LU_Stains_TurnStart+StainsIfNoStain": {20: "Array_Random", 172: "CreateStainByType"},
+    "BP_LU_Stains_FireAppliesBurn": {906: "ChangeStackCount", 998: "Array_Random", 1079: "ActivateBuff"},
+    "BP_LU_Stains_IceAppliesSlow": {466: "Array_Random", 547: "ActivateBuff"},
+    "BP_LU_Stains_LightningAppliesRush": {534: "Array_Random", 593: "ActivateBuff"},
+    "BP_LU_Stains_Water+IfSelfFrozen": {113: "CreateStainByType", 499: "GainAP", 662: "IsBuffFromFamily"},
+    "BP_LU_Stains_HealEfficiencyIceStains": {265: "GetStainCountOfType", 369: "ModifyAmount"},
+    "BP_LU_Stains_IncreaseCritChancePerFireStain": {138: "GetStainCountOfType"},
+    "BP_LU_Stains_InstantReplayOnOverchargedHealSkills": {21: "Force Play Again", 194: "HasSkillTag"},
+    "BP_LU_Stains_OverchargeDMG+New": {204: "AddDamageModifier"},
+    "BP_LU_NoOverchargeSkillBuff": {153: "EqualEqual_NameName", 368: "AddDamageModifier"},
+    "BP_LU_SimonimOvercharge": {113: "OneOfEachStain", 221: "AddDamageModifier"},
+    "BP_LU_Stains_ConsumeDarkStainsOnAttackDMG+": {837: "ConsumeStainByType"},
+}
+
+
+def check_lune_handler(key, pkg):
+    functions = [f for f in pkg["items"] if f["type"] == "Function"]
+
+    def require(ok):
+        if not ok:
+            raise ValueError("Review Lune handler for " + key)
+
+    for pc, call in LUNE_SITES[key].items():
+        matches = [f for f in functions if any(s[0] == pc and call in s[4] for s in f["steps"])]
+        require(len(matches) == 1)
+        if call == "GetStainCountOfType":
+            require(matches[0]["operands"][str(pc)][2][2][0] == ["int", 3])
+        if call == "ConsumeStainByType":
+            require(matches[0]["operands"][str(pc)][2][2][0] == ["int", 6])
+    if key in {"BP_Buff_FireRage_HasTakenAnyDamage", "BP_LU_Stains_OverchargeDMG+New",
+               "BP_LU_NoOverchargeSkillBuff", "BP_LU_Stains_IceAppliesSlow"}:
+        graph, = [f for f in functions if f["name"].startswith("ExecuteUbergraph_")]
+        op = graph["operands"]
+        if key == "BP_Buff_FireRage_HasTakenAnyDamage":
+            require(op["10"][2][2][1] == ["int", 1] and op["133"][2][2] == [["field", "HasTakenDamage"]])
+            require(op["357"][2][1:] == [["name", "TurnDuration"], ["int", 1]])
+            require(any(s[0] == 327 and any(r.endswith("/BP_BattleBuff_Stun") for r in s[6]) for s in graph["steps"]))
+        elif key == "BP_LU_Stains_OverchargeDMG+New":
+            require(op["358"][2] == ["decimal", "2.0"] and op["428"][2] == ["decimal", "1.0"])
+        elif key == "BP_LU_NoOverchargeSkillBuff":
+            require(op["153"][2][2][1] == ["name", "Mayhem"])
+        else:
+            require(op["718"][2] == op["1049"][2] == ["int", 7])
+
+
 FATE_HANDLERS = {
     "BP_LU_FourthHitForetell", "BP_LU_Foretell_GivesAPOnConsumingCharge", "BP_LU_ChargesBalance",
     "BP_LU_RandomChargeTurnStart", "BP_LU_TwilightForetellNotConsumed",
@@ -833,7 +1013,7 @@ def check_fate_handler(key, package):
 
 
 def check_passive_handlers(raw):
-    """Guard rank, resurrection and Foretell branches on this build."""
+    """Guard Lune, rank, resurrection and Foretell branches on this build."""
     wanted = {
         "BP_LU_Perfection_AlwaysCritOnRankS": ("ProcessDealtDamageCriticalHitChance", "170", 5),
         "BP_LU_Perfection_AttackLifestealOnD": ("ProcessDealtRawDamages", "281", 1),
@@ -844,7 +1024,10 @@ def check_passive_handlers(raw):
         for line in stream:
             pkg = json.loads(line)
             key = pkg["path"].rsplit("/", 1)[-1]
-            if key in FATE_HANDLERS:
+            if key in LUNE_SITES:
+                check_lune_handler(key, pkg)
+                found.add(key)
+            elif key in FATE_HANDLERS:
                 check_fate_handler(key, pkg)
                 found.add(key)
             elif key in wanted:
@@ -862,13 +1045,13 @@ def check_passive_handlers(raw):
                         or expr["222"][2][2][0] != ["local", "CallFunc_GetMaxHP_MaxHP"]):
                     raise ValueError("Review Aureole revival predicate and HP")
                 found.add(key)
-    if missing := (wanted.keys() | FATE_HANDLERS | {"BP_LU_aureole"}) - found:
+    if missing := (wanted.keys() | FATE_HANDLERS | LUNE_SITES.keys() | {"BP_LU_aureole"}) - found:
         raise ValueError(f"Missing passive handlers: {missing}")
 
 
 def action_evidence(raw, skills):
     """Read the immediate charge gain and validate reviewed skill branches."""
-    checked = RANK_SKILLS | set(SCIEL) | set(CONTACT_GATES) | {
+    checked = RANK_SKILLS | set(SCIEL) | set(LUNE) | set(CONTACT_GATES) | {
         "FiringShadow", "DarkWave", "CrulerShield", "PotierBuff", "Tremor", "OldLightHolder", "UnleashCharge",
     }
     scripts = {r["script"]: r["id"] for r in skills if r["id"] in checked}
@@ -888,7 +1071,10 @@ def action_evidence(raw, skills):
                 skill = scripts[owner]
                 if skill in observed:
                     raise ValueError("Duplicate source for " + skill)
-                if skill in SCIEL:
+                if skill in LUNE:
+                    check_lune(skill, pkg, script)
+                    observed[skill] = None
+                elif skill in SCIEL:
                     check_sciel(skill, pkg, script)
                     observed[skill] = None
                 elif skill in RANK_SKILLS:
@@ -932,6 +1118,7 @@ def encode(db, raw):
                       if r["group"] == "MainCharacterSkills"}
     verify_ranks(luminas, skills_balance)
     verify_foretell(luminas, skills_balance)
+    verify_lune(luminas, skills_balance)
     for key, expected in {"LightHolder_BaseDamage": "0.3", "UnleashCharge_BaseDamage": "1.5",
                           "UnleashCharge_DamageIncreasePerCharge": "0.2", "Generic_DamageIncreaseForEachQTE": "0.1",
                           "UnleashCharge_DamageMultiplierFullCharges": "1.25",
@@ -987,7 +1174,7 @@ def encode(db, raw):
         if RULES.get(p["id"], {}).get("modifiers") and keys:
             verify_adjustments(p["id"], keys, luminas)
             checked_modifiers += 1
-    if checked_modifiers != 59:
+    if checked_modifiers != 65:
         raise ValueError("Review modifier balance coverage")
     passives = [dict(key=p["id"], rule=RULES.get(p["id"]), conflict=p["id"] in CONFLICTS,
                      triggers=parts(p["event_folders"]) + parts(p["handlers"]),
