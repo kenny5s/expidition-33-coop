@@ -5,6 +5,7 @@ import csv
 import json
 from pathlib import Path
 import re
+import runpy
 import sqlite3
 
 ap = argparse.ArgumentParser()
@@ -12,6 +13,8 @@ ap.add_argument("cache", type=Path)
 ap.add_argument("out", type=Path)
 ap.add_argument("--build", required=True)
 opt = ap.parse_args()
+timing = runpy.run_path(str(Path(__file__).with_name("dependencies.py")))
+tracks, actor_code = {}, {}
 opt.out.mkdir(exist_ok=True, parents=True)
 tables = defaultdict(list)
 issues = tables["scan_issues"]
@@ -158,6 +161,8 @@ def sequence(path,items):
     bounds=scene.get("PlaybackRange",{}).get("Value",{})
     start=time_value(bounds.get("LowerBound"))
     end=time_value(bounds.get("UpperBound"))
+    if path.split("/")[3] in ("Enemies","Gestrals"):
+        tracks[path]=timing["action_keys"](items,start,end)
     info=analyze(items)
     disabled=set()
     for track in (i["fields"] for i in items if i["type"]=="MovieSceneEventTrack"):
@@ -288,6 +293,8 @@ blueprints={}
 balance_keys={x["setting"] for x in tables["balance"]}
 for group in ("engine","passives","actions","actors"):
     for path,items in records(group):
+        if group=="actors":
+            actor_code[path]=items
         info=analyze(items)
         parent=path_of({"ObjectPath":by_type(items,"BlueprintGeneratedClass").get("parent")})
         refs={v for x in items for v in x.get("refs",[])}
@@ -469,6 +476,7 @@ tables["party_attacks"].sort(key=lambda x:(-(x["distinct_hit_markers"]>=2),x["mi
 tables["lifecycle"]=[x for x in tables["passives"] if re.search(
     r"death|dying|on kill|reviv|resur|resure|fatal|killed|last stand|preventdeath",
     " ".join(x[k] or "" for k in ["passive","description","handlers","effect_calls","event_folders"]),re.I)]
+timing["mine"](tables, tracks, actor_code, parents)
 metadata=dict(build=opt.build,packages=dict(sorted(counts.items())),
     rows={k:len(v) for k,v in tables.items()},explicit_pictos=sum(p["link"]=="explicit" for p in tables["pictos"]),
     enemies_with_sequences=sum(x["linked_sequences"]>0 for x in tables["enemies"]),

@@ -2,6 +2,7 @@
 param(
     [switch] $NoRestore,
     [switch] $ProofsOnly,
+    [switch] $Atlas,
     [string] $LeanBin,
     [string] $DotNetRoot
 )
@@ -30,6 +31,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Lean verification failed.' }
     & lake env lean -DwarningAsError=true Audit.lean
     if ($LASTEXITCODE -ne 0) { throw 'Axiom audit failed.' }
+    if ($Atlas) {
+        $data = Join-Path $root 'dist/combat-atlas'
+        & python -I -X utf8 "$root/Tools/CombatAtlas/test_dependencies.py"
+        if ($LASTEXITCODE -ne 0) { throw 'Dependency decoder checks failed.' }
+        & python -I -X utf8 "$root/Tools/CombatAtlas/verify.py" $data
+        if ($LASTEXITCODE -ne 0) { throw 'Regenerate the local combat atlas before checking deadlines.' }
+        & python -I -X utf8 Mined.py $data .lake/Mined.lean
+        if ($LASTEXITCODE -ne 0) { throw 'Could not collect dependency groups.' }
+        & lake env lean -DwarningAsError=true .lake/Mined.lean
+        if ($LASTEXITCODE -ne 0) { throw 'Mined deadline verification failed.' }
+        Write-Output "Lean checked the local deadline plans."
+    }
     if ($ProofsOnly) { return }
 
     $vectors = Join-Path $PSScriptRoot '.lake/decisions.txt'

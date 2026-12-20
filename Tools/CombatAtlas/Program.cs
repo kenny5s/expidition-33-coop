@@ -22,6 +22,9 @@ using var provider = new DefaultFileProvider(args[0], SearchOption.TopDirectoryO
 provider.Initialize();
 provider.Mount();
 provider.MappingsContainer = new FileUsmapTypeMappingsProvider(args[1]);
+var keyTypes = provider.MappingsContainer.MappingsForGame!.Enums["BattleSequenceKeyframeType"];
+if (keyTypes[2] != "ACTIONEFFECT" || keyTypes[1] != "ACTIONEFFECT_AUTOCOMBO")
+    throw new InvalidDataException("Battle key types changed. Review the timing decoder.");
 provider.ReadScriptData = true;
 using var reader = provider.Files["Sandfall/AssetRegistry.bin"].CreateReader();
 var registry = new FAssetRegistryState(reader);
@@ -74,11 +77,12 @@ foreach (var batch in selected)
                     if (obj is UFunction fn)
                     {
                         if (group != "montages")
-                            items.Add(Summary(JObject.FromObject(fn)));
+                            items.Add(Summary(JObject.FromObject(fn),group == "actors"));
                         continue;
                     }
                     if (group == "sequences" && obj.ExportType is not ("MovieSceneEventTriggerSection" or
-                        "MovieScene" or "MovieSceneSkeletalAnimationSection" or "MovieSceneSlomoSection" or "MovieSceneEventTrack" or "MovieSceneEventRepeaterSection" or "LevelSequence")) continue;
+                        "MovieScene" or "MovieSceneSkeletalAnimationSection" or "MovieSceneSlomoSection" or "MovieSceneEventTrack" or
+                        "MovieSceneByteTrack" or "MovieSceneByteSection" or "MovieSceneEventRepeaterSection" or "LevelSequence")) continue;
                     if (group is "actors" or "engine" or "actions" or "passives" &&
                         obj.ExportType != "BlueprintGeneratedClass" && !obj.Name.StartsWith("Default__")) continue;
                     if (group=="montages" && obj.ExportType!="AnimMontage") continue;
@@ -87,10 +91,10 @@ foreach (var batch in selected)
                     if (group is "sequences" or "montages" or "animations")
                     {
                         var props = item["Properties"] as JObject ?? new JObject();
-                        string[] keep = ["PlaybackRange","TickResolution","DisplayRate","EventChannel","bIsActive","Range",
+                        string[] keep = ["PlaybackRange","TickResolution","DisplayRate","EventChannel","bIsActive","Range","ByteCurve","PropertyBinding",
                             "Sections","bIsEvalDisabled","Notifies","SequenceLength","RateScale","CompositeSections","SectionRange","FloatCurve","Params","TargetFrameRate"];
                         if (props["Params"] is JObject anim) anim.Remove("Weight");
-                        items.Add(new {type=obj.ExportType,name=obj.Name,
+                        items.Add(new {type=obj.ExportType,name=obj.Name,outer=item["Outer"]?["ObjectName"]?.ToString().TrimEnd('\'').Split('.').Last(),
                             fields=props.Properties().Where(p=>keep.Contains(p.Name)).ToDictionary(p=>p.Name,p=>p.Value)});
                     }
                     else if (group is "tables" or "skills" or "gear") items.Add(item);
@@ -122,9 +126,10 @@ static string[] Paths(JObject root) => root.Descendants().OfType<JProperty>()
     .Select(p=>p.Value.ToString().Split('.')[0]).Where(v=>v.StartsWith("/Game/")).Distinct().ToArray();
 
 // Keep only call-site and table reference metadata. Omit executable scripts.
-static object Summary(JObject fn)
+static object Summary(JObject fn, bool actor)
 {
     var steps = new List<object>();
+    var facts = new Dictionary<string,object>();
     foreach (var node in fn["ScriptBytecode"]?.OfType<JObject>() ?? [])
     {
         var calls=new List<string>();
@@ -155,7 +160,36 @@ static object Summary(JObject fn)
         }
         var refs=Paths(node).Where(p=>p!=fn["Outer"]?["ObjectPath"]?.ToString().Split('.')[0]).ToArray();
         string kind = node["Token"]!.ToString()[3..];
+        if (actor && ActionFact(node,kind,calls) is { } fact)
+            facts[node["StatementIndex"]!.ToString()]=fact;
         steps.Add(new object?[]{node["StatementIndex"],kind,node["CodeOffset"]??node["PushingAddress"],entry,calls,keys,refs});
     }
-    return new {type="Function",name=fn["Name"],steps};
+    return new {type="Function",name=fn["Name"],steps,facts};
+}
+
+// Resolve an event index only when the parameter, comparison and conditional
+// jump refer to the same variables. Leave other expressions for both branches.
+static object? ActionFact(JObject node,string kind,List<string> calls)
+{
+    static string? Local(JToken? expr) => expr is JObject obj && (string?)obj["Token"]=="EX_LocalVariable"
+        ? (string?)obj["Variable"]?["Property"]?["Name"] : null;
+    if (kind=="LetValueOnPersistentFrame" && Local(node["AssignmentExpression"])=="ActionEffectIndex")
+        return new {index=(string?)node["DestinationProperty"]?["Property"]?["Name"]};
+    if (kind=="LetBool" && calls.Count==1 && calls[0] is "NotEqual_IntInt" or "EqualEqual_IntInt"
+        && node["Expression"]?["Parameters"] is JArray { Count:2 } p && Local(p[0]) is string operand
+        && Local(node["Variable"]) is string result && p[1]?["Token"]?.ToString() is "EX_IntConst" or "EX_IntConstByte"
+        && p[1]?["Value"]?.Type==JTokenType.Integer)
+        return new {operand,result,literal=(int)p[1]!["Value"]!,equal=calls[0]=="EqualEqual_IntInt"};
+    if (kind=="JumpIfNot" && Local(node["BooleanExpression"]) is string test)
+        return new {test};
+    if (kind=="BindDelegate" && Local(node["Delegate"]) is string slot)
+        return new {slot,handler=(string?)node["ObjectTerm"]?["Token"]=="EX_Self" ? (string?)node["FunctionName"] : null};
+    if (calls.Contains("BindActionEffectEvent"))
+    {
+        var bind=node.DescendantsAndSelf().OfType<JObject>().FirstOrDefault(x=>
+            x["Function"]?.ToString().Contains("BindActionEffectEvent")==true && x["Parameters"] is JArray);
+        var arg=bind?["Parameters"]?.First;
+        return new {use=Local(arg),direct=(string?)arg?["Token"]=="EX_InstanceDelegate" ? (string?)arg["FunctionName"] : null};
+    }
+    return null;
 }

@@ -38,7 +38,7 @@ article h3{margin:3px 0 12px}article p{font-size:14px}dl{margin:0}dt{margin:13px
 </style></head>
 <body>
 <header><div><small>NativeCoop / Expedition 33</small><h1>Combat atlas</h1><p id="meta"></p></div>
-<div id="quick"><button id="example">Glaise example</button><button id="party">Team attacks</button><button id="life">Death &amp; revival</button><button id="timing">Timing settings</button></div>
+<div id="quick"><button id="early">Earlier deadlines</button><button id="mask">Retarget example</button><button id="example">Glaise example</button><button id="party">Team attacks</button><button id="life">Death &amp; revival</button><button id="timing">Timing settings</button></div>
 </header>
 <main><nav id="nav" aria-label="Tables"></nav>
 <section><h2 id="heading"></h2><p id="note"></p>
@@ -51,12 +51,18 @@ article h3{margin:3px 0 12px}article p{font-size:14px}dl{margin:0}dt{margin:13px
 'use strict';
 const $=id=>document.getElementById(id),{meta,tables}=JSON.parse($('catalog').textContent);
 const groups=[
+ ['Combat dependencies','plans','deadlines','decision_points','reactions','coverage'],
  ['Party mechanics','party_attacks','lifecycle','pictos','passives','weapon_effects'],
  ['Roster','skills','characters','enemies','enemy_actions','attack_text'],
  ['Timing','sequences','events','time_scaling','animation_links','animations','montages','notifies'],
  ['References','balance','blueprints','functions','sequence_links','scan_issues']];
 const labels={party_attacks:'Team attack candidates',lifecycle:'Death & revival',pictos:'Pictos',passives:'All passive effects',skills:'Character skills',attack_text:'Attack announcements',events:'Sequence events',balance:'Balance values',notifies:'Animation notifies',functions:'Blueprint handlers',time_scaling:'Speed curves'};
 const help={
+ plans:'Each row starts at a potential hit. Baseline allows 200 ms to settle, plus 100 ms before a hit or counter. Fast uses 65 + 80 ms. Stress uses 300 + 100 ms at 1.25×. Review means timing is unresolved. Hit only ignores earlier decisions. Values are scenarios, not network measurements.',
+ deadlines:'First potential use of each kind through the next hit. Gaps are authored time. Unknown rows require review. Boundary means no later use was identified. No timing here establishes network safety.',
+ decision_points:'The action index is zero-based. A branch is narrowed only when a recognized comparison reads that callback’s index. Ambiguous bindings include possible branches. An unresolved effect can change combat.',
+ coverage:'All selected enemy and Gestral sequences. No hit ticks means no identified hit source. Unknown includes unclassified actions and scripts. Excluded keys fall outside playback or the enabled section.',
+ reactions:'Possible dependencies of death and revival effects. Trigger hints come from function and event names. Queued reactions have no known completion time.',
  party_attacks:'These handlers reference a sequence and can call AcquireTargetAllHeroes. Conditional branches may select fewer targets. Open a record to inspect its markers and speed changes.',
  lifecycle:'Potential death, kill and revival interactions found by name, description or call. Trigger order and eligibility depend on runtime conditions.',
  pictos:'Each explicit link follows the inventory item to its Picto asset and passive row. Unresolved entries include test and placeholder data.',
@@ -73,6 +79,10 @@ const help={
 const filters={party_attacks:'distinct_hit_markers',events:'category',skills:'character',pictos:'link',functions:'group',blueprints:'group',balance:'group',sequences:'group',enemies:'boss',enemy_actions:'all_heroes',weapon_effects:'slot'};
 const titles={functions:'handler',blueprints:'blueprint',enemy_actions:'handler',events:'event',attack_text:'cue',balance:'setting',notifies:'notify',animation_links:'animation'};
 const first={party_attacks:['attack_handlers','marker_ms'],lifecycle:['id','description'],passives:['id','description'],pictos:['description','link'],skills:['character','type','ap','target'],enemies:['id','actor'],events:['time_ms','category','handlers','sequence'],balance:['value','group'],time_scaling:['time_ms','speed'],enemy_actions:['blueprint','announcement'],functions:['blueprint','calls'],sequences:['group','duration_ms','hit_paths'],weapon_effects:['passive_id','description']};
+Object.assign(filters,{plans:'baseline',deadlines:'consumer',decision_points:'evidence',coverage:'unbound',reactions:'possible_trigger'});
+first.plans=['from_ms','first_use','first_gap_ms','baseline'];
+labels.plans='Hit deadlines';
+Object.assign(first,{deadlines:['consumer','gap_ms','from_ms','consumer_calls'],decision_points:['time_ms','signals','handler'],reactions:['possible_trigger','effects'],coverage:['action_keys','hit_ticks','unknown']});
 const pretty=s=>s.replaceAll('_',' ').replace(/^\w/,x=>x.toUpperCase());
 const label=k=>labels[k]||pretty(k);
 const fmt=n=>n.toLocaleString('en-US');
@@ -89,13 +99,15 @@ function show(k,query='',field='',value=''){
  const f=filters[k];$('filter').hidden=!f;
  if(f){
   el('option','Any '+pretty(f).toLowerCase(),$('filter')).value='';
+  if(k==='plans')el('option','Next hit fits, earlier use misses',$('filter')).value='early';
   for(const x of [...new Set(rows.map(r=>r[f]))].sort())if(x!==null&&x!=='')el('option',String(x),$('filter')).value=String(x);
  }
  search();
 }
 function search(){
  const terms=$('query').value.trim().toLowerCase().split(/\s+/),val=$('filter').value;
- matches=rows.filter((r,i)=>(!exact||r[exact[0]]===exact[1])&&(!val||String(r[filters[key]])===val)&&terms.every(t=>cache[i].includes(t)));
+ const accept=r=>key==='plans'&&val==='early'?r.baseline==='hold'&&r.hit_only==='fits':!val||String(r[filters[key]])===val;
+ matches=rows.filter((r,i)=>(!exact||r[exact[0]]===exact[1])&&accept(r)&&terms.every(t=>cache[i].includes(t)));
  page=0;render();
 }
 function render(){
@@ -161,8 +173,12 @@ function choose(r,b){
  el('small',label(key),box);el('h3',names(r),box);
  if(['sequences','party_attacks'].includes(key))timeline(r,box);
  else if(r.sequence)link(box,'Sequence','sequences','sequence',r.sequence);
+ if(r.sequence&&key!=='deadlines')link(box,'Deadlines','deadlines','sequence',r.sequence);
+ if(r.sequence&&key!=='plans')link(box,'Hit deadlines','plans','sequence',r.sequence);
+ if(r.sequence&&key!=='decision_points')link(box,'Decision points','decision_points','sequence',r.sequence);
+ if(key==='reactions')link(box,'Passive','passives','id',r.id);
  if(r.passive_id)link(box,'Passive','passives','id',r.passive_id);
- if(r.actor)link(box,'Actor handlers','functions','blueprint',r.actor);
+ if(r.actor)for(const actor of r.actor.split(' | '))link(box,'Actor handlers','functions',actor.startsWith('/')?'asset':'blueprint',actor);
  if(r.ancestors)for(const name of r.ancestors.split(' | '))link(box,'Inherited · '+name,'functions','blueprint',name);
  if(r.blueprint?.includes('/'))link(box,'Handlers','functions','asset',r.blueprint);
  if(r.blueprint&&!r.blueprint.includes('/')&&key!=='functions')link(box,'Handlers','functions','blueprint',r.blueprint);
@@ -187,6 +203,8 @@ for(const [group,...keys] of groups){
 $('query').oninput=search;$('filter').onchange=search;
 $('reset').onclick=()=>show(key);$('prev').onclick=()=>{page--;render()};$('next').onclick=()=>{page++;render()};
 $('example').onclick=()=>show('party_attacks','','sequence','SEQ_Glaise_MultiAOE');
+$('early').onclick=()=>{show('plans');$('filter').value='early';search()};
+$('mask').onclick=()=>{show('deadlines','','sequence','SEQ_MaskSadness_Attack');$('filter').value='target';search()};
 $('party').onclick=()=>show('party_attacks');$('life').onclick=()=>show('lifecycle');$('timing').onclick=()=>show('balance','ImmuneDuration');
 show('party_attacks');
 const exampleIndex=rows.findIndex(x=>x.sequence==='SEQ_Glaise_MultiAOE');

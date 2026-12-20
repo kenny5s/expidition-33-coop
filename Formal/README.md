@@ -26,6 +26,46 @@ dotnet run --project ../NativeCoop.Tests -c Release
 
 [Audit.lean](Audit.lean) inspects the transitive axiom dependencies of theorems under `Coop`. Its allowlist contains `propext`, `Classical.choice` and `Quot.sound`. In particular, a proof depending on `sorryAx` fails the audit. [Oracle.lean](Oracle.lean) generates fresh decision cases. [LeanDecisions.cs](../NativeCoop.Tests/LeanDecisions.cs) runs those cases through production code with mock devices and actors. No Steam session, real save, controller or second PC is required.
 
+## Combat deadlines
+
+[Deadline.lean](Coop/Deadline.lean) describes a proposed rule for allowing the next combat decision to proceed without pausing. The generic proofs and synthetic examples run in the default build. To check a real game build as well, generate the [combat atlas](../Tools/CombatAtlas/README.md) and run these commands from the repository root.
+
+```powershell
+.\Tools\CombatAtlas\Mine.ps1 -Game $Game
+.\Formal\Verify.ps1 -Atlas -ProofsOnly
+```
+
+Use a full scan when upgrading from an earlier scanner. Omit `-ProofsOnly` to include the existing companion regression tests. No generated game data is needed in Git.
+
+### Forecast
+
+The relevant deadline may be a target selection, counter, status effect, life check or the next hit. An uninterrupted plan must meet every listed deadline. A tie leaves the order of operations unresolved. For each edge, the strict test is
+
+```text
+(RTT + processing + skew + reserved input lead) × ticks per second × peak rate percent
+    < gap in ticks × 1000 × 100
+```
+
+The input lead applies to hits and defense or counter cues. Processing includes the two game loops, host decisions and callback completion. Skew covers residual clock alignment error. The profiles are examples with a hypothetical single round trip. Supply a valid upper bound on playback speed for any actual guarantee.
+
+| Scenario | RTT | Processing | Skew | Input lead | Peak rate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fast | 30 ms | 25 ms | 10 ms | 80 ms | 1× |
+| Baseline | 100 ms | 80 ms | 20 ms | 100 ms | 1× |
+| Stress | 150 ms | 110 ms | 40 ms | 100 ms | 1.25× |
+
+For example, the Mask of Sadness sequence has a candidate retarget 1,600 ticks after a hit. The next hit is 13,600 ticks later measured from the same origin. At 24,000 ticks per second, 200 ms of settlement time misses the retarget even though 300 ms including the input lead fits before the next hit.
+
+`every_use_in_time` proves the strict inequality for each entry when actual elapsed time and peak rate stay within bounds. `any_blocker` rejects a plan with even one missed deadline. Empty lists, zero slack, unresolved actions and missing boundaries never qualify. The atlas distinguishes a known miss (`hold`) from insufficient evidence (`review`). Both prevent an uninterrupted pass.
+
+[Mined.py](Mined.py) reads the local SQLite database in read-only mode, verifies one plan per hit tick, checks the displayed forecasts using rational arithmetic and writes private Lean examples to `.lake/Mined.lean`. Only integer durations, rates, enumerated uses and expected Booleans enter those examples. Identical lists share one proof. Lean checks all three forecasts and the baseline next-hit-only comparison with `decide +kernel`.
+
+### Runtime obligations
+
+The host freezes the affected controller slots for one beat. `whole_party` requires receipt from each correct owner for that beat. Repeated answers from a single player cannot stand in for another. `committed` and `once` require a matching host result and a fresh revision. `lifecycle_barrier` imports the existing replica checks for history and life agreement. `cannot_skip_followup` blocks advancement while a completed callback has children or siblings outstanding. An interrupt cancels progression. `no_bypass` requires both a real settlement and sufficient time for every modeled use.
+
+This model assumes authenticated reports, correct host selection of the affected roster, complete reaction tracking and accurate timing bounds. The model does not determine which passive fires first or when native code resolves an effect. It cannot prove that static analysis found every relevant dependency. The current companion has no deadline scheduler. Integration, profiling and live two-PC testing remain separate work.
+
 ## Campaign protocol
 
 A ticket identifies a session, a monotonically increasing load number and one snapshot of a selected slot and its index. The host can request the same bytes repeatedly. The load number still changes. The guest may retain old files during a reload, so the model tracks verification, installation and world confirmation separately.
