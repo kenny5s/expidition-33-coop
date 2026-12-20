@@ -44,7 +44,7 @@ def exercise : IO Unit := do
   let prompt := Prompt.defense [0,1] [0,1]
   let group := cue testRoom 0 prompt [(1,.party,.parry)]
   let t ← expect (start scene 2 7 42 [0,1])
-  let parries : List Verdict := [⟨0,.parry,.parry 1,none⟩,⟨1,.parry,.parry 1,none⟩]
+  let parries : List Verdict := [⟨0,.parry,.parry 1,none,none⟩,⟨1,.parry,.parry 1,none,none⟩]
   let perk : Rule := {trigger := .other,scope := .owner,op := .rankRule,
                        amount := 0,limit := .always,perk := some .parry}
   let ranked := {hero with equipped := [0],style.meter := some ⟨⟨5,10,15,20,25⟩,4⟩}
@@ -64,7 +64,7 @@ def exercise : IO Unit := do
   check (blocked (defend #[] testRoom l stopped group parries 20) .wrongPhase) "interruption"
   let individual := {testRoom with rules.defense := .individual}
   let inputs : List (Room.PC × Room.Role × Input) := [(0,.hero 0,.jump),(1,.hero 1,.closed)]
-  let vs : List Verdict := [⟨0,.jump,.jump,none⟩,⟨1,.closed,.connect {amount := 5},none⟩]
+  let vs : List Verdict := [⟨0,.jump,.jump,none,none⟩,⟨1,.closed,.connect {amount := 5},none,none⟩]
   let late := cue individual 0 prompt (inputs.take 1)
   check (blocked (defend #[] individual {} t late vs 20) .pending) "silence never misses"
   let ready := cue individual 0 prompt inputs

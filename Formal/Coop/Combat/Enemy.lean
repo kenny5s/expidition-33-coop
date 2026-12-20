@@ -13,12 +13,38 @@ inductive Reaction
   | connect (hit : Hit)
   deriving Repr, DecidableEq
 
+/-- Local elapsed time from the opening edge, in the same integer ticks as
+the unmodified span. Never substitute packet arrival or the round trip. -/
+structure WindowSample where
+  base : Nat
+  elapsed : Nat
+  deriving Repr, DecidableEq
+
 structure Verdict where
   target : Actor
   input : Input
   reaction : Reaction
   baseGain : Option Nat := none
+  timing : Option WindowSample := none
   deriving Repr, DecidableEq
+
+/-- Validate successes against equipment before replaying any batch effects.
+A failure is still possible within a window, e.g. against a special move. -/
+def validateDefense (book : Book) (u : Fighter) (v : Verdict) (policy : Option Stacking) :
+    Except Err Unit := do
+  let kind := match v.reaction with
+    | .parry _ => some DefenseKind.parry
+    | .dodge _ => some DefenseKind.dodge
+    | _ => none
+  let some kind := kind | do
+    if v.timing.isSome then throw .stale
+    return ()
+  let axis := if kind == .parry then Axis.parryWindow else Axis.dodgeWindow
+  let changed := !(← adjustments book axis u u {mode := .other}).isEmpty
+  if changed && v.timing.isNone then throw .missingBranch
+  let sample := v.timing.getD ⟨1,0⟩
+  let span ← defenseWindow book u kind sample.base policy
+  if !inWindow span sample.elapsed then throw .unmatchedPrompt
 
 /-- Final host hit can also mean a failed defense against a special attack. -/
 def interpret (enemy : Actor) (v : Verdict) : Except Err (List Event) :=
@@ -72,6 +98,7 @@ def defend (book : Book) (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
     if !u.alive || u.team != .expedition then throw .invalidTarget
     let role := if shared then Room.Role.party else .hero v.target
     if result s (cue.batch.answers s) role != some v.input then throw .unmatchedPrompt
+    validateDefense book u v t.arena.stacking
     let child ← interpret t.caster v
     events := events ++ child
     let kind := match v.reaction with

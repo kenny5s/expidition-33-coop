@@ -499,7 +499,80 @@ adjust("Stance_CritChanceDefensive", "criticalChance", 50, "defensive")
 
 # The source stores some increases as a multiplier and others as a delta.
 # Validate each linked setting in its explicitly reviewed unit.
+# Replay on the wearer in native callback order, before advancing to the
+# next strike. Durations are turns. A stack count is not a duration.
+add("AutoBurn", "battle", "timedBurn", 3)
+add("AutoCurse", "battle", "curse", 4)
+add("BreakingStrong", "breakEnemy", "powerful", 3)
+add("CleasLife", "turn", "cleanHeal", 100)
+add("CounterDefenseless", "counter", "defenseless", 3, "target")
+add("CritAppliesBurn", "critical", "timedBurn", 3, "target")
+add("DefenselessOnBreak", "breakEnemy", "defenseless", 3, "target")
+add("EmpoweringDeath", "death", "powerful", 3, "others")
+add("FreeAimForwardWheel", "aim", "spinOne", 1)
+add("FreezeOnLowHP", "atMostThirty", "freeze", 3, "enemies", "battle")
+add("GradientOnBuff", "buffGiven", "grantGradient", 10, limit="turn")
+add("GreatFireBreak", "breakEnemy", "doubleBurn", 2, "target")
+add("HealOnBuff", "buffGiven", "heal", 15)
+add("MarkOnBreak", "breakEnemy", "mark", 1, "target")
+for tier, percentage in (("High", 40), ("Medium", 25), ("Low", 10)):
+    add("Perfection_HealRankDown" + tier, "rankDown", "heal", percentage)
+add("Perfection_PowerlessOnS", "rankS", "powerless", 3, "enemies")
+add("Perfection_StartRankBButLessHP", "battle", "startB", 50)
+add("PowerfulMark", "hitMarked", "powerful", 3)
+add("PowerlessMark PowerlessOnMarking", "appliedMark", "powerless", 3, "target")
+add("PowerlessOnCounter", "counter", "powerless", 3, "target")
+add("RewardingMark", "hitMarked", "ap", 2, limit="turn")
+add("Shortcut", "belowThirty", "play", 1, limit="battle")
+add("SlowOnBreak", "breakEnemy", "slow", 3, "target")
+for name, effect in (("Power", "powerful"), ("Precision", "precision"), ("Rush", "rush"), ("Shell", "shell")):
+    add("Sos" + name, "belowHalf", effect, 5)
+add("TimeTint", "energyTint", "rush", 3, "target")
+add("UnfreezeAndHeal", "turn", "thaw", 30)
+add("WeaknessGain", "weakness", "ap", 1, limit="turn")
+
+adjust("BestDefense", "dealt", 50)
+adjust("BonusHealthNoDefense Confident", "taken", -50)
+adjust("BestDefense BonusHealthNoDefense", "lockParry", 1)
+adjust("BestDefense BonusHealthNoDefense ParryDamageNoDodge", "lockDodge", 1)
+adjust("BreakDamageOnBaseAttack", "breakPower", 100, "base")
+adjust("BreakingAttack", "baseBreak", 1, "base")
+adjust("BypassAffinities", "bypass", 1)
+adjust("ComboAttack1 ComboAttack2 ComboAttack3", "extraHits", 1, "base")
+adjust("ConfidentFighter", "dealt", 30)
+adjust("Confident ConfidentFighter", "blockHeal", 1)
+adjust("DamageBonusOnRevive", "dealt", 30, units="revivals")
+adjust("DamageOnPerfectionRank", "dealt", 25, units="promotions")
+adjust("DoubleBurn", "burnStacks", 100)
+adjust("EmpoweringJumps", "dealt", 100, "counter", "jumps")
+adjust("EvasiveHealer", "healDealt", 100, "untouched")
+adjust("FirstLife", "dealt", -20, "laterLife")
+adjust("FirstLife", "dealt", 25, "firstLife")
+adjust("FreeAimBreaksMoreShields", "extraShieldsBroken", 1, "aim")
+adjust("GlassCanon", "dealt", 25)
+adjust("GlassCanon", "taken", 25)
+adjust("Immaculate", "dealt", 30, "untouched")
+adjust("IncreaseCritDamage", "dealt", 25, "critical")
+adjust("LongerDodge", "dodgeWindow", 25)
+for status in ("Powerful", "Rush", "Shell"):
+    adjust("Longer" + status, status.lower() + "Turns", 2)
+adjust("Painter", "convertVoid", 1, "element", element="physical")
+adjust("ParryDamageNoDodge", "dealt", 5, units="parries")
+adjust("ParryHelper", "parryWindow", 25)
+adjust("ParrySpecialist", "dealt", 100, "counter")
+adjust("ParrySpecialist", "parryWindow", -25)
+adjust("PiercingShot", "dealt", 25, "aim")
+adjust("PiercingShot", "pierceAim", 1, "aim")
+adjust("PowerDodgeCombo", "dealt", 5, units="dodges")
+for element in ("Dark", "Earth", "Fire", "Ice", "Light", "Physical", "Thunder"):
+    adjust(element + "Coat", "resist", 1, "element",
+           element="lightning" if element == "Thunder" else element.lower())
+for element in ("Dark", "Physical", "Void"):
+    adjust("SkillsConversionTo" + element, "convert" + element, 1, "skill")
+adjust("SkillsLightToPhysical", "convertPhysical", 1, "skillElement", element="light")
+
 MULTIPLIERS = set("""
+BestDefense BreakDamageOnBaseAttack DoubleBurn EvasiveHealer GlassCanon IncreaseCritDamage
 SoloFighter EffectiveHeal Stance_Heal+OnDStance Masks_DMG+FreeAimIfNotAlmighty
 Masks_CritDMG+OnBalanced GradientBreaker BreakDamageOnBurn BreakDamageOnCrit
 BreakDamageOnWeakness BreakDamageOnSlow IncreaseCounterDamage DoubleFreeAimDamageAlmighty
@@ -515,16 +588,30 @@ def verify_adjustments(name, keys, settings):
         if settings["Warming_MaxStack"] != 5:
             raise ValueError("Review warming cap")
         keys = [k for k in keys if k != "Warming_MaxStack"]
+    if name == "ComboAttack1":
+        if len(keys) != 2 or settings[keys[1]] != 1:
+            raise ValueError("Review Combo Attack increments")
+        keys = keys[:1]
+    if name == "PowerDodgeCombo":
+        if settings["PowerDodgeCombo_MaxStack"] != 10:
+            raise ValueError("Review dodge cap")
+        keys = [k for k in keys if k != "PowerDodgeCombo_MaxStack"]
+    # Locks and shield bypass are script calls without separate data rows.
+    mods = [m for m in mods if m["axis"] not in ("lockDodge", "lockParry", "pierceAim")]
     for key, m in zip(keys, mods, strict=True):
         raw = settings[key]
         if m["axis"] == "immunity":
             expected = 100
-        elif m["axis"] in ("extraAP", "extraShieldsBroken"):
+        elif m["axis"] == "blockHeal":
+            expected = 0
+        elif m["axis"] == "parryWindow":
+            expected = Decimal(m["delta"]) / 100
+        elif m["axis"] in ("extraAP", "extraShieldsBroken", "extraHits", "powerfulTurns", "rushTurns", "shellTurns"):
             expected = m["delta"]
         elif m["axis"] == "discount":
             expected = -m["delta"]
         else:
-            expected = Decimal(m["delta"]) / 100 + int(name in MULTIPLIERS)
+            expected = Decimal(m["delta"]) / 100 + int(name in MULTIPLIERS or name == "ParrySpecialist")
         if raw != expected:
             raise ValueError(f"{name}: review {key} = {raw}, expected {expected}")
 
@@ -1407,6 +1494,117 @@ def check_fate_handler(key, package):
         raise ValueError("Unreviewed Foretell handler " + key)
 
 
+# Check the handler sites as well as the numeric rows. A child with no
+# implementation has to inherit the expected implementation on this build.
+HIT_SITES = {
+    "BP_LU_AutoBurn": {270: "SetIntPropertyByName", 311: "ActivateBuff"},
+    "BP_LU_AutoCurse": {157: "SetIntPropertyByName", 198: "ActivateBuff"},
+    "BP_LU_BestDefense": {56: "AddDodgeLock", 114: "AddParryLock", 290: "AddDamageModifier"},
+    "BP_LU_BonusHealthNoDefense": {10: "AddParryLock", 77: "AddDodgeLock", 114: "AddDamageModifier"},
+    "BP_LU_BreakDamageOnBaseAttack": {314: "AddBreakBarDamageMultiplier"},
+    "BP_LU_BreakingAttack": {157: "TryPerformBreakStun"},
+    "BP_LU_BreakingStrong": {40: "ActivateBuff"},
+    "BP_LU_BypassAffinities": {0: "NotEqual_ByteByte"},
+    "BP_LU_CantHealButDamage50percentLess": {168: "AddDamageModifier"},
+    "BP_LU_CleasLife": {115: "RecoverHP"},
+    "BP_LU_ComboAttackA": {434: "Add_IntInt"},
+    "BP_LU_ConfidentFighter": {312: "AddDamageModifier", 131: "ModifyAmount"},
+    "BP_LU_CounterDefenseless": {245: "ActivateBuff"},
+    "BP_LU_CritAppliesBurn": {204: "SetDoublePropertyByName", 363: "SetIntPropertyByName", 494: "ActivateBuff"},
+    "BP_LU_DamageBonusOnRevive": {48: "Add_IntInt", 436: "AddDamageModifier"},
+    "BP_LU_DamageOnPerfectionRank": {337: "Add_IntInt", 308: "AddDamageModifier"},
+    "BP_LU_DefenselessOnBreak": {279: "ActivateBuff"},
+    "BP_LU_DoubleBurn": {310: "GetStackCount", 506: "ChangeStackCount"},
+    "BP_LU_EmpoweringDeath": {124: "GetAllPlayerCharacters", 1050: "ActivateBuff"},
+    "BP_LU_EmpoweringJumps": {447: "AddDamageModifier", 597: "Add_IntInt"},
+    "BP_LU_EvasiveHealer": {341: "ModifyAmount", 136: "GetCurrentShieldPoints"},
+    "BP_LU_FirstLife": {332: "AddDamageModifier"},
+    "BP_LU_FreeAimBreaksMoreShields": {112: "GetCurrentShieldPoints", 359: "TryConsumeShieldPoints"},
+    "BP_LU_FreeAimForwardWheel": {405: "AddMeter"},
+    "BP_LU_FreezeOnLowHP": {339: "SetIntPropertyByName", 508: "ActivateBuff", 1205: "LessEqual_DoubleDouble"},
+    "BP_LU_GlassCanon": {307: "AddDamageModifier"},
+    "BP_LU_GradientOnBuff": {378: "ChangeGradientGauge"},
+    "BP_LU_GreatFireBreak": {79: "GetStackCount", 188: "ChangeStackCount"},
+    "BP_LU_HealOnBuff": {608: "RecoverHP"},
+    "BP_LU_Immaculate": {373: "AddDamageModifier"},
+    "BP_LU_IncreaseCritDamage": {357: "AddDamageModifier"},
+    "BP_LU_LongerDodge": {73: "GetDodgeWindowModifier", 224: "GetDodgeWindowModifier"},
+    "BP_LU_LongerPowerful": {313: "Add_IntInt"},
+    "BP_LU_LongerRush": {313: "Add_IntInt"},
+    "BP_LU_LongerShell": {313: "Add_IntInt"},
+    "BP_LU_MarkOnBreak": {279: "ActivateBuff"},
+    "BP_LU_Painter": {205: "ModifyBaseDamageElement"},
+    "BP_LU_ParryDamageNoDodge": {99: "AddDodgeLock", 304: "AddDamageModifier"},
+    "BP_LU_ParryHelper": {73: "GetParryWindowModifier", 224: "GetParryWindowModifier"},
+    "BP_LU_ParrySpecialist": {73: "GetParryWindowModifier", 224: "GetParryWindowModifier", 379: "AddDamageModifier"},
+    "BP_LU_Perfection_HealLowOnRankDown": {263: "RecoverHP"},
+    "BP_LU_Perfection_PowerlessOnS": {178: "ActivateBuff"},
+    "BP_LU_Perfection_StartRankBButLessHP": {334: "SetHP"},
+    "BP_LU_PiercingShot": {67: "SetIgnoreShields", 303: "AddDamageModifier"},
+    "BP_LU_PowerDodgeCombo": {240: "Add_IntInt", 356: "AddDamageModifier"},
+    "BP_LU_PowerfulMark": {443: "SetIntPropertyByName", 529: "ActivateBuff"},
+    "BP_LU_PowerlessMark": {341: "ActivateBuff"},
+    "BP_LU_PowerlessOnCounter": {331: "ActivateBuff"},
+    "BP_LU_PowerlessOnMarking": {85: "ActivateBuff"},
+    "BP_LU_Shortcut": {76: "Force Play Again", 461: "Less_DoubleDouble", 499: "Less_DoubleDouble"},
+    "BP_LU_SkillsConversionToPhysical": {188: "ModifyBaseDamageElement"},
+    "BP_LU_SkillsLightToPhysical": {209: "ModifyBaseDamageElement"},
+    "BP_LU_SlowOnBreak": {279: "ActivateBuff"},
+    "BP_LU_TimeTint": {117: "ActivateBuff", 572: "EqualEqual_NameName"},
+    "BP_LU_UnFreezeAndHeal": {298: "RemoveBuffInstance", 736: "RecoverHP"},
+    "BP_LU_WeaknessGain": {496: "GainAP"},
+    "BP_LU_rewardingMark": {513: "GainAP"},
+}
+HIT_PARENTS = {
+    **{"BP_LU_" + e + "Coat": "AffinitiesParent" for e in
+       ("Dark", "Earth", "Fire", "Ice", "Light", "Physical", "Thunder")},
+    **{"BP_LU_Sos" + e: "SosStatusEffect" for e in ("Power", "Precision", "Rush", "Shell")},
+    "BP_LU_ComboAttackB": "ComboAttackA",
+    "BP_LU_ComboAttackC": "ComboAttackA",
+    "BP_LU_SkillsConversionToDark": "SkillsConversionToPhysical",
+    "BP_LU_SkillsConversionToVoid": "SkillsConversionToPhysical",
+    "BP_LU_Perfection_HealHighOnRankDown": "Perfection_HealMediumOnRankDown",
+    "BP_LU_Perfection_HealMediumOnRankDown": "Perfection_HealLowOnRankDown",
+}
+HIT_SETTINGS = {
+    "AutoBurn_Duration": "3",
+    "AutoCurse_Duration": "4",
+    "CritAppliesBurn_BurnDamageMultiplier": "1",
+    "CritAppliesBurn_Duration": "3",
+    "Masks_FreeAimForwardWheel_MeterToAdd": "1",
+    "FreezeOnLowHP_FrozenDuration": "3",
+    "FreezeOnLowHP_MaxHpPercentageToHeal": "0.3",
+    "GradientOnBuff_GradientChargeOnBuff": "0.1",
+    "HealOnBuff_HPPercentHeal": "0.15",
+    "Perfection_StartRankBButLessHP_maxHpMultiplier": "0.5",
+    "PowerfulMark_Duration": "3",
+    "RewardingMark_GainApAmount": "2",
+    "ShortCut_HpPercentageToTrigger": "0.3",
+    "WeaknessGain_ApGainAmount": "1",
+}
+
+
+def check_hit_handler(key, package):
+    items = package["items"]
+    if key in HIT_PARENTS:
+        parent = "/BP_LU_" + HIT_PARENTS[key] + ".0"
+        if not any((x.get("parent") or "").endswith(parent) for x in items) or any(
+                x["type"] == "Function" for x in items):
+            raise ValueError("Review passive inheritance " + key)
+    sites = {(s[0], call) for f in items if f["type"] == "Function" for s in f["steps"] for call in s[4]}
+    if not set(HIT_SITES.get(key, {}).items()) <= sites:
+        raise ValueError("Review combat callback " + key)
+    if key.startswith(("BP_LU_Sos", "BP_LU_Perfection_Heal")):
+        default, = [f["fields"] for f in items if f["name"].startswith("Default__")]
+        if key.startswith("BP_LU_Sos"):
+            if default["TurnDuration"] != 5:
+                raise ValueError("Review SOS duration " + key)
+        else:
+            tier = key.removeprefix("BP_LU_Perfection_Heal").removesuffix("OnRankDown")
+            if Decimal(str(default["HPRecoveredPercentage"])) * 100 != RULES["Perfection_HealRankDown" + tier]["amount"]:
+                raise ValueError("Review demotion heal " + key)
+
+
 def check_passive_handlers(raw):
     """Guard stance, Lune, rank, resurrection and Foretell branches on this build."""
     wanted = {
@@ -1419,6 +1617,9 @@ def check_passive_handlers(raw):
         for line in stream:
             pkg = json.loads(line)
             key = pkg["path"].rsplit("/", 1)[-1]
+            if key in HIT_SITES or key in HIT_PARENTS:
+                check_hit_handler(key, pkg)
+                found.add(key)
             if key in TINT_HANDLERS:
                 pc, call = TINT_HANDLERS[key]
                 shard = "ReviveTint_Shard" if key == "BP_LU_ReviveTintEnergy" else "HealingTint_Shard"
@@ -1459,7 +1660,7 @@ def check_passive_handlers(raw):
                         or expr["222"][2][2][0] != ["local", "CallFunc_GetMaxHP_MaxHP"]):
                     raise ValueError("Review Aureole revival predicate and HP")
                 found.add(key)
-    if missing := (wanted.keys() | FATE_HANDLERS | MASK_HANDLERS.keys() | TINT_HANDLERS.keys() | STANCE_SITES.keys() | LUNE_SITES.keys() | {"BP_LU_aureole"}) - found:
+    if missing := (wanted.keys() | HIT_SITES.keys() | HIT_PARENTS.keys() | FATE_HANDLERS | MASK_HANDLERS.keys() | TINT_HANDLERS.keys() | STANCE_SITES.keys() | LUNE_SITES.keys() | {"BP_LU_aureole"}) - found:
         raise ValueError(f"Missing passive handlers: {missing}")
 
 
@@ -1531,6 +1732,9 @@ def encode(db, raw):
     index(seq, "asset")
     settings = rows("balance", "[group], setting")
     luminas = {r["setting"]: Decimal(str(r["value"])) for r in settings if r["group"] == "Luminas"}
+    for key, value in HIT_SETTINGS.items():
+        if luminas[key] != Decimal(value):
+            raise ValueError("Review combat callback setting " + key)
     for name, (key, expected) in PERCENT_SETTINGS.items():
         if luminas[key] * 100 != expected or RULES[name]["amount"] != expected:
             raise ValueError("Review balance evidence for " + name)
@@ -1596,7 +1800,7 @@ def encode(db, raw):
         if RULES.get(p["id"], {}).get("modifiers") and keys:
             verify_adjustments(p["id"], keys, luminas)
             checked_modifiers += 1
-    if checked_modifiers != 67:
+    if checked_modifiers != 90:
         raise ValueError("Review modifier balance coverage")
     passives = [dict(key=p["id"], rule=RULES.get(p["id"]), conflict=p["id"] in CONFLICTS,
                      triggers=parts(p["event_folders"]) + parts(p["handlers"]),

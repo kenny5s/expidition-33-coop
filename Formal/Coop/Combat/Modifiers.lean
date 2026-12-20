@@ -8,6 +8,9 @@ open Lean (FromJson)
 
 inductive Axis
   | attackPower | healDealt | dealt | taken | breakPower | criticalChance | discount | healReceived
+  | parryWindow | dodgeWindow | lockParry | lockDodge | blockHeal
+  | extraHits | baseBreak | pierceAim | resist | bypass | convertVoid | convertDark | convertPhysical
+  | powerfulTurns | rushTurns | shellTurns
   | immunity | burnStacks | extraAP | extraShieldsBroken
   deriving Repr, DecidableEq, FromJson
 
@@ -24,11 +27,13 @@ inductive Gate
   | balancedCrit | heavy | almighty | agile | caster | balanced | casterSupport
   | aimAlmighty | aimOtherMask | offensive | defensive | stanceless | virtuose
   | virtuoseBurn | fullStains | solo | teamAlive
+  | untouched | firstLife | laterLife
   | requiresAgile | requiresHeavy | requiresBalanced | requiresAlmighty
   deriving Repr, DecidableEq, FromJson
 
 inductive Units
   | one | shields | sun | moon | ice | lightning | earth | fire | light
+  | revivals | promotions | jumps | dodges | parries
   | maskChanges | maskChain
   | ordinaryStreak | boostedStreak | eachElement | darkAttack
   | foretell | burn | statuses | previousHits | turns
@@ -47,6 +52,7 @@ structure Modifier where
 inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
 inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
 inductive Op
+  | cleanHeal | precision | freeze | spinOne | startB | doubleBurn | timedBurn
   | longerStep | randomStep | almightyRevive | reverseWheel
   | stanceRule | switchSelf | switchRandom | switchAll | weakFire | egide
   | fateRule | fury | curse | resetCurse | focus | skillForetell | extendTime | randomCharge
@@ -104,6 +110,9 @@ def ordinal (c : Context) : Option Nat := c.ordinal.filter (· > 0)
 
 def active (m : Modifier) (u v : Fighter) (c : Context) : Option Bool := do
   match m.gate with
+  | .untouched => return u.battle.untouched
+  | .firstLife => return !u.battle.died
+  | .laterLife => return u.battle.died
   | .always => return true
   | .base => return c.mode == .base
   | .aim => return c.mode == .aim
@@ -154,6 +163,11 @@ def Fighter.stacks (u : Fighter) (tag : Status) : Nat :=
   ((u.statuses.find? (·.tag == tag)).map Condition.stacks).getD 0
 
 def quantity (u v : Fighter) (c : Context) : Units → Option Nat
+  | .revivals => some u.battle.revivals
+  | .promotions => some u.battle.promotions
+  | .jumps => some u.battle.jumps
+  | .parries => some u.battle.parries
+  | .dodges => some (min 10 u.battle.dodges)
   | .maskChanges => some u.style.maskChanges
   | .maskChain => some u.style.maskChain
   | .ordinaryStreak => some u.style.history.ordinary
@@ -337,6 +351,61 @@ theorem ambiguity_holds (n x y xs) :
     scaled n (x :: y :: xs) none = .error .missingBranch := rfl
 
 theorem single_independent (n x a b) : scaled n [x] a = scaled n [x] b := rfl
+
+/-- The owner gets the native window in the same units as the input clock.
+A lock denies success even at time zero. Network delay never enlarges it. -/
+inductive DefenseKind | parry | dodge deriving DecidableEq, Repr
+
+def defenseWindow (book : Book) (u : Fighter) (kind : DefenseKind) (base : Nat)
+    (policy : Option Stacking := none) : Except Err Nat := do
+  let ctx : Context := {mode := .other}
+  let (lock,axis) := match kind with
+    | .parry => (Axis.lockParry,Axis.parryWindow)
+    | .dodge => (.lockDodge,.dodgeWindow)
+  if !(← adjustments book lock u u ctx).isEmpty then return 0
+  scaled base (← adjustments book axis u u ctx) policy
+
+def inWindow (span elapsed : Nat) : Bool := elapsed < span
+
+theorem closed_defense (elapsed) : inWindow 0 elapsed = false := by simp [inWindow]
+theorem no_late_success {span elapsed} (h : span ≤ elapsed) :
+    inWindow span elapsed = false := by simp [inWindow,Nat.not_lt.mpr h]
+
+/-- Preserve weakness when bypassing affinities. The game still supplies
+the numeric damage formula and non-equipment affinity sources. -/
+inductive Affinity | neutral | weak | resistant | blocked | absorbed deriving Repr, DecidableEq
+
+def converted (book : Book) (u v : Fighter) (mode : Mode) (input : Element) :
+    Except Err Element := do
+  let ctx : Context := {mode,tags.element := some input}
+  let mut choices := []
+  for (axis,element) in [(Axis.convertDark,Element.dark),(.convertVoid,.void),(.convertPhysical,.physical)] do
+    if !(← adjustments book axis u v ctx).isEmpty then choices := element :: choices
+  match choices with
+  | [] => return input
+  | [out] => return out
+  | _ => throw .missingBranch
+
+def affinity (book : Book) (u v : Fighter) (ctx : Context) (native : Affinity) :
+    Except Err Affinity := do
+  let bypass := !(← adjustments book .bypass u v ctx).isEmpty
+  let resist := !(← adjustments book .resist v u ctx).isEmpty
+  if resist && native != .neutral && native != .resistant then throw .missingBranch
+  let base := if resist then Affinity.resistant else native
+  return if bypass && base != .weak then .neutral else base
+
+structure AttackTraits where
+  extraHits : Nat
+  canBreak : Bool
+  ignoresShields : Bool
+  deriving Repr, DecidableEq
+
+def attackTraits (book : Book) (u v : Fighter) (mode : Mode) : Except Err AttackTraits := do
+  let ctx : Context := {mode}
+  let extra ← adjustments book .extraHits u v ctx
+  let breaks ← adjustments book .baseBreak u v ctx
+  let ignores ← adjustments book .pierceAim u v ctx
+  return ⟨extra.sum.toNat,!breaks.isEmpty,pierces book u || !ignores.isEmpty⟩
 
 def discounted (cost : Nat) (deltas : List Int) : Nat := cost - deltas.sum.toNat
 

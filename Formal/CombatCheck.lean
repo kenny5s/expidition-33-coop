@@ -48,7 +48,7 @@ def sizes (c : Catalog) : IO Unit := do
   IO.println s!"Lean checked {c.build}, {c.enemies.size} enemies, {damage.size} handlers with damage calls."
   let modeled := (links.filter (fun slot => (book[slot.2]?.join).isSome)).size
   let pictos := (c.pictos.filter fun p => p.passive.any (fun i => (book[i]?.join).isSome)).size
-  ensure (modeled == 270 && pictos == 135) "modeled equipment links"
+  ensure (modeled == 284 && pictos == 186) "modeled equipment links"
   IO.println s!"Mapped {modeled}/{links.size} weapon slots and {pictos}/{c.pictos.size} Pictos to modeled rules."
 
 def hero : Fighter := {team := .expedition,hp := 10,maxHP := 100,ap := 9}
@@ -85,6 +85,7 @@ def witness (book : Book) (i : Nat) (key : String) (m : Modifier) : IO Unit := d
      tags := {element := m.element,requiredMask := some mask,healing := some true,
               support := some true,sunSkill := some true}}
   let u := {hero with
+    battle := {died := m.gate == .laterLife,revivals := 1,promotions := 1,jumps := 1,parries := 1,dodges := 1},
     equipped := [i],hp := if m.gate == .fullHP then 100 else 5,
     style := {mask := some mask,stance,stains,sun := 1,moon := 1,maskChain := 1,maskChanges := 1,
               history := if m.units == .boostedStreak then ⟨0,1,true⟩ else ⟨1,0,true⟩},shields := 1,
@@ -339,7 +340,92 @@ def maelleChains (c : Catalog) : IO Unit := do
   let left ← expect (run (a.put 0 {maelle with equipped := [shell]}) [change,.effect 0 0 .defensive 1])
   ensure (left.roster[0]?.any (·.has .shell)) "Shell on leaving Virtuose"
 
+def defenseChecks (c : Catalog) : IO Unit := do
+  let book := c.book
+  let actor := fun (keys : List String) => do
+    let ids ← keys.mapM (fun key : String => lookup c.passives (·.key == key))
+    pure {hero with equipped := ids}
+  let long ← actor ["ParryHelper","LongerDodge"]
+  let short ← actor ["ParrySpecialist"]
+  let closed ← actor ["BestDefense"]
+  let mixed ← actor ["ParrySpecialist","ParryHelper"]
+  let check := fun u time =>
+    validateDefense book u {target := 0,input := .parry,reaction := .parry 1,timing := time} none
+  ensure ((check long (some ⟨100,124⟩)).toOption.isSome &&
+    (check long (some ⟨100,125⟩)).toOption.isNone &&
+    (check short (some ⟨100,74⟩)).toOption.isSome &&
+    (check short (some ⟨100,75⟩)).toOption.isNone) "owner-local parry window"
+  ensure ((check long none).toOption.isNone && (check closed none).toOption.isNone &&
+    (check mixed (some ⟨100,0⟩)).toOption.isNone) "unknown window, lock or ambiguous stacking"
+  ensure ((← expect (defenseWindow book long .dodge 80)) == 100 &&
+    (← expect (defenseWindow book closed .dodge 80)) == 0) "dodge duration and lock"
+  let shooter ← actor ["PiercingShot","ComboAttack1","ComboAttack2","ComboAttack3","BreakingAttack"]
+  ensure ((← expect (attackTraits book shooter enemy .aim)) == ⟨0,false,true⟩ &&
+    (← expect (attackTraits book shooter enemy .base)) == ⟨3,true,false⟩) "attack mode separation"
+  let dark ← actor ["SkillsConversionToDark"]
+  let both ← actor ["SkillsConversionToDark","SkillsConversionToVoid"]
+  ensure ((← expect (converted book dark enemy .skill .fire)) == .dark &&
+    (← expect (converted book dark enemy .base .fire)) == .fire &&
+    (converted book both enemy .skill .fire).toOption.isNone) "conflicting element conversions"
+  let bypass ← actor ["BypassAffinities"]
+  let coat ← actor ["DarkCoat"]
+  let ctx : Context := {mode := .skill,tags.element := some .dark}
+  ensure ((← expect (affinity book enemy coat ctx .neutral)) == .resistant &&
+    (← expect (affinity book bypass coat ctx .neutral)) == .neutral &&
+    (← expect (affinity book bypass enemy ctx .weak)) == .weak &&
+    (affinity book enemy coat ctx .weak).toOption.isNone) "resistance and bypass"
+
+def hitChains (c : Catalog) : IO Unit := do
+  let book := c.book
+  let start := fun (keys : List String) => do
+    let ids ← keys.mapM (fun key => lookup c.passives (·.key == key))
+    pure (scene.put 0 {hero with equipped := ids,hp := 100})
+  let hit := fun amount => Event.hit ⟨2,0,{amount,reason := some 1}⟩
+  let run := fun a es => expect (resolve book 500 a es)
+  let get := fun (a : Arena) => expect (a.get 0)
+  let delta := fun u => expect (adjustments book .dealt u enemy {mode := .base})
+  let low ← start ["Shortcut","FreezeOnLowHP","SosPower"]
+  let boundary ← run low [hit 70]
+  ensure ((← get boundary).has .powerful && !(← get boundary).immediateTurn &&
+    (← expect (boundary.get 2)).has .frozen) "inclusive freeze at 30%, strict shortcut"
+  let under ← run boundary [hit 1]
+  ensure ((← get under).immediateTurn && (← get under).spent.length == 2) "cross below 30%"
+  let later ← run under [.endTurn 0,.effect 1 0 .heal 100,hit 80]
+  ensure (!(← get later).immediateTurn) "Shortcut stays spent"
+  let ko ← run low [hit 100]
+  ensure ((← get ko).spent.isEmpty && !(← expect (ko.get 2)).has .frozen) "death skips low HP"
+  let lives ← start ["FirstLife","SecondChance","DamageBonusOnRevive","EmpoweringDeath","LongerPowerful"]
+  ensure ((← delta (← get lives)) == [25]) "first life"
+  let up ← run lives [hit 100,hit 1]
+  ensure ((← delta (← get up)) == [-20,30] && (← get up).hp == 99 &&
+    (← expect (up.get 1)).statuses == [⟨.powerful,1,some 5⟩]) "death effects before next hit"
+  let again ← run up [hit 100,.effect 1 0 .revive 100]
+  ensure ((← delta (← get again)) == [-20,60]) "second revival, one death penalty"
+  let clean ← start ["CleasLife","Immaculate","PowerDodgeCombo","ParryDamageNoDodge"]
+  let dodge := Event.signal 0 2 .dodge
+  let streak ← run clean ([.signal 0 0 .turn,.effect 0 0 .shield 1,hit 40,.signal 0 2 .parry] ++
+    List.replicate 12 dodge)
+  ensure ((← delta (← get streak)) == [30,50,5]) "shielded damage, capped dodges"
+  ensure (resolve book 100 streak [.hit ⟨2,0,{amount := 1}⟩]).toOption.isNone "missing damage reason"
+  let hurt ← run streak [hit 50,.signal 0 0 .turn]
+  ensure ((← delta (← get hurt)).isEmpty && (← get hurt).hp == 50) "injury clears bonuses"
+  ensure ((← get (← run hurt [.signal 0 0 .turn])).hp == 100) "clean interval"
+  let noHeal ← start ["Confident"]
+  ensure ((← get (← run noHeal [hit 50,.effect 1 0 .heal 100])).hp == 50) "blocked heal"
+  let marks ← start ["MarkOnBreak","PowerlessMark","GreatFireBreak","DoubleBurn","CritAppliesBurn"]
+  let broke ← run marks [.signal 0 2 .critical,.signal 0 2 .breakEnemy]
+  let target ← expect (broke.get 2)
+  ensure (target.has .mark && target.has .powerless && target.stacks .burning == 4)
+    "doubling existing Burn does not reapply a new Burn"
+  let gear ← start ["Perfection_StartRankBButLessHP","Perfection_PowerlessOnS","Perfection_HealRankDownMedium"]
+  let ready ← run (gear.put 0 {(← get gear) with style.meter := some (meter 0)}) [.signal 0 0 .battle]
+  ensure ((← get ready).hp == 50 && (← get ready).style.meter.any (·.rank == .b)) "start B"
+  let lost ← run ready [.effect 0 0 .setRank 5,.effect 0 0 .lowerRank 1]
+  ensure ((← get lost).hp == 75 && (← expect (lost.get 2)).has .powerless) "promotion and demotion"
+  defenseChecks c
+
 def rules (c : Catalog) : IO Unit := do
+  hitChains c
   let book := c.book
   let mut count := 0
   let mut modifiers := 0
@@ -380,13 +466,13 @@ def rules (c : Catalog) : IO Unit := do
       catch e => throw <| IO.userError s!"{p.key}: {e}"
       ranks := ranks+1
       continue
-    let source := if [Op.setRank,.raiseRank,.rankBurn,.healAtD,.aureoleOnS].contains r.op then verso 0 else sciel
+    let source := if [Op.startB,.setRank,.raiseRank,.rankBurn,.healAtD,.aureoleOnS].contains r.op then verso 0 else sciel
     let actor := {source with equipped := [i],ap := 0,style.sun := 1}
-    let actor := if r.op == .reverseWheel then {actor with style.wheel := some ⟨1,false⟩,style.mask := some .balanced}
+    let actor := if r.op == .reverseWheel || r.op == .spinOne then {actor with style.wheel := some ⟨1,false⟩,style.mask := some .balanced}
       else if r.op == .almightyRevive then {actor with style.mask := some .almighty} else actor
     let scene := if r.op == .doubleShields then scene.put 1 {hero with shields := 1} else scene
     let a := scene.put 0 (if r.trigger == .death then {actor with hp := 0,life := .dead} else actor)
-    let target := if r.scope == .target && [.healthTint,.reviveTint,.healingAlly,.appliedShield,.appliedShell,.appliedRush,
+    let target := if r.scope == .target && [.energyTint,.healthTint,.reviveTint,.healingAlly,.appliedShield,.appliedShell,.appliedRush,
       .appliedPowerful].contains r.trigger then 1 else 2
     let inputs := {a with
         almightyChecks := [(0,true)],switchHits := [(0,r.op,[⟨0,if r.op == .switchSelf then 0 else 2,{amount := 1,connected := some true}⟩])],
@@ -446,7 +532,7 @@ def rules (c : Catalog) : IO Unit := do
   let charged ← expect (resolve book 60 (scene.put 0 {hero with ap := 0,equipped := [moon,bonus]})
     [.signal 0 2 .base,.spendCharge 0 false])
   ensure (charged.roster[0]?.any fun u => u.style.moon == 0 && u.ap == 1) "moon charge"
-  ensure (techniques == 7 && wheelRules == 2 && count == 215 && modifiers == 122 && ranks == 24 && fates == 35) "passive programs"
+  ensure (techniques == 7 && wheelRules == 2 && count == 248 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
   IO.println s!"Lean exercised {count} callbacks, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
 
 def modifierChains (c : Catalog) : IO Unit := do

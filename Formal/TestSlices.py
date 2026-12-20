@@ -74,6 +74,31 @@ class Slices(unittest.TestCase):
 
 
 class ActionEvidence(unittest.TestCase):
+    def test_low_hp_listener_needs_inclusive_comparison(self):
+        name = "BP_LU_FreezeOnLowHP"
+        steps = [[pc, "", None, None, [call], [], []] for pc, call in
+                 [(339, "SetIntPropertyByName"), (508, "ActivateBuff"), (1205, "LessEqual_DoubleDouble")]]
+        package = {"items": [{"type": "Function", "steps": steps}]}
+        encoder["check_hit_handler"](name, package)
+        steps[-1][4] = ["Less_DoubleDouble"]
+        with self.assertRaises(ValueError):
+            encoder["check_hit_handler"](name, package)
+
+    def test_rank_down_requires_default_and_inheritance(self):
+        name = "BP_LU_Perfection_HealHighOnRankDown"
+        item = {"type": "Default", "name": "Default__" + name, "fields": {"HPRecoveredPercentage": 0.4},
+                "parent": "/BP_LU_Perfection_HealMediumOnRankDown.0"}
+        encoder["check_hit_handler"](name, {"items": [item]})
+        for change in ({"fields": {"HPRecoveredPercentage": 0.25}}, {"parent": "/Other.0"}):
+            with self.assertRaises(ValueError):
+                encoder["check_hit_handler"](name, {"items": [item | change]})
+
+    def test_parry_specialist_uses_two_units(self):
+        verify = encoder["verify_adjustments"]
+        verify("ParrySpecialist", ["damage", "window"], {"damage": 2, "window": Decimal("-0.25")})
+        with self.assertRaises(ValueError):
+            verify("ParrySpecialist", ["damage", "window"], {"damage": 2, "window": Decimal("0.25")})
+
     def test_rank_cost_override(self):
         skill = "FollowUp"
         value = ["int", 2]

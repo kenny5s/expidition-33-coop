@@ -489,7 +489,7 @@ def program (book : Book) (a : Arena) (team : Team) (sk : Skill) (c : Cast) (q :
   | .phoenix =>
     if q > 2 then throw .unmatchedPrompt
     return all .burn 10 ++ (a.members team .dead).map fun i => .effect src i .revive (n+10*q)
-  | .energy => return all .ap n ++ [.signal src src .item]
+  | .energy => return all .ap n ++ c.targets.map (fun t => .signal src t .energyTint) ++ [.signal src src .item]
   | .healingTint | .reviveTint =>
     let [t] := c.targets | throw .invalidTarget
     if sk.program == .healingTint then

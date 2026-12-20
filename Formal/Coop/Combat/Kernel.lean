@@ -18,7 +18,7 @@ abbrev Actor := Nat
 inductive Team | expedition | enemy deriving Repr, DecidableEq
 inductive Life | ready | queued | dead deriving Repr, DecidableEq
 inductive Status
-  | weakFire | greaterDefenseless | fury | shell | powerful | rush | regen | slow | powerless | defenseless | frozen
+  | precision | weakFire | greaterDefenseless | fury | shell | powerful | rush | regen | slow | powerless | defenseless | frozen
   | mark | curse | inverted | stunned | burning | foretell | poison | charm
   | blight | bound | dizzy | exhaust | silenced
   deriving Repr, DecidableEq, FromJson
@@ -54,6 +54,7 @@ inductive Signal
   | hitBurning | hitFrozen | hitSkillStunned | brokeShield | healingSkill | gradientCast
   | drawJustice | drawDeath | drawChariot | drawEmpress
   | leftVirtuose | lowLiving
+  | rankS | belowThirty | atMostThirty | energyTint | buffGiven
   | rankUp | rankDown | maskChange | stanceChange | lethal | other
   deriving Repr, DecidableEq, FromJson
 
@@ -78,7 +79,48 @@ def age (c : Condition) : Option Condition :=
 
 inductive Windup | charging | ready deriving Repr, DecidableEq
 
+/-- Per wearer, sampled between hits. A prior turn must actually exist before
+a clean-turn recovery can fire. Restore this state on mid-fight joins. -/
+structure BattleHistory where
+  started : Bool := false
+  untouchedTurn : Bool := true
+  clean : Bool := false
+  untouched : Bool := true
+  died : Bool := false
+  revivals : Nat := 0
+  promotions : Nat := 0
+  jumps : Nat := 0
+  parries : Nat := 0
+  dodges : Nat := 0
+  deriving Repr, DecidableEq
+
+def BattleHistory.record (h : BattleHistory) : Signal → BattleHistory
+  | .turn => {h with started := true, clean := h.started && h.untouchedTurn, jumps := 0, untouchedTurn := true}
+  | .death => {h with died := true}
+  | .revived => {h with revivals := h.revivals + 1}
+  | .rankUp => {h with promotions := h.promotions + 1}
+  | .jumpCounter => {h with jumps := h.jumps + 1}
+  | .parry => {h with parries := h.parries + 1}
+  | .dodge => {h with dodges := min 10 (h.dodges + 1)}
+  | _ => h
+
+def BattleHistory.injured (h : BattleHistory) (reason : Option Nat) : BattleHistory :=
+  {h with untouched := false, untouchedTurn := false, promotions := 0, parries := 0,
+          dodges := if reason == some 1 then 0 else h.dodges}
+
+theorem dodge_cap (h : BattleHistory) : (h.record .dodge).dodges ≤ 10 :=
+  Nat.min_le_left _ _
+
+theorem damage_resets_streaks (h : BattleHistory) (r) :
+    (h.injured r).promotions = 0 ∧ (h.injured r).parries = 0 ∧
+    ((h.injured r).record .turn).clean = false := by simp [BattleHistory.record,BattleHistory.injured]
+
+theorem death_survives_revival (h : BattleHistory) :
+    ((h.record .death).record .revived).died = true ∧
+    ((h.record .death).record .revived).revivals = h.revivals + 1 := by exact ⟨rfl,rfl⟩
+
 structure Fighter where
+  battle : BattleHistory := {}
   egide : Nat := 0
   initiativeRemoved : Nat := 0
   windup : Option Windup := none
