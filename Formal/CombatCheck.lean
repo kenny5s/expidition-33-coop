@@ -48,7 +48,7 @@ def sizes (c : Catalog) : IO Unit := do
   IO.println s!"Lean checked {c.build}, {c.enemies.size} enemies, {damage.size} handlers with damage calls."
   let modeled := (links.filter (fun slot => (book[slot.2]?.join).isSome)).size
   let pictos := (c.pictos.filter fun p => p.passive.any (fun i => (book[i]?.join).isSome)).size
-  ensure (modeled == 284 && pictos == 186) "modeled equipment links"
+  ensure (modeled == 290 && pictos == 209) "modeled equipment links"
   IO.println s!"Mapped {modeled}/{links.size} weapon slots and {pictos}/{c.pictos.size} Pictos to modeled rules."
 
 def hero : Fighter := {team := .expedition,hp := 10,maxHP := 100,ap := 9}
@@ -424,8 +424,79 @@ def hitChains (c : Catalog) : IO Unit := do
   ensure ((← get lost).hp == 75 && (← expect (lost.get 2)).has .powerless) "promotion and demotion"
   defenseChecks c
 
+def drawCheck (book : Book) (id : Nat) (r : Rule) (kind : DrawKind) (key : String) : IO Unit := do
+  let u := {hero with equipped := [id],ap := 0,style.wheel := some ⟨1,false⟩,style.mask := some .balanced}
+  let u := if kind == .whilePowerful then {u with statuses := [⟨.powerful,1,some 3⟩]} else u
+  let a := scene.put 0 u
+  let events := [Event.signal 0 2 r.trigger]
+  let success := match kind with
+    | .native | .whilePowerful | .delayedMark => DrawResult.fired true
+    | .slot => .position 4
+    | _ => .sample 1 10
+  let d : DrawReport := ⟨0,0,2,id,success⟩
+  let run := fun reports => resolve book 100 {a with reports} events
+  ensure ((run []).toOption.isNone && (run [{d with source := 1}]).toOption.isNone &&
+    (run [{d with target := 1}]).toOption.isNone && (run [{d with passive := id+1}]).toOption.isNone &&
+    (run [{d with serial := 1}]).toOption.isNone) key
+  let b ← expect (run [d])
+  ensure (b.nextDraw == 1 && b.reports.isEmpty &&
+    (resolve book 100 {b with reports := [d]} events).toOption.isNone) key
+  if kind == .slot then
+    ensure (b.roster[0]?.any (fun v => v.style.wheel == some ⟨4,false⟩ && v.style.mask == some .almighty)) key
+    return
+  if kind == .delayedMark || kind == .aimMark then
+    ensure (outcome b == .wait && b.roster[2]?.any (fun t => !t.has .mark) &&
+      (resolve book 50 b [.resumeMark 1 true]).toOption.isNone) key
+    let resumed ← expect (resolve book 50 b [.resumeMark 0 true])
+    ensure (resumed.roster[2]?.any (·.has .mark) && resumed.pendingMarks.isEmpty &&
+      (resolve book 50 resumed [.resumeMark 0 true]).toOption.isNone) key
+    let cancelled ← expect (resolve book 50 b [.resumeMark 0 false])
+    ensure (cancelled.pendingMarks.isEmpty && cancelled.roster[2]?.any (fun t => !t.has .mark)) key
+  else
+    let recipient := if r.scope == .owner then 0 else 2
+    ensure (b.trace.contains (.effect 0 recipient r.op r.amount) && b.roster[recipient]? != a.roster[recipient]?) key
+  let miss := match success with
+    | .fired _ => DrawResult.fired false
+    | _ => .sample 1 1
+  let skipped ← expect (run [{d with result := miss}])
+  ensure (skipped.nextDraw == 1 && skipped.pendingMarks.isEmpty &&
+    !skipped.trace.any (fun e => match e with | .effect .. => true | _ => false)) key
+
+def callbackChains (c : Catalog) : IO Unit := do
+  let book := c.book
+  let id := fun key => lookup c.passives (·.key == key)
+  let links ← ["PowerfulOnShell","RushOnPowerful","ShellOnRush"].mapM id
+  let linked := scene.put 0 {hero with equipped := links}
+  let chain ← expect (resolve book 240 linked [.effect 0 1 .shell 3,.effect 0 1 .shell 5])
+  let ally ← expect (chain.get 1)
+  ensure (ally.has .powerful && ally.has .shell && ally.has .rush &&
+    ally.statuses.all (·.remaining == some 5) && chain.buffChain.isEmpty &&
+    (chain.trace.filter (· == .effect 0 1 .linkedPower 1)).length == 2) "buff cycle scoped to one action"
+  let spins ← ["Masks_BestialMeter+OnParrybutResetOnDMG","Masks_APOnAlmighty"].mapM id
+  let wheel := {hero with
+    equipped := spins,ap := 0,style.wheel := some ⟨3,false⟩,
+    style.mask := some .heavy,style.startingSlot := some 1}
+  let hit := Event.hit ⟨2,0,{amount := 1,reason := some 1,connected := some true}⟩
+  let moved ← expect (resolve book 100 (scene.put 0 wheel) [.signal 0 2 .parry,hit])
+  ensure (moved.roster[0]?.any (fun x => x.ap == 3 && x.style.wheel == some ⟨1,false⟩))
+    "entry grant and reset to observed starting slot"
+  let both ← id "AttackSunItemMoon"
+  let changed ← expect (resolve book 80 (scene.put 0 {sciel with equipped := [both]})
+    [.signal 0 2 .base,.signal 0 0 .item])
+  ensure (changed.roster[0]?.any (fun x => x.style.sun == 1 && x.style.moon == 1)) "two triggers"
+  let burn ← id "AttackBurnWhilePowerful"
+  let strike := Event.hit ⟨0,2,{amount := 1,connected := some true}⟩
+  let draw : DrawReport := ⟨0,0,2,burn,.fired true⟩
+  let base := scene.put 0 {hero with equipped := [burn]}
+  let off ← expect (resolve book 60 {base with reports := [draw]} [strike])
+  ensure (off.nextDraw == 0 && off.reports == [draw]) "inactive condition does not debit a draw"
+  let on ← expect (resolve book 60 off [.effect 0 0 .powerful 3,strike])
+  ensure (on.nextDraw == 1 && on.roster[2]?.any (·.has .burning)) "on-contact draw"
+  IO.println "Ordered draws, delayed Mark, buff cycles and wheel resets passed."
+
 def rules (c : Catalog) : IO Unit := do
   hitChains c
+  callbackChains c
   let book := c.book
   let mut count := 0
   let mut modifiers := 0
@@ -438,8 +509,13 @@ def rules (c : Catalog) : IO Unit := do
     let some r := p.rule | do
       ensure (p.contractOf.unresolved && !supported book (scene.put 0 {hero with equipped := [i]})) p.key
       continue
+    for m in r.modifiers do witness book i p.key m
+    if let some kind := r.draw then
+      try drawCheck book i r kind p.key
+      catch e => throw <| IO.userError s!"{p.key}: {e}"
+      count := count+1
+      continue
     if r.op == .modifier then
-      for m in r.modifiers do witness book i p.key m
       modifiers := modifiers+1
       continue
     if r.op == .longerStep || r.op == .randomStep then
@@ -468,8 +544,11 @@ def rules (c : Catalog) : IO Unit := do
       continue
     let source := if [Op.startB,.setRank,.raiseRank,.rankBurn,.healAtD,.aureoleOnS].contains r.op then verso 0 else sciel
     let actor := {source with equipped := [i],ap := 0,style.sun := 1}
-    let actor := if r.op == .reverseWheel || r.op == .spinOne then {actor with style.wheel := some ⟨1,false⟩,style.mask := some .balanced}
+    let actor := if [Op.reverseWheel,.spinOne,.parrySpin,.maskOnBase].contains r.op then
+        {actor with ap := 1,style.wheel := some ⟨1,false⟩,style.mask := some .balanced}
       else if r.op == .almightyRevive then {actor with style.mask := some .almighty} else actor
+    let scene := if [Op.linkedPower,.linkedRush,.linkedShell].contains r.op then
+        scene.put 1 {hero with statuses := [⟨.shell,1,some 3⟩,⟨.powerful,1,some 3⟩,⟨.rush,1,some 3⟩]} else scene
     let scene := if r.op == .doubleShields then scene.put 1 {hero with shields := 1} else scene
     let a := scene.put 0 (if r.trigger == .death then {actor with hp := 0,life := .dead} else actor)
     let target := if r.scope == .target && [.energyTint,.healthTint,.reviveTint,.healingAlly,.appliedShield,.appliedShell,.appliedRush,
@@ -532,7 +611,7 @@ def rules (c : Catalog) : IO Unit := do
   let charged ← expect (resolve book 60 (scene.put 0 {hero with ap := 0,equipped := [moon,bonus]})
     [.signal 0 2 .base,.spendCharge 0 false])
   ensure (charged.roster[0]?.any fun u => u.style.moon == 0 && u.ap == 1) "moon charge"
-  ensure (techniques == 7 && wheelRules == 2 && count == 248 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
+  ensure (techniques == 7 && wheelRules == 2 && count == 278 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
   IO.println s!"Lean exercised {count} callbacks, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
 
 def modifierChains (c : Catalog) : IO Unit := do

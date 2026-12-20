@@ -257,7 +257,12 @@ def Catalog.valid (c : Catalog) : Bool :=
       (r.op != .fateRule || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
       (r.perk.isSome == (r.op == .rankRule || (r.op == .setRank && r.perk == some .sealed))) &&
       (r.op != .rankRule || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
-      (r.op == .modifier) == !r.modifiers.isEmpty &&
+      (r.draw.isNone || (r.limit == .always && (r.scope == .owner || r.scope == .target) &&
+        r.op != .modifier && r.trigger != .other)) &&
+      ((r.draw == some .slot) == (r.op == .wheelDraw)) &&
+      ((r.draw != some .delayedMark && r.draw != some .aimMark) || (r.scope == .target && r.op == .mark)) &&
+      ((r.op == .modifier || (r.draw == some .native && r.trigger == .dodge && r.op == .ap)) ==
+        !r.modifiers.isEmpty) &&
       (r.op != .modifier || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
       r.modifiers.all (fun m => m.delta != 0 &&
         (m.axis != .immunity || (m.gate == .always && m.delta == 1 && m.units == .one)) &&

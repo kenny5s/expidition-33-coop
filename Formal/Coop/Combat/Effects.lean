@@ -1,4 +1,4 @@
-import Coop.Combat.Modifiers
+import Coop.Combat.Chance
 
 /-! Deterministic replay of a supplied callback order. One event expands
 before its siblings. The order, final hits and chosen targets are inputs.
@@ -32,6 +32,8 @@ inductive Reward
   deriving Repr, DecidableEq
 
 inductive Event
+  | resumeMark (serial : Nat) (applied : Bool)
+  | unwind (actor id : Nat)
   | wheelStep (actor : Actor) (steps : Int)
   | bloodCost (actor : Actor)
   | livingFoe (actor target : Actor)
@@ -73,6 +75,11 @@ inductive Event
 structure Arena where
   roster : Array Fighter
   fields : List FieldEffect := []
+  reports : List DrawReport := []
+  nextDraw : Nat := 0
+  pendingMarks : List (Nat × Actor × Actor) := []
+  /-- Only live while a child of the same buff action is expanding. -/
+  buffChain : List (Actor × Nat) := []
   nextField : Nat := 0
   /-- Host observations in callback order. Flush indices are zero-based. -/
   flushes : List (Actor × Stain × Nat) := []
@@ -109,6 +116,8 @@ def Arena.members (a : Arena) (team : Team) (life : Life := .ready) : List Actor
     a.roster[i]?.any fun v => v.team == team && v.life == life
 
 def Arena.valid (a : Arena) : Bool :=
+  a.buffChain.isEmpty && (a.pendingMarks.map Prod.fst).Nodup &&
+  a.pendingMarks.all (fun (n,i,j) => n < a.nextDraw && i < a.roster.size && j < a.roster.size) &&
   a.roster.all Fighter.valid && (a.fields.map FieldEffect.id).Nodup &&
   (a.fields.map (fun f => (f.holder,f.kind))).Nodup &&
   a.fields.all (fun f => f.id < a.nextField && f.remaining != some 0 &&
@@ -341,6 +350,10 @@ def applyHit (book : Book) (a : Arena) (original : Strike) : Expansion := do
   if s.hit.removedMark == some true && (!contact || !target.has .mark || keep) then throw .stale
   if contact && target.has .mark && !keep && (actor.style.sinceTurn.isSome || actor.style.wheel.isSome) &&
       s.hit.removedMark.isNone then throw .missingBranch
+  let burnDraw := hostile && actor.has .powerful && actor.equipped.any (fun id =>
+    (book[id]?.join).any (·.draw == some .whilePowerful))
+  if burnDraw && s.hit.connected.isNone then throw .missingBranch
+  let strikeSignal := if burnDraw && contact then [Event.signal s.source s.target .strike] else []
   let appliesBurn := hostile && actor.style.stance == .virtuose && hasTechnique book actor .burn
   if appliesBurn && s.hit.connected.isNone then throw .missingBranch
   let strike := if hostile && pierces book actor then {s with hit.shieldable := false} else s
@@ -353,7 +366,11 @@ def applyHit (book : Book) (a : Arena) (original : Strike) : Expansion := do
   if v.hp < target.hp && s.hit.reason.isNone && target.equipped.any (fun id =>
       (book[id]?.join).any (fun r => r.modifiers.any (·.units == .dodges))) then throw .missingBranch
   let low := (thresholds target.hp v.hp v.maxHP).map (Event.signal s.target s.source)
-  return (after.put s.target v,events ++ burn ++ low)
+  let resets := target.alive && target.equipped.any (fun id => (book[id]?.join).any (·.op == .parrySpin))
+  if resets && s.hit.connected != some false && s.hit.reason.isNone then throw .missingBranch
+  let reset := if resets && s.hit.connected != some false && s.hit.reason == some 1 then
+      [Event.signal s.target s.source .resetWheel] else []
+  return (after.put s.target v,events ++ reset ++ burn ++ strikeSignal ++ low)
 
 def switchDamage (a : Arena) (i : Actor) (op : Op) : Expansion := do
   let u ← a.get i
@@ -617,6 +634,25 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   if [Op.shield,.doubleShields,.shieldIfEmpty,.shieldIfSun,.heal].contains op &&
       (← perks book u).contains .sealed then return (a,[])
   match op with
+  | .linkedPower | .linkedRush | .linkedShell =>
+    let (old,next) := match op with
+      | .linkedPower => (Status.shell,Op.powerful)
+      | .linkedRush => (.powerful,.rush)
+      | _ => (.rush,.shell)
+    let some duration := (u.statuses.find? (·.tag == old)).bind (·.remaining) | throw .missingBranch
+    return (a,[.effect src i next duration])
+  | .invert => return set (buff .inverted)
+  | .stun => return set (buff .stunned)
+  | .maskOnBase =>
+    if u.ap == 0 then throw .missingBranch
+    return (a,[.effect i i .loseAP 1,.effect i i .almighty 1])
+  | .sunMoon => return (a,[.effect i i .sun 1])
+  | .almightyAP => grant n
+  | .parrySpin => return (a,[.wheelStep i 1])
+  | .wheelDraw =>
+    let some w := u.style.wheel | throw .missingBranch
+    if n ≥ 9 then throw .stale
+    return (a,[.wheelStep i ((n : Int) - w.slot.val)])
   | .cleanHeal =>
     if u.battle.clean then return (a,[.effect src i .heal n])
     return (a,[])
@@ -821,6 +857,16 @@ def stanceOp : Stance → Op
   | .defensive => .defensive | .virtuose => .virtuose
 
 def expand (book : Book) (a : Arena) : Event → Expansion
+  | .unwind i id => do
+    let key :: rest := a.buffChain | throw .stale
+    if key != (i,id) then throw .stale
+    return ({a with buffChain := rest},[])
+  | .resumeMark serial applied => do
+    let some entry := a.pendingMarks.find? (·.1 == serial) | throw .stale
+    let (_,src,target) := entry
+    if applied && !(← a.get target).alive then throw .invalidTarget
+    return ({a with pendingMarks := a.pendingMarks.erase entry},
+      if applied then [.effect src target .mark 1] else [])
   | .wheelStep i steps => do
     let u ← a.get i
     let some w := u.style.wheel | throw .missingBranch
@@ -994,7 +1040,30 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     let u ← a.get i
     let some (some r) := book[id]? | throw (.unknownPassive id)
     if r.op == .longerStep || r.op == .randomStep then return (a,[])
+    if sig == .item && r.op == .sunMoon then return (a,[.effect i i .moon 1])
+    if sig == .battle && r.op == .almightyAP && u.style.mask == some .almighty then
+      return (a,[.effect i i .ap r.amount])
+    if sig == .resetWheel && r.op == .parrySpin then
+      let some pos := u.style.startingSlot | throw .missingBranch
+      return (a,[.effect i i .wheelDraw pos.val])
     if r.op == .modifier || r.op == .rankRule || r.op == .fateRule || r.op == .stanceRule || sig != r.trigger then return (a,[])
+    if let some kind := r.draw then
+      if kind == .whilePowerful && !u.has .powerful then return (a,[])
+      let d :: rest := a.reports | throw .missingBranch
+      if !d.matches a.nextDraw i target id then throw .stale
+      if (← a.get target).team == u.team then throw .invalidTarget
+      let next := {a with reports := rest,nextDraw := a.nextDraw+1}
+      let receiver := if r.scope == .owner then i else target
+      match ← decideDraw kind r.amount d.result with
+      | .skip => return (next,[])
+      | .apply n => return (next,[.effect i receiver r.op n])
+      | .land slot => return (next,[.effect i i .wheelDraw slot.val])
+      | .deferMark =>
+        return ({next with pendingMarks := (d.serial,i,target) :: a.pendingMarks},[])
+    if [Op.linkedPower,.linkedRush,.linkedShell].contains r.op then
+      if a.buffChain.contains (i,id) then return (a,[])
+      return ({a with buffChain := (i,id) :: a.buffChain},
+        [.effect i target r.op r.amount,.unwind i id])
     if r.op == .revive && sig == .death && u.alive then return (a,[])
     let some v := claim u id r.limit | return (a,[])
     if r.op == .almightyRevive then
@@ -1066,12 +1135,15 @@ def Arena.pendingAureole (a : Arena) :=
   a.roster.any (fun u => u.life == .dead && u.aureole)
 
 def outcome (a : Arena) : Outcome :=
-  if a.fields.any (·.pending > 0) || a.pendingRevives > 0 || a.pendingAureole || a.roster.any (·.life == .queued) then .wait
+  if !a.pendingMarks.isEmpty || a.fields.any (·.pending > 0) || a.pendingRevives > 0 || a.pendingAureole || a.roster.any (·.life == .queued) then .wait
   else match (a.members .expedition).isEmpty, (a.members .enemy).isEmpty with
     | false,false => .fighting
     | false,true => .victory
     | true,false => .defeat
     | true,true => .simultaneous
+
+theorem delayed_mark_blocks (a : Arena) (pending : a.pendingMarks.isEmpty = false) :
+    outcome a = .wait := by simp [outcome,pending]
 
 theorem storm_blocks (a : Arena) (waiting : a.fields.any (·.pending > 0) = true) :
     outcome a = .wait := by simp [outcome,waiting]

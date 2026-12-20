@@ -28,6 +28,7 @@ structure Style where
   meter : Option Meter := none
   mask : Option Mask := none
   wheel : Option Wheel := none
+  startingSlot : Option (Fin 9) := none
   lampCasts : Option Nat := none
   maskChanges : Nat := 0
   maskChain : Nat := 0
@@ -54,7 +55,7 @@ inductive Signal
   | hitBurning | hitFrozen | hitSkillStunned | brokeShield | healingSkill | gradientCast
   | drawJustice | drawDeath | drawChariot | drawEmpress
   | leftVirtuose | lowLiving
-  | rankS | belowThirty | atMostThirty | energyTint | buffGiven
+  | resetWheel | rankS | belowThirty | atMostThirty | energyTint | buffGiven
   | rankUp | rankDown | maskChange | stanceChange | lethal | other
   deriving Repr, DecidableEq, FromJson
 

@@ -25,9 +25,9 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
 | 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 165 ability and 9 item projections. Six Tints require explicit confirmation of an ally target. |
-| 657 passives | Event folders, handlers, effects and settings | 248 event callbacks, 163 modifier rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 178 block standalone resolution when equipped. |
-| 342 Pictos | 288 explicit links, 54 unresolved | 186 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 284 point to projected rules. Supply active slots and the host callback order. |
+| 657 passives | Event folders, handlers, effects and settings | 278 event callbacks (23 with observed draws), 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 148 block standalone resolution when equipped. |
+| 342 Pictos | 288 explicit links, 54 unresolved | 209 point to a projected rule. A missing link blocks the loadout. |
+| 117 weapons | 351 effect slots | 290 point to projected rules. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
@@ -66,7 +66,15 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 
 * `projectValues` takes unmodified values. It evaluates outgoing and incoming damage, Break power, critical chance and shields removed independently. For a base attack of 100 against a burning target, bonuses of 50% and 25% give 175 under addition or 187 under compounding with one final rounding down. With no policy selected, the projection holds. Neither policy establishes the game's actual stacking order.
 * Replay consumes host-confirmed final hit values exactly once. It applies modeled AP discounts at payment and adjusts positive AP gains, healing received and Burn stacks during event resolution. The model treats the eleven Anti effects as immunity to their corresponding status. A blocked Burn cannot award the source AP for applying it.
-* The importer checks numeric settings for 90 of the 163 modifier rules. Other rules use reviewed assumptions, including conditions and constants without corresponding table entries. The coverage report labels these programs `modifier` separately from callbacks. A modeled slot means a rule exists for that slot. It does not establish that a weapon's entire behavior is covered.
+* The importer checks numeric settings for 90 of the 163 modifier-only rules and the Dodge Specialist window. Other rules use reviewed assumptions, including conditions and constants without corresponding table entries. The coverage report labels these programs `modifier` separately from callbacks. A modeled slot means a rule exists for that slot. It does not establish that a weapon's entire behavior is covered.
+
+### Host draws and delayed reactions
+
+[Chance](Coop/Combat/Chance.lean) binds one report to a serial number, source, target and passive. Send failed attempts too. A missing report, wrong actor, reused serial, mismatched result kind or invalid roll stops replay. A supplied ratio represents the normalized engine draw. Status shots accept 1/4, dodge effects require less than 1/4, and Lucky Aim requires less than 3/10. Free Aim activation overwrites class defaults with table values. The exporter checks that data flow, including Precision reading Speed's settings. Where the script supplies a weighted Boolean or the probability is unresolved, replay consumes the observed Boolean.
+
+A successful delayed Mark queues its serial. Only a host continuation can confirm application or cancellation. The sequence outcome stays pending until that continuation arrives. The model doesn't attempt to turn a nominal 0.2 second delay into a particular hit number. Linked Shell, Powerful and Rush inherit the source duration. Each link can activate once in its own nested chain and is available again for a separate action.
+
+Wheel draws use the actual landing slot, preserving orientation. Parry can advance the wheel. A damage reset requires the original starting slot, even when two slots display the same mask. Replay uses explicit base attack, Free Aim, weak point and item notifications. These tests use synthetic observations with the local catalog.
 
 ### Between hits
 

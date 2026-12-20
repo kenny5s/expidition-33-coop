@@ -52,6 +52,8 @@ structure Modifier where
 inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
 inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
 inductive Op
+  | wheelDraw | maskOnBase | parrySpin | almightyAP | sunMoon
+  | invert | stun | linkedPower | linkedRush | linkedShell
   | cleanHeal | precision | freeze | spinOne | startB | doubleBurn | timedBurn
   | longerStep | randomStep | almightyRevive | reverseWheel
   | stanceRule | switchSelf | switchRandom | switchAll | weakFire | egide
@@ -68,6 +70,11 @@ inductive Op
   | mark | defenseless | foretell | cleanse | recharge | play | bomb | suicide | setOne | survivor
   deriving DecidableEq, Repr, FromJson
 
+/-- A sampled comparison, a host-confirmed native outcome, or an absolute wheel position. -/
+inductive DrawKind
+  | shot | evade | weakPoint | native | aim20 | aim33 | aimMark | delayedMark | slot | whilePowerful
+  deriving Repr, DecidableEq, FromJson
+
 structure Rule where
   trigger : Signal
   scope : Scope
@@ -78,6 +85,7 @@ structure Rule where
   perk : Option Perk := none
   talent : Option Talent := none
   technique : Option Technique := none
+  draw : Option DrawKind := none
   deriving Repr, DecidableEq, FromJson
 
 abbrev Book := Array (Option Rule)

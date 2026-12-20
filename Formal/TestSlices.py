@@ -74,6 +74,17 @@ class Slices(unittest.TestCase):
 
 
 class ActionEvidence(unittest.TestCase):
+    def test_status_shot_requires_exact_cutoff(self):
+        test = "LessEqual_DoubleDouble"
+        steps = [[pc, "", None, None, [name], [], []] for pc, name in [(113, test), (616, "ActivateBuff")]]
+        threshold = ["decimal", "0.25"]
+        expr = ["assign", local("ok"), call(test, local("draw"), threshold)]
+        package = {"items": [{"type": "Function", "steps": steps, "operands": {"113": expr}}]}
+        encoder["check_hit_handler"]("BP_LU_StatusShotParent", package)
+        threshold[1] = "0.5"
+        with self.assertRaises(ValueError):
+            encoder["check_hit_handler"]("BP_LU_StatusShotParent", package)
+
     def test_low_hp_listener_needs_inclusive_comparison(self):
         name = "BP_LU_FreezeOnLowHP"
         steps = [[pc, "", None, None, [call], [], []] for pc, call in

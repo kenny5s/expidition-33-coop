@@ -14,11 +14,11 @@ BUILD = "23765773"
 RULES = {}
 
 
-def add(keys, trigger, op, amount, scope="owner", limit="always"):
+def add(keys, trigger, op, amount, scope="owner", limit="always", *, draw=None):
     for key in keys.split():
         if key in RULES:
             raise ValueError("Duplicate rule " + key)
-        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None)
+        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None, draw=draw)
 
 
 add("AutoDeath", "battle", "suicide", 1)
@@ -571,6 +571,38 @@ for element in ("Dark", "Physical", "Void"):
     adjust("SkillsConversionTo" + element, "convert" + element, 1, "skill")
 adjust("SkillsLightToPhysical", "convertPhysical", 1, "skillElement", element="light")
 
+# One report per callback, including failed rolls. The report identifies
+# the wearer, opponent, passive and position in the host's draw stream.
+for name, op, duration in (("BurnShot", "timedBurn", 5), ("FrozenShot", "freeze", 5),
+                           ("InvertShot", "invert", 5), ("StunShot", "stun", 5),
+                           ("PowerbreakerShot", "powerless", 3)):
+    add(name, "aim", op, duration, "target", draw="shot")
+for name, op, scope in (("BurningDodge", "timedBurn", "target"),
+                        ("DefenseBreakerDodge", "defenseless", "target"),
+                        ("PowerRiserDodge", "powerful", "owner"),
+                        ("DefenseRiserDodge", "shell", "owner")):
+    add(name, "dodge", op, 5 if name in ("BurningDodge", "PowerRiserDodge") else 3, scope, draw="evade")
+add("LuckyAim", "weakPoint", "ap", 1, draw="weakPoint")
+add("DodgeSpecialist", "dodge", "ap", 1, draw="native")
+adjust("DodgeSpecialist", "dodgeWindow", -25)
+add("AttackBurnWhilePowerful", "strike", "timedBurn", 3, "target", draw="whilePowerful")
+add("FreeAimEnergy", "aim", "ap", 1, draw="native")
+add("FreeAimBurnShot", "aim", "timedBurn", 3, "target", draw="aim20")
+add("FreeAimInvertedShot", "aim", "invert", 5, "target", draw="aim33")
+add("FreeAimMarkingShot", "aim", "mark", 1, "target", draw="aimMark")
+add("StayMarked", "hitMarked", "mark", 1, "target", draw="delayedMark")
+for name, op in (("Powerful", "powerful"), ("Precision", "precision"), ("Shell", "shell"), ("Speed", "rush")):
+    add("FreeAim" + name, "aim", op, 3, draw="aim20")
+add("Masks_WheelSpinOnAttack", "base", "wheelDraw", 0, draw="slot")
+add("Masks_WheelSpinOnFreeAimShot", "aim", "wheelDraw", 0, draw="slot")
+add("Masks_APOnAlmighty", "almighty", "almightyAP", 3)
+add("Masks_AttackAP-ButAlmighty", "base", "maskOnBase", 1)
+add("Masks_BestialMeter+OnParrybutResetOnDMG", "parry", "parrySpin", 1)
+add("AttackSunItemMoon", "base", "sunMoon", 1)
+add("PowerfulOnShell", "appliedShell", "linkedPower", 1, "target")
+add("RushOnPowerful", "appliedPowerful", "linkedRush", 1, "target")
+add("ShellOnRush", "appliedRush", "linkedShell", 1, "target")
+
 MULTIPLIERS = set("""
 BestDefense BreakDamageOnBaseAttack DoubleBurn EvasiveHealer GlassCanon IncreaseCritDamage
 SoloFighter EffectiveHeal Stance_Heal+OnDStance Masks_DMG+FreeAimIfNotAlmighty
@@ -588,6 +620,8 @@ def verify_adjustments(name, keys, settings):
         if settings["Warming_MaxStack"] != 5:
             raise ValueError("Review warming cap")
         keys = [k for k in keys if k != "Warming_MaxStack"]
+    if name == "DodgeSpecialist":
+        keys = [k for k in keys if k != "DodgeSpecialist_APGainChance"]
     if name == "ComboAttack1":
         if len(keys) != 2 or settings[keys[1]] != 1:
             raise ValueError("Review Combo Attack increments")
@@ -1497,6 +1531,23 @@ def check_fate_handler(key, package):
 # Check the handler sites as well as the numeric rows. A child with no
 # implementation has to inherit the expected implementation on this build.
 HIT_SITES = {
+    "BP_LU_StatusShotParent": {113: "LessEqual_DoubleDouble", 616: "ActivateBuff"},
+    "BP_LU_DodgeCanInflictStatus": {348: "Less_DoubleDouble", 761: "ActivateBuff", 1389: "ActivateBuff"},
+    "BP_LU_FreeAimShotEffectParent": {214: "LessEqual_DoubleDouble", 229: "ActivateBuff", 333: "Delay"},
+    "BP_LU_FreeAimShotEffect_ApplyBuffOnSelf": {179: "ActivateBuff"},
+    "BP_LU_APFreeAim_50Recover": {91: "Less_DoubleDouble", 181: "Add_IntInt"},
+    "BP_LU_AttackBurnWhilePowerful": {307: "RandomBoolWithWeight", 808: "ActivateBuff"},
+    "BP_LU_DodgeSpecialist": {53: "GetDodgeWindowModifier", 580: "RandomBoolWithWeight", 715: "GainAP"},
+    "BP_LU_FreeAimEnergy": {119: "GainAP"},
+    "BP_LU_StayMarked": {15: "Delay", 192: "ActivateBuff", 237: "RandomBool"},
+    "BP_LU_AttackSunItemMoon": {221: "AddSunCharges", 289: "AddMoonCharges"},
+    "BP_LU_Masks_APOnAlmighty": {443: "GainAP", 746: "GainAP"},
+    "BP_LU_Masks_AttackAP-ButAlmighty": {100: "Subtract_IntInt", 205: "OverrideCurrentMask"},
+    "BP_LU_Masks_BestialMeter+OnParrybutResetOnDMG": {354: "AddMeter", 751: "GetStartingPosition", 796: "OverrideCurrentMeter"},
+    "BP_LU_Masks_WheelSpinOnAttack": {250: "RandomIntegerInRange", 292: "OverrideCurrentMeter"},
+    "BP_LU_Masks_WheelSpinOnFreeAimShot": {327: "RandomIntegerInRange", 369: "OverrideCurrentMeter"},
+    **{"BP_LU_" + name: {228: "WasBuffCreatedByOuterInActionChain", 348: "SetIntPropertyByName", 523: "ActivateBuff"}
+       for name in ("PowerfulOnShell", "RushOnPowerful", "ShellOnRush")},
     "BP_LU_AutoBurn": {270: "SetIntPropertyByName", 311: "ActivateBuff"},
     "BP_LU_AutoCurse": {157: "SetIntPropertyByName", 198: "ActivateBuff"},
     "BP_LU_BestDefense": {56: "AddDodgeLock", 114: "AddParryLock", 290: "AddDamageModifier"},
@@ -1556,6 +1607,12 @@ HIT_SITES = {
     "BP_LU_rewardingMark": {513: "GainAP"},
 }
 HIT_PARENTS = {
+    **{"BP_LU_" + name: "StatusShotParent" for name in
+       ("FireShot", "FrozenShot", "InvertShot", "PowerlessShot", "StunShot")},
+    **{"BP_LU_Dodge" + name: "DodgeCanInflictStatus" for name in ("Burn", "Defensless", "Power", "Shell")},
+    **{"BP_LU_FreeAim" + name: "FreeAimShotEffectParent" for name in ("BurnShot", "InvertedShot", "MarkingShot")},
+    **{"BP_LU_FreeAim" + name: "FreeAimShotEffect_ApplyBuffOnSelf" for name in
+       ("Powerful", "Precision", "Shell", "Speed")},
     **{"BP_LU_" + e + "Coat": "AffinitiesParent" for e in
        ("Dark", "Earth", "Fire", "Ice", "Light", "Physical", "Thunder")},
     **{"BP_LU_Sos" + e: "SosStatusEffect" for e in ("Power", "Precision", "Rush", "Shell")},
@@ -1567,6 +1624,26 @@ HIT_PARENTS = {
     "BP_LU_Perfection_HealMediumOnRankDown": "Perfection_HealLowOnRankDown",
 }
 HIT_SETTINGS = {
+    "AttackBurnWhilePowerful_BurnDamageMultiplier": "1",
+    "AttackBurnWhilePowerful_ChanceToBurn": "0.2",
+    "AttackBurnWhilePowerful_Duration": "3",
+    "DodgeSpecialist_APGainChance": "0.5",
+    "DodgeSpecialist_DodgeWindowDecrease": "-0.25",
+    "FreeAimBurnShot_BuffToApplyDuration": "3",
+    "FreeAimBurnShot_ChancePercentage": "20",
+    "FreeAimEnergy_ApGainAmount": "1",
+    "FreeAimInvertedShot_BuffToApplyDuration": "5",
+    "FreeAimInvertedShot_ChancePercentage": "33",
+    "FreeAimMarkingShot_BuffToApplyDuration": "99",
+    "FreeAimMarkingShot_ChancePercentage": "20",
+    "FreeAimPowerful_BuffToApplyDuration": "3",
+    "FreeAimPowerful_ChancePercentage": "20",
+    "FreeAimSpeed_BuffToApplyDuration": "3",
+    "FreeAimSpeed_ChancePercentage": "20",
+    "FreeAimShell_BuffToApplyDuration": "3",
+    "FreeAimShell_ChancePercentage": "20",
+    "Masks_APOnAlmighty_BonusAP": "3",
+    "Masks_BestialMeter+OnParrybutResetOnDMG_ParryMeter": "1",
     "AutoBurn_Duration": "3",
     "AutoCurse_Duration": "4",
     "CritAppliesBurn_BurnDamageMultiplier": "1",
@@ -1588,12 +1665,39 @@ def check_hit_handler(key, package):
     items = package["items"]
     if key in HIT_PARENTS:
         parent = "/BP_LU_" + HIT_PARENTS[key] + ".0"
-        if not any((x.get("parent") or "").endswith(parent) for x in items) or any(
-                x["type"] == "Function" for x in items):
+        functions = {x["name"] for x in items if x["type"] == "Function"}
+        expected = {"ActivateBuff", "ExecuteUbergraph_" + key} if key.startswith("BP_LU_FreeAim") else set()
+        if not any((x.get("parent") or "").endswith(parent) for x in items) or functions != expected:
             raise ValueError("Review passive inheritance " + key)
     sites = {(s[0], call) for f in items if f["type"] == "Function" for s in f["steps"] for call in s[4]}
     if not set(HIT_SITES.get(key, {}).items()) <= sites:
         raise ValueError("Review combat callback " + key)
+    cuts = {"BP_LU_StatusShotParent": ("113", "0.25"), "BP_LU_DodgeCanInflictStatus": ("348", "0.25"),
+            "BP_LU_APFreeAim_50Recover": ("91", "30.0")}
+    if key in cuts:
+        pc, threshold = cuts[key]
+        if not any(expr[0] == "assign" and expr[2][0] == "call" and expr[2][1] == HIT_SITES[key][int(pc)]
+                   and expr[2][2][-1] == ["decimal", threshold]
+                   for item in items if (expr := item.get("operands", {}).get(pc))):
+            raise ValueError("Review random threshold " + key)
+    if key in HIT_PARENTS and key.startswith("BP_LU_FreeAim"):
+        # Both values are overwritten at activation. Precision reads Speed's rows.
+        graph, = [x["operands"] for x in items if x["name"] == "ExecuteUbergraph_" + key]
+        prefix = "FreeAimSpeed" if key == "BP_LU_FreeAimPrecision" else key.removeprefix("BP_LU_")
+        for pc, suffix in (("10", "_ChancePercentage"), ("109", "_BuffToApplyDuration")):
+            if graph[pc][2][2][:2] != [["table", "DT_Balancing_Luminas"], ["name", prefix + suffix]]:
+                raise ValueError("Review Free Aim table " + key)
+        if (graph["73"][1] != ["field", "ChancePercentage"] or graph["73"][2][-1] != graph["10"][2][2][2]
+                or graph["172"][2][1] != "FTrunc" or graph["172"][2][2][0][-1] != graph["109"][2][2][2]
+                or graph["218"] != ["assign", ["field", "BuffToApplyTurn Duration"], graph["172"][1]]):
+            raise ValueError("Review Free Aim activation " + key)
+        default, = [f["fields"] for f in items if f["name"].startswith("Default__")]
+        expected = {"BP_LU_FreeAimBurnShot": (50, 3), "BP_LU_FreeAimInvertedShot": (33, 5),
+                    "BP_LU_FreeAimMarkingShot": (25, 99)}.get(key, (25, 4))
+        if (default["ChancePercentage"], default["BuffToApplyTurn Duration"]) != expected:
+            raise ValueError("Review Free Aim class defaults " + key)
+        if key == "BP_LU_FreeAimMarkingShot" and default["DelayBeforeApplyingBuff"] != 0.2:
+            raise ValueError("Review delayed Mark")
     if key.startswith(("BP_LU_Sos", "BP_LU_Perfection_Heal")):
         default, = [f["fields"] for f in items if f["name"].startswith("Default__")]
         if key.startswith("BP_LU_Sos"):
@@ -1800,7 +1904,7 @@ def encode(db, raw):
         if RULES.get(p["id"], {}).get("modifiers") and keys:
             verify_adjustments(p["id"], keys, luminas)
             checked_modifiers += 1
-    if checked_modifiers != 90:
+    if checked_modifiers != 91:
         raise ValueError("Review modifier balance coverage")
     passives = [dict(key=p["id"], rule=RULES.get(p["id"]), conflict=p["id"] in CONFLICTS,
                      triggers=parts(p["event_folders"]) + parts(p["handlers"]),
@@ -1952,6 +2056,8 @@ def model(rule):
         return "foretell"
     if rule["op"] == "rankRule":
         return "perfection"
+    if rule["draw"] is not None:
+        return "observed draw"
     return "modifier" if rule["modifiers"] else "callback"
 
 
