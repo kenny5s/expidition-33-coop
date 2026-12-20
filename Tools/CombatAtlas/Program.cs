@@ -1,0 +1,161 @@
+using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Versions;
+using CUE4Parse.Compression;
+using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.AssetRegistry;
+using CUE4Parse.UE4.Objects.UObject;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using System.Security.Cryptography;
+
+// Read installed, unencrypted content only. Never enumerate ~mods or saved profiles.
+if (args.Length < 3) throw new ArgumentException("Expected Steam Paks folder, mappings, and private cache folder");
+string output = Path.GetFullPath(args[2]);
+Directory.CreateDirectory(output);
+string decoder = Path.Combine(output, "oodle-data-shared.dll");
+using (var stream = File.OpenRead(decoder))
+    if (Convert.ToHexString(SHA256.HashData(stream)) != "CBA19529D0A3B5EC9C630E95652AF01E123AE29A34A8A5F7507F5BCF23D9E82B")
+        throw new InvalidDataException("Use the pinned Windows OodleUE data library.");
+OodleHelper.Initialize(decoder);
+using var provider = new DefaultFileProvider(args[0], SearchOption.TopDirectoryOnly,
+    new VersionContainer(EGame.GAME_UE5_4), StringComparer.OrdinalIgnoreCase);
+provider.Initialize();
+provider.Mount();
+provider.MappingsContainer = new FileUsmapTypeMappingsProvider(args[1]);
+provider.ReadScriptData = true;
+using var reader = provider.Files["Sandfall/AssetRegistry.bin"].CreateReader();
+var registry = new FAssetRegistryState(reader);
+string[] tableNames = ["DT_PassiveEffects", "DT_PictosDefinitions", "DT_jRPG_Enemies", "DT_jRPG_CharacterDefinitions",
+    "DT_WeaponDefinitions", "ST_MainCharacters_Skills", "ST_Enemies_Skills", "ST_Enemies_Name", "ST_Characters_Name",
+    "ST_PassiveEffects", "ST_Buffs_StatusEffects", "DT_Balancing_BattleDifficultySettings",
+    "DT_Balancing_EnemySkills", "DT_Balancing_MainCharacterSkills", "DT_Balancing_Luminas"];
+string? Select(string type, string path)
+{
+    string name = Path.GetFileName(path);
+    if (!path.StartsWith("/Game/") || path.StartsWith("/Game/L10N/")) return null;
+    if (name is "DT_jRPG_Items" or "DT_jRPG_Items_Composite" or "DT_ShapeshiftCaptureLootItems" or
+        "E_PassiveEffectCategory" or "E_jRPG_StatType" or "ESkillType" or "E_jRPG_TargetingType" or
+        "EAttackType" or "EElementalAffinity" or "ESkillElementOverride" || type == "BP_DataAsset_Item_Pictos_C") return "gear";
+    if (tableNames.Contains(name)) return "tables";
+    if (type is "BP_DataAsset_Skill_C" or "BP_DataAsset_SkillGraph_C") return "skills";
+    bool enemies = path.StartsWith("/Game/Characters/Enemies/") || path.StartsWith("/Game/Characters/Gestrals/");
+    if (type == "LevelSequence" && (enemies || path.Contains("/EpicBattleSequence/") || path.Contains("/BattleTurn/"))) return "sequences";
+    if (type == "AnimMontage" && enemies) return "montages";
+    if (type == "AnimSequence" && enemies) return "animations";
+    if (type != "Blueprint") return null;
+    if (path.Contains("/Gameplay/Lumina/") || path.Contains("/Gameplay/Buffs/")) return "passives";
+    if (path.Contains("/Gameplay/Battle/Skills/") || path.Contains("/SkillDataComponents/")) return "actions";
+    if (name is "BP_jRPG_Character_Battle_Base" or "AC_jRPG_CharacterBattleStats" or "AC_jRPG_BattleManager" or
+        "BP_jRPG_Enemy_Battle_Base" or "BP_EpicBattleSequenceActor" or "AC_jRPG_TargetingManager") return "engine";
+    if (enemies && !name.StartsWith("ABP_")) return "actors";
+    return null;
+}
+var selected = registry.PreallocatedAssetDataBuffers
+    .Select(a => (path:a.PackageName.Text, group:Select(a.AssetClass.Text, a.PackageName.Text)))
+    .Where(x=>x.group != null).Distinct().OrderBy(x=>x.path, StringComparer.Ordinal).GroupBy(x=>x.group);
+Console.WriteLine($"{provider.Files.Count} indexed files. {provider.MountedVfs.Count} mounted containers.");
+foreach (var batch in selected)
+{
+    if (args.Length > 3 && !args.Skip(3).Contains(batch.Key)) continue;
+    var group = batch.Key!;
+    int count=0, errors=0;
+    string file = Path.Combine(output, group + ".jsonl");
+    using (var writer = new StreamWriter(file + ".tmp"))
+    {
+        foreach (var (path, _) in batch)
+        {
+            try
+            {
+                string filename = "Sandfall/Content/" + path[6..] + ".uasset";
+                var pkg = provider.LoadPackage(provider.Files[filename]);
+                var items = new List<object>();
+                foreach (var obj in pkg.GetExports())
+                {
+                    if (obj is UFunction fn)
+                    {
+                        if (group != "montages")
+                            items.Add(Summary(JObject.FromObject(fn)));
+                        continue;
+                    }
+                    if (group == "sequences" && obj.ExportType is not ("MovieSceneEventTriggerSection" or
+                        "MovieScene" or "MovieSceneSkeletalAnimationSection" or "MovieSceneSlomoSection" or "MovieSceneEventTrack" or "MovieSceneEventRepeaterSection" or "LevelSequence")) continue;
+                    if (group is "actors" or "engine" or "actions" or "passives" &&
+                        obj.ExportType != "BlueprintGeneratedClass" && !obj.Name.StartsWith("Default__")) continue;
+                    if (group=="montages" && obj.ExportType!="AnimMontage") continue;
+                    if (group=="animations" && obj.ExportType!="AnimSequence") continue;
+                    var item = JObject.FromObject(obj);
+                    if (group is "sequences" or "montages" or "animations")
+                    {
+                        var props = item["Properties"] as JObject ?? new JObject();
+                        string[] keep = ["PlaybackRange","TickResolution","DisplayRate","EventChannel","bIsActive","Range",
+                            "Sections","bIsEvalDisabled","Notifies","SequenceLength","RateScale","CompositeSections","SectionRange","FloatCurve","Params","TargetFrameRate"];
+                        if (props["Params"] is JObject anim) anim.Remove("Weight");
+                        items.Add(new {type=obj.ExportType,name=obj.Name,
+                            fields=props.Properties().Where(p=>keep.Contains(p.Name)).ToDictionary(p=>p.Name,p=>p.Value)});
+                    }
+                    else if (group is "tables" or "skills" or "gear") items.Add(item);
+                    else
+                    {
+                        var props = item["Properties"] as JObject ?? new JObject();
+                        items.Add(new {type=obj.ExportType,name=obj.Name,parent=item["Super"]?["ObjectPath"],
+                            refs=Paths(props),fields=props.Properties().Where(p=>p.Value.Type is JTokenType.Integer or
+                                JTokenType.Float or JTokenType.Boolean).ToDictionary(p=>p.Name,p=>p.Value)});
+                    }
+                }
+                if (items.Count == 0) throw new InvalidDataException("No readable exports");
+                writer.WriteLine(JsonConvert.SerializeObject(new {path,items}));
+                count++;
+            }
+            catch(Exception ex)
+            {
+                errors++;
+                writer.WriteLine(JsonConvert.SerializeObject(new {path,error=ex.Message[..Math.Min(240,ex.Message.Length)]}));
+            }
+        }
+    }
+    File.Move(file+".tmp",file,true);
+    Console.WriteLine($"{group} • {count} packages, {errors} errors");
+}
+
+static string[] Paths(JObject root) => root.Descendants().OfType<JProperty>()
+    .Where(p=>p.Name is "ObjectPath" or "AssetPathName" && p.Value.Type==JTokenType.String)
+    .Select(p=>p.Value.ToString().Split('.')[0]).Where(v=>v.StartsWith("/Game/")).Distinct().ToArray();
+
+// Keep only call-site and table reference metadata. Omit executable scripts.
+static object Summary(JObject fn)
+{
+    var steps = new List<object>();
+    foreach (var node in fn["ScriptBytecode"]?.OfType<JObject>() ?? [])
+    {
+        var calls=new List<string>();
+        var keys=new List<string>();
+        int? entry=null;
+        foreach(var t in node.DescendantsAndSelf().OfType<JObject>())
+        {
+            if (t["Function"] is JToken f)
+            {
+                string called = (f as JObject)?["ObjectName"]?.ToString().TrimEnd('\'').Split(':').Last() ?? f.ToString();
+                calls.Add(called);
+                if (called.StartsWith("ExecuteUbergraph_") && t["Parameters"]?.First?["Value"]?.Type==JTokenType.Integer)
+                    entry=(int?)t["Parameters"]?.First?["Value"];
+            }
+            // Latent nodes resume the event graph at an explicit continuation.
+            if (t["Token"]?.ToString()=="EX_StructConst" &&
+                t["Struct"]?["ObjectName"]?.ToString()=="Class'LatentActionInfo'" &&
+                t["Properties"] is JArray latent && latent.Count>=3 &&
+                latent[0]?["Token"]?.ToString()=="EX_SkipOffsetConst" &&
+                latent[2]?["Value"]?.ToString() is string graph && graph.StartsWith("ExecuteUbergraph_"))
+            {
+                calls.Add(graph);
+                entry=(int?)latent[0]?["Value"];
+            }
+            if (t["Token"]?.ToString() is "EX_NameConst" or "EX_StringConst" or "EX_UnicodeStringConst"
+                && t["Value"]?.Type==JTokenType.String && t["Value"]!.ToString().Length<=180)
+                keys.Add(t["Value"]!.ToString());
+        }
+        var refs=Paths(node).Where(p=>p!=fn["Outer"]?["ObjectPath"]?.ToString().Split('.')[0]).ToArray();
+        string kind = node["Token"]!.ToString()[3..];
+        steps.Add(new object?[]{node["StatementIndex"],kind,node["CodeOffset"]??node["PushingAddress"],entry,calls,keys,refs});
+    }
+    return new {type="Function",name=fn["Name"],steps};
+}

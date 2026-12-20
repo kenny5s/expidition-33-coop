@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>NativeCoop • Combat atlas</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f3eada;background:#111a1c;font:15px/1.48 system-ui,sans-serif}
+body{--line:#324245;--muted:#aec0bd;--gold:#f1cd91;--mint:#94dcc4}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px;background:#19282b;cursor:pointer;padding:8px 12px}
+button:hover,button:focus-visible,select:focus-visible,input:focus-visible{outline:1px solid var(--gold)}
+header{padding:26px 3vw 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+h1,h2,h3{font-family:Georgia,serif;margin:0;font-weight:normal}h1{font-size:37px;line-height:1.23}h2{font-size:29px}h3{font-size:24px;overflow-wrap:anywhere;line-height:1.25}
+small,dt{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--gold);font-weight:650}
+header p,article p,main p{margin:6px 0;color:var(--muted);max-width:78ch}
+main{padding:22px 3vw;display:grid;grid-template-columns:215px minmax(0,1fr);gap:2.5vw}
+nav button{width:100%;display:flex;justify-content:space-between;text-align:left;border:0;background:transparent;font-size:14px;padding:6px 9px}
+nav button[aria-pressed=true]{background:#29423e;color:var(--mint)}
+nav small{display:block;margin:20px 9px 6px}nav small:first-child{margin-top:6px}
+nav span{color:var(--muted);font-size:12px;align-self:center;font-variant-numeric:tabular-nums}
+#tools{display:flex;flex-wrap:wrap;gap:8px;margin:15px 0 12px}input{cursor:text;flex:1;min-width:185px;padding:10px 14px}input::placeholder{color:var(--muted)}
+#content{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(320px,40%);align-items:start}
+#list,article{border-radius:9px;border:1px solid var(--line);overflow:auto;background:#162225;max-height:68vh;scrollbar-color:#496265 transparent}
+#list button{font-size:14px;border:0;border-bottom:1px solid var(--line);display:block;width:100%;text-align:left;overflow-wrap:anywhere;padding:12px 14px;background:none;border-radius:0}
+#list button:hover{background:#1b3032;outline:none}#list button[aria-current=true]{border-left:3px solid var(--mint);background:#223b3c;padding-left:11px}
+#list button strong{font-weight:600;display:block}#list button span{color:var(--muted);font-size:13px;display:block;margin-top:3px}
+#list>p{padding:16px}#pager{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:13px;margin-bottom:10px}
+#pager button{padding:4px 10px;margin-left:6px;font-size:13px}button:disabled{opacity:.4;cursor:default}
+article{padding:17px 19px;background:#18272a;overflow-wrap:anywhere}article button{color:var(--mint);font-size:13px;margin:5px 6px 5px 0}
+article h3{margin:3px 0 12px}article p{font-size:14px}dl{margin:0}dt{margin:13px 0 2px;letter-spacing:.8px}dd{margin:0;font-size:14px;white-space:pre-wrap}
+.chip{display:inline-block;background:#244039;padding:4px 8px;font-size:12px;color:var(--mint);border-radius:4px}
+.rail{height:38px;margin:16px 0 5px;position:relative;border-bottom:1px solid #748989;background:linear-gradient(transparent,#2d4142);border-radius:4px}
+.rail i{position:absolute;bottom:0;width:3px;height:29px;background:var(--gold)}
+.rail i.speed{height:9px;background:var(--mint)}.legend{font-size:12px;color:var(--muted)}.legend b{color:var(--gold)}.legend em{color:var(--mint);font-style:normal}
+#quick button{font-size:13px;margin:3px 0 3px 4px;color:var(--gold)}
+#note{font-size:14px}#meta{font-size:13px}
+@media(max-width:1050px){main{display:block}nav{display:flex;overflow:auto;gap:6px;padding:4px;margin-bottom:16px}nav button{width:auto;white-space:nowrap;border:1px solid var(--line);gap:6px}nav small{display:none}}
+@media(max-width:740px){#content{display:flex;flex-direction:column}#list,article{width:100%}#list{max-height:36vh}article{max-height:none}header{padding-top:14px}h1{font-size:30px}}
+</style></head>
+<body>
+<header><div><small>NativeCoop / Expedition 33</small><h1>Combat atlas</h1><p id="meta"></p></div>
+<div id="quick"><button id="example">Glaise example</button><button id="party">Team attacks</button><button id="life">Death &amp; revival</button><button id="timing">Timing settings</button></div>
+</header>
+<main><nav id="nav" aria-label="Tables"></nav>
+<section><h2 id="heading"></h2><p id="note"></p>
+<div id="tools"><input type="search" id="query" aria-label="Search this table" placeholder="Search names, effects, calls or asset paths…"><select id="filter" aria-label="Filter results"></select><button id="reset">Clear</button></div>
+<div id="pager"><span id="count" aria-live="polite"></span><div><button id="prev">Previous</button><button id="next">Next</button></div></div>
+<div id="content"><div id="list"></div><article id="detail"></article></div>
+</section></main>
+<script type="application/json" id="catalog">/*DATA*/</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),{meta,tables}=JSON.parse($('catalog').textContent);
+const groups=[
+ ['Party mechanics','party_attacks','lifecycle','pictos','passives','weapon_effects'],
+ ['Roster','skills','characters','enemies','enemy_actions','attack_text'],
+ ['Timing','sequences','events','time_scaling','animation_links','animations','montages','notifies'],
+ ['References','balance','blueprints','functions','sequence_links','scan_issues']];
+const labels={party_attacks:'Team attack candidates',lifecycle:'Death & revival',pictos:'Pictos',passives:'All passive effects',skills:'Character skills',attack_text:'Attack announcements',events:'Sequence events',balance:'Balance values',notifies:'Animation notifies',functions:'Blueprint handlers',time_scaling:'Speed curves'};
+const help={
+ party_attacks:'These handlers reference a sequence and can call AcquireTargetAllHeroes. Conditional branches may select fewer targets. Open a record to inspect its markers and speed changes.',
+ lifecycle:'Potential death, kill and revival interactions found by name, description or call. Trigger order and eligibility depend on runtime conditions.',
+ pictos:'Each explicit link follows the inventory item to its Picto asset and passive row. Unresolved entries include test and placeholder data.',
+ passives:'Includes weapon passives, other buffs and possible unused definitions. Listed calls are static possibilities.',
+ skills:'Includes shared skill graphs, gradient attacks and nine item actions. Empty AP costs are unspecified. Graph membership does not establish whether a skill is currently usable.',
+ enemies:'Includes bosses, encounter variants, helpers and test rows. Associated sequences include references from parent Blueprints.',
+ enemy_actions:'Static paths from named enemy functions. A handler can reference multiple attacks and may branch before reaching a call.',
+ sequences:'Time is measured from the authored playback start. Speed curves, branching and game state can alter the experienced rhythm.',
+ events:'Hit path means a marker links to a handler with a potential damage call. Hit candidate means a name suggests a hit. Neither establishes a parry window.',
+ time_scaling:'Authored slow-motion curve keys. Interpolation, track activation and game speed still affect wall-clock timing.',
+ balance:'Configured scalar values. Immunity duration is a base parameter in seconds. Equipment, abilities and difficulty can affect defensive timing.',
+ functions:'Possible combat calls in each Blueprint handler. Dynamic binding and runtime branch order remain unknown.',
+ attack_text:'Localized announcement keys may have multiple callers, variants or no active encounter.'};
+const filters={party_attacks:'distinct_hit_markers',events:'category',skills:'character',pictos:'link',functions:'group',blueprints:'group',balance:'group',sequences:'group',enemies:'boss',enemy_actions:'all_heroes',weapon_effects:'slot'};
+const titles={functions:'handler',blueprints:'blueprint',enemy_actions:'handler',events:'event',attack_text:'cue',balance:'setting',notifies:'notify',animation_links:'animation'};
+const first={party_attacks:['attack_handlers','marker_ms'],lifecycle:['id','description'],passives:['id','description'],pictos:['description','link'],skills:['character','type','ap','target'],enemies:['id','actor'],events:['time_ms','category','handlers','sequence'],balance:['value','group'],time_scaling:['time_ms','speed'],enemy_actions:['blueprint','announcement'],functions:['blueprint','calls'],sequences:['group','duration_ms','hit_paths'],weapon_effects:['passive_id','description']};
+const pretty=s=>s.replaceAll('_',' ').replace(/^\w/,x=>x.toUpperCase());
+const label=k=>labels[k]||pretty(k);
+const fmt=n=>n.toLocaleString('en-US');
+const el=(tag,text,parent)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e};
+const data=k=>tables[k].rows.map(vals=>Object.fromEntries(tables[k].fields.map((f,i)=>[f,vals[i]])));
+let key,rows,matches,page,selected,exact,cache,navButtons={},limit=45;
+const names=(r)=>r[titles[key]||tables[key].fields[0]]||r.id||r.entry||r.sequence||'Unnamed';
+function show(k,query='',field='',value=''){
+ key=k;rows=data(k);cache=rows.map(r=>Object.values(r).join(' ').toLowerCase());
+ exact=field?[field,value]:null;
+ for(const [id,b] of Object.entries(navButtons))b.setAttribute('aria-pressed',String(k===id));
+ $('heading').textContent=label(k);$('note').textContent=help[k]||'Local package metadata. Select a row to inspect its original asset reference.';
+ $('query').value=query;$('filter').replaceChildren();
+ const f=filters[k];$('filter').hidden=!f;
+ if(f){
+  el('option','Any '+pretty(f).toLowerCase(),$('filter')).value='';
+  for(const x of [...new Set(rows.map(r=>r[f]))].sort())if(x!==null&&x!=='')el('option',String(x),$('filter')).value=String(x);
+ }
+ search();
+}
+function search(){
+ const terms=$('query').value.trim().toLowerCase().split(/\s+/),val=$('filter').value;
+ matches=rows.filter((r,i)=>(!exact||r[exact[0]]===exact[1])&&(!val||String(r[filters[key]])===val)&&terms.every(t=>cache[i].includes(t)));
+ page=0;render();
+}
+function render(){
+ const start=page*limit,part=matches.slice(start,start+limit),list=$('list');
+ $('count').textContent=(matches.length?fmt(start+1)+'–'+fmt(start+part.length)+' of ':'')+fmt(matches.length)+(exact?' · '+exact[1]:'');
+ $('prev').disabled=!page;$('next').disabled=start+limit>=matches.length;
+ list.replaceChildren();list.scrollTop=0;
+ for(const r of part){
+  const b=el('button','',list);
+  el('strong',names(r),b);
+  const summary=(first[key]||tables[key].fields.slice(1,4)).filter(f=>r[f]!==null&&r[f]!==undefined&&r[f]!=='')
+   .map(f=>f.endsWith('_ms')?r[f]+' ms':f==='ap'?r[f]+' AP':f==='hit_paths'?r[f]+' hit paths':r[f]).join('  ·  ');
+  el('span',summary.length>148?summary.slice(0,145)+'…':summary,b);
+  b.onclick=()=>choose(r,b);
+ }
+ if(part.length)choose(part[0],list.firstChild);
+ else{el('p','No matching records. Clear filters or try another search.',list);$('detail').replaceChildren()}
+}
+const linkTargets=new Map();
+function link(parent,text,k,field,value){
+ const table=tables[k],id=k+'.'+field;
+ if(!table)return;
+ if(!linkTargets.has(id)){
+  const i=table.fields.indexOf(field);
+  linkTargets.set(id,new Set(table.rows.map(row=>row[i])));
+ }
+ if(!linkTargets.get(id).has(value))return;
+ const b=el('button',text+' ↗',parent);b.onclick=()=>show(k,'',field,value);
+}
+function timeline(r,box){
+ const seq=r.sequence,src=tables.sequences;
+ const val=src.rows.find(row=>row[0]===seq);
+ if(!val)return;
+ const duration=val[src.fields.indexOf('duration_ms')];
+ if(duration>0){
+  const bar=el('div','',box);bar.className='rail';
+  for(const k of ['time_scaling','events']){
+   const table=tables[k];
+   for(const row of table.rows){
+    if(row[0]!==seq)continue;
+    const t=row[1],speed=k==='time_scaling';
+    if(t==null||t<0||t>=duration||(speed?!row[5]:(row[2]!=='Hit path'||row[5]!=='keyed')))continue;
+    const m=el('i','',bar);if(speed)m.className='speed';m.style.left=(100*t/duration)+'%';
+    m.title=t+' ms · '+(speed?'speed '+row[2]:row[4]);
+   }
+  }
+  const line=el('div',duration+' ms  ·  ',box);line.className='legend';
+  el('b','Hit paths  ',line);el('em','Speed keys',line);
+  el('p','Sequence clock only. Empty tracks can still contain scripted hits.',box);
+  if(seq==='SEQ_Glaise_MultiAOE'){
+   el('small','Test scenario',box);
+   el('p','One player misses the first hit. Before the next marker, check for enemy damage, a full break bar, a revival and team AP. The available calls do not establish their order.',box);
+   for(const [name,id] of [['Death Bomb','DeathBombPhysical'],['Breaking Death','BreakingDeath'],['Second Chance','SecondChance'],['Energising Revive','ReviveCheer']])link(box,name,'pictos','id',id);
+  }
+ }
+ link(box,'Events','events','sequence',seq);
+ if(val[src.fields.indexOf('speed_keys')])link(box,'Speed keys','time_scaling','sequence',seq);
+ link(box,'Animations','animation_links','sequence',seq);
+}
+function choose(r,b){
+ if(selected)selected.removeAttribute('aria-current');selected=b;b.setAttribute('aria-current','true');
+ const box=$('detail');box.replaceChildren();box.scrollTop=0;
+ el('small',label(key),box);el('h3',names(r),box);
+ if(['sequences','party_attacks'].includes(key))timeline(r,box);
+ else if(r.sequence)link(box,'Sequence','sequences','sequence',r.sequence);
+ if(r.passive_id)link(box,'Passive','passives','id',r.passive_id);
+ if(r.actor)link(box,'Actor handlers','functions','blueprint',r.actor);
+ if(r.ancestors)for(const name of r.ancestors.split(' | '))link(box,'Inherited · '+name,'functions','blueprint',name);
+ if(r.blueprint?.includes('/'))link(box,'Handlers','functions','asset',r.blueprint);
+ if(r.blueprint&&!r.blueprint.includes('/')&&key!=='functions')link(box,'Handlers','functions','blueprint',r.blueprint);
+ if(r.asset&&['passives','lifecycle'].includes(key))link(box,'Handlers','functions','asset',r.asset);
+ if(r.script)link(box,'Skill script','functions','blueprint',r.script);
+ const dl=el('dl','',box);
+ for(const [f,v] of Object.entries(r)){
+  if(v==null||v===''||v===names(r))continue;
+  el('dt',pretty(f),dl);const dd=el('dd','',dl);
+  if(f==='sequences'){
+   for(const seq of v.split(' | '))link(dd,seq,'sequences','sequence',seq);
+  }else dd.textContent=String(v).replaceAll(' | ','  ·  ');
+ }
+}
+$('meta').textContent='Steam '+meta.build+'   /   Local snapshot   /   '+fmt(meta.rows.events)+' event keys   /   Contains spoilers';
+for(const [group,...keys] of groups){
+ el('small',group,$('nav'));
+ for(const k of keys.filter(k=>tables[k])){
+  const b=el('button',label(k),$('nav'));navButtons[k]=b;el('span',fmt(tables[k].rows.length),b);b.onclick=()=>show(k);
+ }
+}
+$('query').oninput=search;$('filter').onchange=search;
+$('reset').onclick=()=>show(key);$('prev').onclick=()=>{page--;render()};$('next').onclick=()=>{page++;render()};
+$('example').onclick=()=>show('party_attacks','','sequence','SEQ_Glaise_MultiAOE');
+$('party').onclick=()=>show('party_attacks');$('life').onclick=()=>show('lifecycle');$('timing').onclick=()=>show('balance','ImmuneDuration');
+show('party_attacks');
+const exampleIndex=rows.findIndex(x=>x.sequence==='SEQ_Glaise_MultiAOE');
+if(exampleIndex>=0 && exampleIndex<limit)choose(rows[exampleIndex],$('list').children[exampleIndex]);
+if(exampleIndex<0)$('example').hidden=true;
+</script></body></html>
