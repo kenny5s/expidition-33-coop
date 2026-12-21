@@ -34,7 +34,7 @@ The header pins the model version. The PowerShell wrapper also checks the curren
 sequence tick event damage source target reason critical passiveInstance
 ```
 
-Sequence is the order of callback **returns**. Tick is a coarse polling counter, usually about 50 ms per tick. It cannot resolve timing windows. IDs are local to one recording. Zero means unavailable or inapplicable. The recorder writes no addresses, save contents, player names, invite codes or network details.
+Sequence is the order of callback **returns**. Tick is a coarse polling counter, usually about 50 ms per tick. It cannot resolve timing windows. IDs are local to one recording. Zero in an ID field means unavailable or inapplicable. The reason field contains the miss reason on `cancel`, the damage reason on other damage events and zero on actor observations. A miss reason of zero is meaningful. The recorder writes no addresses, save contents, player names, invite codes or network details.
 
 ## What Lean checks
 
@@ -42,6 +42,8 @@ Sequence is the order of callback **returns**. Tick is a coarse polling counter,
 
 * The raw phase returns in the order `dealt → received → active → active → init → final`. The first `active` is a direct call in `ReceiveDamageFromObject`. The second comes from inside `InitFinalDamages`. The checker requires exactly two in this position. Modifier calls outside the raw phase do not count toward that pair.
 * The committed path observes optional shield absorption, listener notification, target clamp, public damage and the death check. A returned damage object closes its own path.
+* At the positive HP guard in `ReceiveDamageFromObject`, an actor with zero or negative HP takes a short path through `Cancel(0)` and a hit animation request. It reports zero damage and false hit, dodge and parry flags. [DamageOrder](Coop/Combat/Order.lean) checks the entire branch against the script. The live checker reports matching cancellation codes separately. The hook alone cannot establish the actual HP at the guard.
+* `Resurrect` can enqueue a revival or call `ResurrectInternal` immediately. In the immediate case the internal call returns first. In the queued case completion can arrive later. An internal revival can call the actor's `OnResurrected` directly without going through `OnResurrectedPublic`. Counts are shown only for hooks present in the file. Earlier captures have no internal revival or cancellation probes.
 * `D.` and `R.` identify outgoing and incoming passive returns. The optional manifest covers 244 raw methods in 238 classes. Only loaded functions can bind. The checker enforces phase boundaries and uses [Listeners.step](Coop/Combat/Listeners.lean) to check necessary preceding modifier calls for Feint, Soul Eater and the no-AP attack damage weapon effect. A preceding modifier alone cannot establish its author or numeric amount.
 * HP, AP, buffs, shields, death, resurrection and defense callbacks without an unambiguous parent damage ID are chronological context. Their adjacency does not prove causality. The tracer does not infer the order of two callbacks within a phase, a native result, or full gameplay equivalence.
 
@@ -50,3 +52,11 @@ Sequence is the order of callback **returns**. Tick is a coarse polling counter,
 ## First live check on build 23765773
 
 The first capture contained 348 events. All nine hits completed both the raw and committed paths. Each hit returned the same 17 outgoing passive callbacks in the same order, for 153 returns in total. The capture exposed the nested modifier call, which the script confirms at offset 5 of `InitFinalDamages`. The corrected model accepted the unchanged recording. This sample did not exercise shield absorption, incoming passive callbacks, death or resurrection. It does not establish a universal order across loadouts.
+
+## Multi-target attack on the same build
+
+A second session captured three successive groups of three targets. Its first recording contained 293 events, 11 completed damage paths and three shield absorptions. One target's public death callback returned during the second group, before the next two targets finished. In the third group that target had a short return without raw or committed phases. The player reported an automatic passive revival. The same actor later dealt damage without an observed public revival callback. These observations motivated the optional cancellation and internal revival probes. They cannot establish which effect restored the actor or caused a shield or heal on another target.
+
+The next recording contained 2,498 events. All 78 completed paths matched, including 18 shield absorptions. Of 18 other returns, 15 followed a successful parry or dodge on the same target in the same polling interval. Those 15 remain outside the verified damage count because the defense callbacks lack a parent damage ID.
+
+The third recording added 1,190 events, 48 completed paths, seven shield absorptions and seven other returns. Across the three recordings Lean matched 137 completed paths. The 26 other returns remain unverified. The public death hook fired nine times and the public revival hook never fired. A missing public revival callback is insufficient evidence that an actor stayed dead.

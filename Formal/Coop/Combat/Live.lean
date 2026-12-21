@@ -8,7 +8,7 @@ namespace Coop.Combat.Live
 def core := ["dealt","received","active","init","final","absorb","notify","clamp",
   "public","deathcheck","finish","modifier"]
 
-def notes := ["ReduceHP","RecoverHP","ActivateBuff","GainAP","AddShieldPoints",
+def notes := ["ReduceHP","RecoverHP","ActivateBuff","GainAP","AddShieldPoints","Resurrect","ResurrectInternal",
   "OnDeathPublic","OnResurrectedPublic","OnHealedPublic","OnParrySuccess","OnDodgeSuccess"]
 
 def rawLabels := [(10828,"dealt"),(10895,"received"),(10954,"active"),(10990,"init"),(11026,"final")]
@@ -67,6 +67,7 @@ structure Segment where
   rawSeen : Bool := false
   committed : Bool := false
   modifiers : Nat := 0
+  cancelReason : Option Nat := none
   deriving Repr
 
 /-- ApplyActiveModifiers also runs before and after the raw block. Only
@@ -74,6 +75,9 @@ the direct and nested returns between received and init are modeled. -/
 def advance (s : Segment) (r : Row) : Except String Segment := do
   let tag := r.tag
   if s.source != r.source || s.target != r.target then throw "damage object changed actors"
+  if tag == "cancel" then
+    if s.cancelReason.isSome then throw "duplicate cancellation"
+    return {s with cancelReason := some r.reason}
   if tag == "modifier" then return {s with modifiers := s.modifiers + 1}
   if outgoing tag then
     if s.phases != [] then throw "outgoing passive returned after the dealt phase"
@@ -103,12 +107,12 @@ theorem accepted_order (s : Segment) (ok : agrees s = true) :
   exact eq_of_beq (Bool.and_eq_true_iff.mp ok).2
 
 theorem reversed_raw_rejected :
-    agrees ⟨1,2,1,["received","dealt","active","active","init","final"],true,false,0⟩ = false := by
+    agrees ⟨1,2,1,["received","dealt","active","active","init","final"],true,false,0,none⟩ = false := by
   decide
 
 theorem exactly_two_modifier_returns (n : Nat) :
     agrees ⟨1,2,1,["dealt","received"] ++ List.replicate n "active" ++
-      ["init","final"],true,false,0⟩ = true ↔ n = 2 := by
+      ["init","final"],true,false,0,none⟩ = true ↔ n = 2 := by
   constructor
   · intro h
     have lengths := congrArg List.length (accepted_order _ h)
@@ -128,6 +132,9 @@ structure Audit where
   committed : Nat := 0
   shield : Nat := 0
   skipped : Nat := 0
+  cancelZeroExits : Nat := 0
+  reviveRequests : Nat := 0
+  internalReturns : Nat := 0
   callbacks : Nat := 0
   modifiers : Nat := 0
   deriving Inhabited
@@ -137,7 +144,9 @@ def observe (a : Audit) (r : Row) : Except String Audit := do
   let next := {a with count := r.seq, tick := r.tick}
   if notes.contains r.tag then
     if r.key != 0 || r.target == 0 || r.slot != 0 then throw "invalid actor observation"
-    return next
+    return {next with
+      reviveRequests := a.reviveRequests + (if r.tag == "Resurrect" then 1 else 0),
+      internalReturns := a.internalReturns + (if r.tag == "ResurrectInternal" then 1 else 0)}
   if r.key == 0 || (passive r.tag != (r.slot > 0)) then throw "bad damage or passive identity"
   if a.closed.contains r.key then throw "damage ID reused after return"
   let s := a.pending.getD r.key {source := r.source, target := r.target, first := r.seq}
@@ -149,7 +158,12 @@ def observe (a : Audit) (r : Row) : Except String Audit := do
       callbacks := a.callbacks + (if passive r.tag then 1 else 0),
       modifiers := a.modifiers + (if requiresModifier r then 1 else 0)}
   let done := {next with pending := a.pending.erase r.key, closed := a.closed.insert r.key}
-  if !s.rawSeen && !s.committed then return {done with skipped := a.skipped+1}
+  -- Even a matching cancellation code does not reveal the guard value.
+  -- Keep these exits out of the positive damage-path count.
+  if !s.rawSeen && !s.committed then
+    return {done with
+      skipped := a.skipped+1,
+      cancelZeroExits := a.cancelZeroExits + (if s.cancelReason == some 0 then 1 else 0)}
   if !agrees s then
     throw s!"from #{s.first} expected {expected s}, observed {s.phases}"
   return {done with

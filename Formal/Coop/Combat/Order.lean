@@ -146,6 +146,18 @@ theorem healing_order_matters :
 
 namespace DamageOrder
 
+/-- Starting at the positive-HP test, follow its false branch to return.
+Use the entire visited path here so an unreviewed extra call cannot hide
+between the cancellation and the zero-damage output. -/
+def nonpositiveHPPath (f : Flow.Script) : Option (List Nat) := do
+  let some index := f.body.findIdx? (·.pc == 10506) | none
+  let trace ← (Flow.walk f 16 {index} [(10544,false)] {}).toOption
+  return trace.pcs.reverse
+
+def nonpositiveHPChecked (f : Flow.Script) : Bool :=
+  nonpositiveHPPath f == some [10506,10544,12294,12353,12398,12452,12488,
+    12515,12526,12537,12548,12567,17539]
+
 /-- All guard paths through the committed damage tail. Some guard values are
 irrelevant on a skipped branch. Cover even the infeasible combinations. -/
 structure Route where
@@ -163,6 +175,15 @@ def Route.answers (r : Route) : List (Nat × Bool) :=
 itself dispatch other events. The source and target cleanup PCs differ. -/
 def milestones : List Nat :=
   [15814,15899,16167,17502,16240,16393,16578,16928,17447,17386,17362,17253,17311]
+
+theorem nonpositive_skips_damage (f : Flow.Script) (ok : nonpositiveHPChecked f = true)
+    (pcs : List Nat) (observed : nonpositiveHPPath f = some pcs) :
+    12294 ∈ pcs ∧ 10828 ∉ pcs ∧ 10895 ∉ pcs ∧ pcs.filter milestones.contains = [] := by
+  unfold nonpositiveHPChecked at ok
+  rw [observed] at ok
+  have eq := Option.some.inj (eq_of_beq ok)
+  subst pcs
+  decide
 
 def Route.expected (r : Route) : List Nat :=
   [15814] ++ (if r.testShields then [15899] else []) ++

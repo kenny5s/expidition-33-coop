@@ -22,6 +22,10 @@ test(dest, good.replace("2 20 modifier", "2 20 active"),
      1, "missing preceding AddDamageModifier")
 test(dest, good.replace("4 20 dealt", "3 20 dealt"), 1, "gap")
 test(dest, good.replace("hook deathcheck\n", ""), 2, "Missing core hook")
-test(dest, good.split("end 29")[0], 2, "Not finalized")
+test(dest, good.split("end 35")[0], 2, "Not finalized")
+test(dest, good.replace("30 21 cancel 6 2 3 0", "30 21 cancel 6 2 3 3"), 0, "0 followed Cancel(0)")
+test(dest, good.replace("31 21 finish", "31 21 cancel"), 1, "duplicate cancellation")
+test(dest, good.replace("32 21 ResurrectInternal 0 0 3", "32 21 ResurrectInternal 0 0 0"),
+     1, "invalid actor observation")
 test(dest, good.split("18 20 R.")[0] + "end 17 ok\n", 2, "Unfinished damage 1")
 print("Combat trace mutations rejected, including reversal inside a nested hit.")

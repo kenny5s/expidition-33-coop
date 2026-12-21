@@ -94,11 +94,20 @@ internal static class TraceTests
             event("BP_LU_DamageShare",actor,a)
             tracer.poll()
             closeHit(a,false)
+            local cancelled=damage(100005,hero,enemy)
+            event("Cancel",cancelled,0)
+            hooks.ReceiveDamageFromObject(param(enemy),nil,nil,nil,nil,nil,nil,param(cancelled))
+            event("ResurrectInternal",enemy)
+            event("Resurrect",enemy)
+            event("Resurrect",hero) -- queued request, separate completion
+            tracer.poll()
+            event("ResurrectInternal",hero)
             for i=1,220 do tracer.poll() end
             assert(scans==1 and not hooks.BP_LU_Unloaded)
             keys[6]()
             local good=file(1)
-            assert(good:find("end 29 ok") and not good:find("100003"),good)
+            assert(good:find("end 35 ok") and not good:find("100003"),good)
+            assert(good:find("30 21 cancel 6 2 3 0 0 0") and good:find("35 22 ResurrectInternal 0 0 2"),good)
             event("InitFinalDamages",a)
             FindAllOf=nil -- fall back to one manifest scan on the next capture
             keys[6]()

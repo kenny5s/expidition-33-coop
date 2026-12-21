@@ -2911,6 +2911,10 @@ def engineOrder (lib : Flow.Library) : IO Unit := do
   let mark ← get "BP_BattleBuff_Marked" "ExecuteUbergraph_BP_BattleBuff_Marked"
   ensure (BuffOrder.markPaths mark) "native mark gates, decrement and removal"
   let damage ← stats "ReceiveDamageFromObject"
+  ensure (DamageOrder.nonpositiveHPChecked damage) "nonpositive HP cancels before damage"
+  let bypass := {damage with body := damage.body.map fun s =>
+    if s.pc == 10544 then {s with dest := damage.body.findIdx? (·.pc == 10558)} else s}
+  ensure (!DamageOrder.nonpositiveHPChecked bypass) "positive HP route used for a dead target"
   ensure (PassiveOrder.rawCalls damage) "attacker, defender, modifiers, final damage"
   let swapped := {damage with body := damage.body.map fun s =>
     if s.pc == 10828 then {s with calls := #["ProcessReceivedRawDamages"]} else s}
@@ -2929,7 +2933,7 @@ def engineOrder (lib : Flow.Library) : IO Unit := do
     "dequeue before latent continuation"
   ensure (DamageOrder.path managerGraph 10081 [] sites == some [10523,10559])
     "resume revival separately"
-  IO.println "Lean checked 16 damage routes, four death broadcasts, both revival paths and latent dequeue."
+  IO.println "Lean checked the nonpositive HP exit, 16 damage routes, four death broadcasts, both revival paths and latent dequeue."
 
 def controlFlow (c : Catalog) (lib : Flow.Library) : IO Unit := do
   engineOrder lib

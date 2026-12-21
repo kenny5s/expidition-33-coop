@@ -26,7 +26,7 @@ def checkTrace (text : String) (verbose : Bool) : IO UInt32 := do
     if sealed || line.length > 300 then throw <| IO.userError "Unexpected data after footer or oversized record"
     match line.splitOn " " with
     | ["hook",tag] =>
-      unless core.contains tag || notes.contains tag || passive tag do
+      unless core.contains tag || notes.contains tag || tag == "cancel" || passive tag do
         throw <| IO.userError "Unknown hook"
       if hooks.contains tag || hooks.size ≥ 300 then throw <| IO.userError "Duplicate or excessive hooks"
       hooks := hooks.insert tag
@@ -51,6 +51,10 @@ def checkTrace (text : String) (verbose : Bool) : IO UInt32 := do
   let listeners := hooks.toList.filter passive
   IO.println s!"{audit.count} events, {audit.hits} completed damage objects ({audit.rawHits} raw, {audit.committed} committed, {audit.shield} absorbed)."
   IO.println s!"{listeners.length} passive hooks, {audit.callbacks} passive returns, {audit.modifiers} required modifier calls. {audit.skipped} returns outside modeled paths."
+  if hooks.contains "cancel" then
+    IO.println s!"Of the returns outside modeled paths, {audit.cancelZeroExits} followed Cancel(0)."
+  if hooks.contains "Resurrect" then IO.println s!"Resurrect returns {audit.reviveRequests}."
+  if hooks.contains "ResurrectInternal" then IO.println s!"ResurrectInternal returns {audit.internalReturns}."
   if !audit.pending.isEmpty || audit.hits == 0 then
     for (id,s) in audit.pending.toList.take 5 do
       IO.eprintln s!"Unfinished damage {id} from #{s.first} / {s.phases}"

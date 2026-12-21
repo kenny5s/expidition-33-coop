@@ -2363,6 +2363,7 @@ def check_engine_order(raw):
     check_status_actions(raw, actors, sites)
     check_life_actions(raw, actors, sites)
     sites(stats["ReceiveDamageFromObject"], {
+        10506: "Greater_DoubleDouble", 12294: "Cancel", 12452: "TriggerABPHitAnimation",
         10828: "ProcessDealtRawDamages", 10895: "ProcessReceivedRawDamages",
         10954: "ApplyActiveModifiers", 10990: "InitFinalDamages", 11026: "ProcessFinalDamages",
         15814: "GetIgnoreShields", 15899: "TryConsumeShieldPoints", 16167: "SetAbsorbedByShield",
@@ -2370,6 +2371,15 @@ def check_engine_order(raw):
         16578: "AddBreakBarDamage", 16928: "OnCharacterReceivedDamage", 17447: "OnDamageReceivedPublic",
         17386: "CallMulticastDelegate", 17362: "CheckForDeath", 17253: "ProcessRemovedBuffs", 17311: "ProcessRemovedBuffs"})
     damage = stats["ReceiveDamageFromObject"]["operands"]
+    if (damage["10506"][2] != ["call", "Greater_DoubleDouble", [["field", "CurrentHP"], ["decimal", "0.0"]]]
+            or damage["10544"] != ["guard", damage["10506"][1]]
+            or damage["12294"][:2] != ["context", ["local", "local_BattleDamages"]]
+            or damage["12294"][2][:2] != ["call", "Cancel"] or damage["12294"][2][2][0] != ["int", 0]
+            or damage["12488"] != ["assign", ["out", "DamageDealt"], ["decimal", "0.0"]]
+            or any(damage[pc] != ["assign", ["out", name], ["bool", False]]
+                   for pc, name in [("12515", "HasHit"), ("12526", "DodgeSuccess"), ("12537", "ParrySuccess")])
+            or damage["12548"] != ["assign", ["out", "BattleDamages"], damage["12294"][1]]):
+        raise ValueError("Review the nonpositive HP cancellation path")
     if (damage["16690"][2] != ["call", "Greater_DoubleDouble", [damage["16645"][2][2][0], ["decimal", "0.0"]]]
             or damage["16728"] != ["guard", damage["16690"][1]]
             or damage["17253"][1][1] != ["local", "local_DamageSourceCharacter"]

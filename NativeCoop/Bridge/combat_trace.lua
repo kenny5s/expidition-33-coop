@@ -26,8 +26,11 @@ add("deathcheck",stats,"CheckForDeath",1)
 add("finish",stats,"ReceiveDamageFromObject",7)
 add("modifier",damage,"AddDamageModifier",0)
 local core=#hooks
+-- Cancel's first argument is the miss reason, independent of DamageReason.
+add("cancel",damage,"Cancel",0)
 -- These observations have no unambiguous parent damage parameter.
-for _,name in ipairs({"ReduceHP","RecoverHP","ActivateBuff","GainAP","AddShieldPoints"}) do
+for _,name in ipairs({"ReduceHP","RecoverHP","ActivateBuff","GainAP","AddShieldPoints",
+    "Resurrect","ResurrectInternal"}) do
     add(name,stats,name,"stats")
 end
 for _,name in ipairs({"OnDeathPublic","OnResurrectedPublic","OnHealedPublic","OnParrySuccess","OnDodgeSuccess"}) do
@@ -121,6 +124,7 @@ local function record(s,h,ctx,...)
         key=id(s,obj)
         src,dst=id(s,obj.SourceCharacter),id(s,obj.TargetCharacter)
         reason=obj.DamageReason
+        if h.tag=="cancel" then reason=param(select(1,...)) end
         assert(type(reason)=="number" and reason%1==0 and reason>=0 and reason<256)
         local crit=obj.IsCriticalHit
         assert(crit==true or crit==false or crit==1 or crit==0)
