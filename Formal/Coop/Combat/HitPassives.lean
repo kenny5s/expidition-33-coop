@@ -9,7 +9,7 @@ inductive DamageSide | dealt | received deriving Repr, DecidableEq
 
 def HitRule.listens (side : DamageSide) : HitRule → Bool
   | .opening | .parade => true
-  | .defensiveMode | .parryBonus | .pain | .randomDefense | .weakening => side == .received
+  | .frozenWard | .defensiveMode | .parryBonus | .pain | .randomDefense | .weakening => side == .received
   | .cheater | .initiative => false
   | _ => side == .dealt
 
@@ -18,6 +18,7 @@ inductive RawChange
   | bonus (percent : Nat)
   | spendAP (count : Nat)
   | gainAP (count : Nat)
+  | gauge (hundredths : Nat)
   | strip (own : Bool) (count : Nat)
   | spendBurn (count : Nat)
   | burn (duration : Nat)
@@ -100,6 +101,12 @@ def rawChanges (rule : HitRule) (side : DamageSide) (u v : Fighter) (h : Hit) :
   match rule with
   | .initiative | .cheater => throw .stale
   | .steal => return unchanged []
+  | .gradientCounter =>
+    let reason ← require h.reason
+    return unchanged (if [10,5,9,11,8].contains reason then [.gauge 5] else [])
+  | .frozenWard => return unchanged (if u.has .frozen then [.factor 0 100] else [])
+  | .cleaBuff => return unchanged [.bonus (25*u.stacks .clea)]
+  | .healerBuff => return unchanged [.factor 150 100]
   | .opening =>
     if side == .dealt then
       return ({history with openedOut := true},if history.openedOut then [] else [.factor 150 100])

@@ -1,5 +1,5 @@
 import Coop.Combat.Operands
-import Coop.Combat.BuffPaths
+import Coop.Combat.LifePaths
 
 /-! Reconcile the typed model against every row of the pinned local build.
 Run only on the private JSON produced by Encode.py. -/
@@ -38,9 +38,11 @@ def sizes (c : Catalog) : IO Unit := do
     (ss.map fun s => (s.beats.map (·.edges.size)).sum).sum == 3271) "deadlines"
   ensure ((c.pictos.filter (·.passive.isSome)).size == 288) "explicit Picto links"
   ensure ((c.skills.filter (·.conflict)).size == 6) "item target conflicts"
-  ensure (c.passives.any (fun p => p.key == "ReviveWithRegen" && p.conflict && p.rule.isNone))
+  ensure (c.passives.any (fun p => p.key == "ReviveWithRegen" && !p.conflict &&
+      p.rule.bind Rule.reaction == some .reviveRegen))
     "regen conflict"
-  ensure (c.passives.any (fun p => p.key == "Foretell_HealSelfOnConsume" && p.conflict && p.rule.isNone))
+  ensure (c.passives.any (fun p => p.key == "Foretell_HealSelfOnConsume" && !p.conflict &&
+      p.rule.bind Rule.reaction == some .consumedHeal))
     "Foretell healing conflict"
   ensure (c.moves.all (·.contractOf.unresolved)) "native enemy handlers cannot self-authorize"
   let damage := c.moves.filter (fun m => m.contractOf.observed.contains .damage)
@@ -49,7 +51,7 @@ def sizes (c : Catalog) : IO Unit := do
   IO.println s!"Lean checked {c.build}, {c.enemies.size} enemies, {damage.size} handlers with damage calls."
   let modeled := (links.filter (fun slot => (book[slot.2]?.join).isSome)).size
   let pictos := (c.pictos.filter fun p => p.passive.any (fun i => (book[i]?.join).isSome)).size
-  ensure (modeled == 308 && pictos == 243) "modeled equipment links"
+  ensure (modeled == 309 && pictos == 257) "modeled equipment links"
   IO.println s!"Mapped {modeled}/{links.size} weapon slots and {pictos}/{c.pictos.size} Pictos to modeled rules."
 
 def hero : Fighter := {team := .expedition,hp := 10,maxHP := 100,ap := 9}
@@ -548,6 +550,7 @@ def rawTrace (a : Arena) : List RawChange :=
 def rawLabel (rule : HitRule) : RawChange → String
   | .bonus _ | .factor .. => "AddDamageModifier"
   | .spendAP _ => if rule == .defensiveMode then "TryConsumeAP" else "ReduceAP"
+  | .gauge _ => "ChangeGradientGauge"
   | .gainAP _ => "GainAP"
   | .strip .. => "TryConsumeShieldPoints"
   | .spendBurn _ => "TryRemoveBuffStacks"
@@ -597,6 +600,7 @@ def checkHitRule (book : Book) (id : Nat) (key : String) (rule : HitRule) : IO (
   let x ← expect (b.get 0)
   let y ← expect (b.get 2)
   let xs : List RawChange := match rule with
+    | .cleaBuff | .healerBuff | .frozenWard | .gradientCounter => []
     | .cheater | .initiative | .steal => []
     | .opening | .gradientPlus | .excessAP => [.factor 150 100]
     | .alternating => [.bonus 100]
@@ -848,7 +852,155 @@ def statusChains (c : Catalog) : IO Unit := do
     "longer break and blocker reference"
   IO.println "All 13 status interceptors passed combat replay, including nested replacements and Mark debits."
 
+def lifeChecks (c : Catalog) : IO Unit := do
+  let book := c.book
+  let find := fun name => lookup c.passives (·.key == name)
+  let equip := fun slots => scene.put 0 {hero with equipped := slots}
+  let run := fun a es => resolve book 300 a es
+  let player := fun (a : Arena) => expect (a.get 0)
+  let lethal := Event.hit ⟨2,0,{amount := 10}⟩
+  let start := [Event.signal 0 0 .battle]
+  for (name,tag) in [("ReviveWithRegen",Status.regen),("ReviveWithPower",.powerful),
+      ("ReviveWithShell",.shell),("ReviveWithRush",.rush)] do
+    let id ← find name
+    let revived ← expect (run (equip [id]) [lethal,.effect 1 0 .revive 50])
+    ensure (revived.delayed == [⟨0,0,id⟩] && (← player revived).statuses.isEmpty &&
+      (run revived [.resumeStatus 0 0 399]).toOption.isNone &&
+      (run revived [.resumeStatus 0 1 400]).toOption.isNone) name
+    let b ← expect (run revived [.resumeStatus 0 0 400])
+    ensure ((← player b).statuses == [⟨tag,1,some 3⟩] && b.delayed.isEmpty &&
+      (run b [.resumeStatus 0 0 401]).toOption.isNone) name
+  let clea ← find "CleasDeath"
+  for (name,tag) in [("LastStandPowerful",Status.powerful),("LastStandShell",.shell),
+      ("LastStandSpeed",.rush)] do
+    let id ← find name
+    let solo := {roster := #[{hero with equipped := [id]},enemy] : Arena}
+    ensure ((← player (← expect (run solo start))).statuses == [⟨tag,1,some 3⟩]) name
+    let a := (equip [clea,← find "SecondChance"]).put 1 {hero with equipped := [id]}
+    let b ← expect (run a [.signal 1 1 .battle,lethal])
+    let survivor ← expect (b.get 1)
+    let order := b.trace.reverse.filterMap fun e => match e with
+      | .status _ _ effect _ => some effect.tag
+      | .effect _ 1 op _ => if op == .powerful || op == .shell || op == .rush then some tag else none
+      | _ => none
+    ensure (order == [.clea,tag] && survivor.has tag && survivor.has .clea &&
+      b.revivals.length == 1) s!"{name} before queued resurrection"
+    let hit := Event.hit ⟨1,2,{amount := 1,enteredRaw := some true}⟩
+    let d ← expect (run b [.completeRevive 0 0,hit,.hit ⟨2,1,{amount := 10}⟩])
+    ensure (rawTrace d == [.bonus 25] && !(← expect (d.get 1)).has .clea) "Clea removal"
+  let one ← find "TheOne"
+  let chosen := equip [one]
+  ensure ((run chosen start).toOption.isNone &&
+    (run {chosen with oneChecks := [(0,1,0)]} start).toOption.isNone) "The One needs both switch results"
+  let single ← player (← expect (run {chosen with oneChecks := [(0,1,1)]} start))
+  ensure (single.hp == 1 && single.maxHP == 1 && single.baseHP == some 1) "The One"
+  let media ← find "InMediasRes"
+  ensure (run (equip [media]) start).toOption.isNone "unobserved base HP"
+  let stats := scene.put 0 {hero with hp := 99,baseHP := some 81,equipped := [media]}
+  let sos ← find "Solidifying"
+  ensure (run (stats.put 0 {hero with baseHP := some 81,equipped := [media,sos]}) start).toOption.isNone
+    "manual HP broadcast requires threshold evidence"
+  let clamped ← player (← expect (run stats start))
+  ensure (clamped.hp == 41 && clamped.maxHP == 41 && clamped.shields == 3) "base HP round and cap"
+  let fate ← find "Foretell_HealSelfOnConsume"
+  let marked := scene.put 0 {sciel with equipped := [fate]}
+  let spent ← expect (run marked [.effect 0 2 .skillForetell 4,.collect 0 2 (some 3) .plain])
+  ensure ((← player spent).hp == 16 && (← expect (spent.get 2)).stacks .foretell == 1)
+    "heal only consumed Foretell"
+  for (name,tag,dst,duration) in [("PowerBreakerDodge",Status.defenseless,2,3),
+      ("SpeedSterDodge",.initiative15,0,5)] do
+    let id ← find name
+    let a := equip [id]
+    let dodge := [Event.signal 0 2 .dodge]
+    ensure ((run a dodge).toOption.isNone &&
+      (run {a with dodgeChecks := [(0,id,2499)]} dodge).toOption.isNone) name
+    let r : BuffOrder.Report := {serial := 0,src := 0,dst,effect := ⟨tag,1,some duration⟩,result := .admitted}
+    let b ← expect (run {a with dodgeChecks := [(0,id,2499)],buffReports := [r]} dodge)
+    let resisted ← expect (run {a with dodgeChecks := [(0,id,0)],buffReports := [{r with result := .resisted}]} dodge)
+    let miss ← expect (run {a with dodgeChecks := [(0,id,2500)]} dodge)
+    ensure ((← expect (b.get dst)).statuses == [r.effect] && !(← expect (miss.get dst)).has tag &&
+      !(← expect (resisted.get dst)).has tag) name
+
+def healChecks (c : Catalog) : IO Unit := do
+  let book := c.book
+  let find := fun name => lookup c.passives (·.key == name)
+  let run := fun a es => resolve book 300 a es
+  let player := fun (a : Arena) => expect (a.get 0)
+  let share ← find "HealingShare"
+  let care ← find "SharedCare"
+  let cure ← find "GradientCure"
+  let healer ← find "EmpoweredHealer"
+  let source := {hero with equipped := [care,share]}
+  let target := {hero with hp := 99,equipped := [share]}
+  let a : Arena := {roster := #[source,target,{hero with equipped := [share]}]}
+  let r : Recovery.Report :=
+    {src := 0,dst := 1,reason := 1,order := [((0,care),true),((2,share),true),((0,share),true)]}
+  let cast := [Event.effect 0 1 .heal 20]
+  let play := fun report => run {a with healReports := [report]} cast
+  let b ← expect (play r)
+  let heals := b.trace.reverse.filterMap fun e => match e with
+    | .recover _ j n => some (j,n)
+    | _ => none
+  ensure (heals == [(0,1000),(2,300),(0,300)] && (← player b).hp == 23 &&
+    (← expect (b.get 1)).hp == 100 && (← expect (b.get 2)).hp == 13 &&
+    b.healReports.isEmpty) "share pre-clamp, one generation, host cross-actor order"
+  ensure ((run a cast).toOption.isNone && (play {r with order := r.order.reverse}).toOption.isNone &&
+    (play {r with order := r.order.drop 1}).toOption.isNone &&
+    (play {r with reason := 2}).toOption.isNone &&
+    (← player (← expect (play {r with reason := 2,order := []}))).hp == 10) "healing reason and order"
+  let blocked ← expect (play {r with order := r.order.map fun x => (x.1,false)})
+  ensure ((← player blocked).hp == 10) "CheckCanRecoverHP veto"
+  let tagged := {scene with gauge := some ⟨0,300⟩}
+  let armed := tagged.put 0 {hero with equipped := [cure,healer]}
+  let after ← expect (run armed [.signal 0 0 .healPre,.effect 0 1 .heal 10])
+  ensure ((← player after).cureArmed && after.gauge.any (·.points == 0)) "armed on recipient only"
+  let used ← expect (run after [.effect 0 0 .heal 10,.effect 0 0 .heal 10,
+    .hit ⟨0,2,{amount := 1,enteredRaw := some true}⟩])
+  ensure (!(← player used).cureArmed && used.gauge.any (·.points == 50) &&
+    rawTrace used == [.factor 150 100]) "one Gradient Cure per arm and Empowered Healer"
+  let counter ← find "GradientCounterCharge"
+  for reason in [:12] do
+    let fuel := tagged.put 0 {hero with equipped := [counter]}
+    let d ← expect (run fuel [.hit ⟨0,2,{amount := 1,enteredRaw := some true,reason := some reason}⟩])
+    let points := if [5,8,9,10,11].contains reason then 5 else 0
+    ensure (d.gauge.any (·.points == points)) "Gradient Counter reason"
+  let ice ← find "FreezeSelfOnLowHP2"
+  let ready := scene.put 0 {hero with hp := 31,equipped := [ice]}
+  let contact := fun n fired => Event.hit ⟨2,0,{amount := n,enteredRaw := some true,shieldBroadcast := fired}⟩
+  let cold ← expect (run ready [contact 1 (some true)])
+  ensure ((← player cold).has .frozen && (run cold [contact 0 none]).toOption.isNone) "freeze at 30%"
+  let thawed ← expect (run cold [contact 0 (some false),contact 0 (some true),contact 1 (some true)])
+  ensure (rawTrace thawed == [.factor 0 100,.factor 0 100] && !(← player thawed).has .frozen &&
+    (← player thawed).hp == 29) "thaw on broadcast and no second crossing"
+  for (grade,rate,threshold) in [("Low",40,20),("Medium",60,40),("High",80,50)] do
+    let id ← find ("Weapon_ATKLifesteal" ++ grade)
+    let base := scene.put 0 {hero with equipped := [id]}
+    let hit := fun reason input => Event.hit
+      ⟨0,2,{amount := 0,reason := some reason,shieldBroadcast := some true,inputDamage := input}⟩
+    ensure (run base [hit 4 none]).toOption.isNone grade
+    let no ← expect (run base [hit 4 (some threshold),hit 1 (some 1000)])
+    let yes ← expect (run no [hit 4 (some (threshold+1))])
+    ensure ((← player no).hp == 10 && (← player yes).hp == 10+rate) grade
+  let low ← find "Weapon_ATKLifestealLow"
+  let frozen := (scene.put 0 {hero with equipped := [low]}).put 2
+    {enemy with statuses := [⟨.frozen,1,some 1⟩]}
+  let strike := fun order => Event.hit ⟨0,2,
+    {amount := 0,reason := some 4,inputDamage := some 500,shieldBroadcast := some true,publicOrder := order}⟩
+  ensure ((run frozen [strike none]).toOption.isNone &&
+    (run frozen [strike (some [(0,low),(0,low)])]).toOption.isNone) "mixed damage listeners need exact order"
+  for first in [true,false] do
+    let order := [(0,low),(2,book.size)]
+    let replay ← expect (run frozen [strike (some (if first then order else order.reverse))])
+    let actions := replay.trace.reverse.filterMap fun e => match e with
+      | .recover .. => some true
+      | .thaw .. => some false
+      | _ => none
+    ensure (actions == [first,!first]) "cross-actor public listener order"
+  IO.println "22 life rules passed recovery, revival, threshold, dodge, and damage tests."
+
 def rules (c : Catalog) : IO Unit := do
+  lifeChecks c
+  healChecks c
   revivalChecks c
   hitChains c
   hitInteractions c
@@ -860,6 +1012,7 @@ def rules (c : Catalog) : IO Unit := do
   let mut ranks := 0
   let mut fates := 0
   let mut techniques := 0
+  let mut lifeCount := 0
   let mut buffCount := 0
   let mut hitCount := 0
   let mut wheelRules := 0
@@ -869,6 +1022,9 @@ def rules (c : Catalog) : IO Unit := do
       ensure (p.contractOf.unresolved && !supported book (scene.put 0 {hero with equipped := [i]})) p.key
       continue
     for m in r.modifiers do witness book i p.key m
+    if r.reaction.isSome then
+      lifeCount := lifeCount+1
+      continue
     if r.intercept.isSome then
       buffCount := buffCount+1
       continue
@@ -980,8 +1136,8 @@ def rules (c : Catalog) : IO Unit := do
   let charged ← expect (resolve book 60 (scene.put 0 {hero with ap := 0,equipped := [moon,bonus]})
     [.signal 0 2 .base,.spendCharge 0 false])
   ensure (charged.roster[0]?.any fun u => u.style.moon == 0 && u.ap == 1) "moon charge"
-  ensure (buffCount == 13 && hitCount == 34 && techniques == 7 && wheelRules == 2 && count == 278 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
-  IO.println s!"Lean exercised {count} callbacks, {hitCount} ordered hit rules, {buffCount} status interceptors, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
+  ensure (buffCount == 13 && hitCount == 34 && techniques == 7 && wheelRules == 2 && count == 275 && lifeCount == 22 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
+  IO.println s!"Lean exercised {count} callbacks, {lifeCount} life events, {hitCount} ordered hit rules, {buffCount} status interceptors, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
 
 def modifierChains (c : Catalog) : IO Unit := do
   let book := c.book
@@ -1079,8 +1235,8 @@ def resources (c : Catalog) : IO Unit := do
   ensure (boundary.roster[0]?.any (·.shields == 0)) "at half"
   let under ← expect (resolve book 60 boundary [hit 1,hit 90])
   ensure (under.roster[0]?.any (fun u => u.hp == 49 && u.shields == 1)) "below half saves the next hit"
-  let conflicted ← id "GradientCounterCharge"
-  ensure ((book[conflicted]?.join).isNone) "unresolved counter amount"
+  let counter ← id "GradientCounterCharge"
+  ensure ((book[counter]?.join).bind Rule.reaction == some .counterCharge) "counter reason listener"
 
 /-- Use two enemies to distinguish a per-recipient last hit from the end of
 the whole group, and consumption before damage from consumption after it. -/
@@ -2149,6 +2305,15 @@ def guestSkill (c : Catalog) : IO Unit := do
   let paid ← expect (after.get 1)
   ensure (log.serial == 2 && paid.ap == 6 && healed.hp == 50 && healed.ap == 3 &&
     healed.has .shell && !healed.has .burning) "guest QTE and linked passive"
+  let cure ← lookup c.passives (·.key == "GradientCure")
+  let boost ← lookup c.passives (·.key == "EmpoweredHealer")
+  let ready := a.put 1 {caster with equipped := [perk,cure,boost]}
+  ensure (run ready [first,second]).toOption.isNone "missing pre-execution skill tag"
+  let (_,tagged,_) ← expect (playSkill c sk ready {cast with healingTag := some true}
+    s {} windows [first,second] 150)
+  let observed ← expect (tagged.get 1)
+  ensure (observed.cureArmed && observed.has .empowered && (← expect (tagged.get 0)).hp == 50)
+    "pre-execution tag on guest Healing Light"
   let (later,delayed,_) ← expect (run a [first,{second with now := 9000}])
   ensure (later.serial == 2 && delayed.roster == after.roster) "delayed guest result"
   ensure (run a [first,{second with batch.events := []}]).toOption.isNone "silent guest"
@@ -2291,6 +2456,14 @@ def engineOrder (lib : Flow.Library) : IO Unit := do
     pure f
   let stats := get "AC_jRPG_CharacterBattleStats"
   let manager := get "AC_jRPG_BattleManager"
+  for w in Recovery.witnesses do
+    let f ← get w.owner w.handler
+    ensure (w.matches f) s!"{w.owner} {w.handler} entry {w.start} guards {w.guards}"
+  let heal ← stats "RecoverHP"
+  let reordered := {heal with body := heal.body.map fun s =>
+    if s.pc == 1529 then {s with pc := 3165} else if s.pc == 3165 then {s with pc := 1529} else s}
+  ensure (!(Recovery.healPath true).matches reordered) "healing broadcast before HP write"
+  IO.println s!"Lean checked {Recovery.witnesses.length} life event paths."
   let action ← stats "ActivateBuff"
   ensure (BuffOrder.paths action) "roll, parent link, listeners, pop, veto and component admission"
   let altered := {action with body := action.body.map fun s =>

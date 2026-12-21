@@ -19,7 +19,7 @@ def add(keys, trigger, op, amount, scope="owner", limit="always", *, draw=None):
     for key in keys.split():
         if key in RULES:
             raise ValueError("Duplicate rule " + key)
-        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None, draw=draw, hitRule=None, intercept=None)
+        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None, draw=draw, hitRule=None, intercept=None, reaction=None)
 
 
 add("AutoDeath", "battle", "suicide", 1)
@@ -36,9 +36,6 @@ add("DeathBombPhysical", "death", "bomb", 1, "enemies")
 add("ReviveParadox", "revived", "play", 1)
 add("AegisRevival", "revived", "shield", 1)
 add("ReviveCheer", "revived", "ap", 3, "others")
-add("ReviveWithPower", "revived", "powerful", 3)
-add("ReviveWithRush", "revived", "rush", 3)
-add("ReviveWithShell", "revived", "shell", 3)
 for tag in ("Shell", "Regen", "Rush", "Powerful"):
     add("Auto" + tag, "battle", tag.lower(), 3)
 add("InitialAp+1A InitialAp+1B InitialAp+1C InitialAp+1D", "battle", "ap", 1)
@@ -1210,11 +1207,7 @@ for level, amount in enumerate((3, 5, 7)):
 for level, percent in enumerate((30, 65, 100)):
     SKILLS[f"Consumable_Health_Level{level}"] = ("healingTint", percent)
     SKILLS[f"Consumable_Revive_Level{level}"] = ("reviveTint", percent)
-CONFLICTS = {
-    "Foretell_HealSelfOnConsume": "Tooltip says 5% on application, handler uses 2% on consumption",
-    "ReviveWithRegen": "Regen duration: tooltip 3 turns vs setting 2",
-    "GradientCounterCharge": "Counter gain: tooltip 10 percent vs setting 5 percent",
-}
+CONFLICTS = {}
 TARGETS = {"SingleEnemyAlive": "oneFoe", "AllEnemies": "foes", "AllEnemiesAlive": "foes",
            "SingleAllyAlive": "oneAlly", "SingleAllyDead": "fallen", "AllAllies": "allies",
            "": "unspecified"}
@@ -1627,6 +1620,21 @@ HIT_PARENTS = {
     "BP_LU_Perfection_HealMediumOnRankDown": "Perfection_HealLowOnRankDown",
 }
 HIT_SETTINGS = {
+    "CleasDeath_DamageIncrease": "0.25",
+    "EmpoweredHealer_DamageMultiplier": "1.5",
+    "ReviveWithRegen_RegenDuration": "2",
+    "Foretell_HealSelfOnConsume_HealPerForetell": "0.02",
+    "FreezeOnLowHP_MaxHpPercentageToHeal": "0.3",
+    "GradientCounterCharge_GradientChargeOnParry": "0.05",
+    "GradientCure_GradientChargeOnHeal": "0.5",
+    "TheOne_NewHPValue": "1",
+    "TheOne_NewMaxHpValue": "1",
+    "Weapon_ATKLifestealHigh_HealClampOnMaxHP": "0.5",
+    "Weapon_ATKLifestealHigh_multiplierDamageToHeal": "0.8",
+    "Weapon_ATKLifestealLow_HealClampOnMaxHP": "0.2",
+    "Weapon_ATKLifestealLow_multiplierDamageToHeal": "0.4",
+    "Weapon_ATKLifestealMedium_HealClampOnMaxHP": "0.4",
+    "Weapon_ATKLifestealMedium_multiplierDamageToHeal": "0.6",
     "AutoDispelEnergy_APGainAmount": "2",
     "BurnDurationIncrease_DurationIncrease": "2",
     "DispelOnAPConsume_APConsumed": "1",
@@ -1875,6 +1883,36 @@ def action_evidence(raw, skills):
     return bonuses, observed
 
 
+LIFE_RULES = {
+    "CleasDeath": "clea",
+    "EmpoweredHealer": "healer",
+    "Foretell_HealSelfOnConsume": "consumedHeal",
+    "FreezeSelfOnLowHP2": "freezeWard",
+    "GradientCounterCharge": "counterCharge",
+    "GradientCure": "cure",
+    "HealingShare": "sharing",
+    "InMediasRes": "medias",
+    "LastStandPowerful": "soloPower",
+    "LastStandShell": "soloShell",
+    "LastStandSpeed": "soloRush",
+    "PowerBreakerDodge": "dodgeWeak",
+    "ReviveWithRegen": "reviveRegen",
+    "SharedCare": "care",
+    "SpeedSterDodge": "dodgeInitiative",
+    "TheOne": "one",
+    "Weapon_ATKLifestealHigh": "drainHigh",
+    "Weapon_ATKLifestealLow": "drainLow",
+    "Weapon_ATKLifestealMedium": "drainMedium"
+}
+REVIVE_VARIANTS = {
+    "ReviveWithPower": "revivePower",
+    "ReviveWithShell": "reviveShell",
+    "ReviveWithRush": "reviveRush"
+}
+for key, kind in (LIFE_RULES | REVIVE_VARIANTS).items():
+    add(key, "other", "lifeRule", 0)
+    RULES[key]["reaction"] = kind
+
 BUFF_RULES = {
     "AutoDispelEnergy": "autoDispel",
     "DispelOnAPConsume": "spendAP",
@@ -1952,8 +1990,8 @@ require_trace("""
     Stains_ConsumeFourDarkStainsDMG+OnSkills ThunderSkillConsumeBurn
 """, "Record the pre-hit resources, amount consumed, beneficiary, damage multiplier and next-hit state.")
 require_trace("""
-    AlmightyDoubleBurn CriticalHavoc DMG+OnAlternatingPhysicalLight DMG+WhenNoDMGTaken
-    EmpoweredHealer Feint Stains_ElementalCyclingDMG+
+    AlmightyDoubleBurn CriticalHavoc DMG+OnAlternatingPhysicalLight DMG+WhenNoDMGTaken Feint
+    Stains_ElementalCyclingDMG+
 """, "Trace hit ordinals, bonus activation, reset event and scope across a missed or repeated hit.")
 require_trace("""
     AttackPropagatesBurn Foretell_ApplyForetellPerChargeOnTwilightSwitch
@@ -1972,25 +2010,24 @@ require_trace("""
     BigEnergyTint BigHealingTint GreatHealingTint SOSHealingTint
 """, "Capture item use, inventory debit, affected allies and recovery eligibility.")
 require_trace("""
-    BrambleSkin BreakEarthBurst DamageShare DoubleHit HealingShare LuneDoubleHit SharedCare
+    BrambleSkin BreakEarthBurst DamageShare DoubleHit LuneDoubleHit
 """, "Trace redirected or secondary hits and heals with source, amount, recipients and recursion guards.")
 require_trace("""
-    FreezeSelfOnLowHP2 InMediasRes ProtectionSpirit SoulEater TheOne
+    ProtectionSpirit SoulEater
 """, "Trace shield and HP debits, absorption, clamps and ordering against lethal checks.")
 require_trace("""
     HazardousChoice PostGradient ProRetreat
 """, "Capture turn insertion or cancellation, initiative, eligibility and removal timing.")
 require_trace("""
-    CleasDeath Foretell_ApplyGreaterRushSlowOnSunMoon Foretell_ApplyGreaterRushSlowOnTwilight
-    Foretell_BuffsOnStates Foretell_DeathDefenseless Foretell_EmpressPowerful
-    InvertedAffinity LastStandPowerful LastStandShell LastStandSpeed Perfection_PowerfulOnB
-    Perfection_RushOnS Stance_ShellOnHighHP
+    Foretell_ApplyGreaterRushSlowOnSunMoon Foretell_ApplyGreaterRushSlowOnTwilight
+    Foretell_BuffsOnStates Foretell_DeathDefenseless Foretell_EmpressPowerful InvertedAffinity
+    Perfection_PowerfulOnB Perfection_RushOnS Stance_ShellOnHighHP
 """, "Track each buff instance, its creator, duration and removal when the source condition changes.")
 require_trace("""
     Foretell_DrawFoolOnForetellStacks Foretell_FoolEverySecondTurn Foretell_TryConsumeForDMG+
 """, "Trace the deck, current phase, charge totals, available cards and actual draw.")
 require_trace("""
-    GradientCure InflictMarkIfSkillLess4Ap OverPowered PhysicalFighter
+    InflictMarkIfSkillLess4Ap OverPowered PhysicalFighter
 """, "Capture the action reason, raw values, effective cost, stacking order and final clamp.")
 require_trace("""
     PerfectHeal PerfectReward
@@ -1999,9 +2036,6 @@ require_trace("""
     PerfectionOnDamage Perfection_Perfection+butDMG+ Perfection_PerfectionBaseOnCurrentHP
     Perfection_PerfectionBonusDamageShare Perfection_PerfectionLostOnHeal
 """, "Capture Perfection before and after each change, recipients, rank limits and other listeners.")
-require_trace("""
-    PowerBreakerDodge SpeedSterDodge
-""", "Resolve the inherited status class and recipient against the in-game effect.")
 require_trace("""
     SelfBurnButDmg+
 """, "Trace self-inflicted Burn, stack attribution, duration and damage conversion.")
@@ -2013,8 +2047,7 @@ require_trace("""
     Stains_Overflow
 """, "Marked work in progress. Confirm a reachable implementation on this build.")
 require_trace("""
-    Weapon_ATKDMGUpNoAP Weapon_ATKLifestealHigh Weapon_ATKLifestealLow Weapon_ATKLifestealMedium
-    Weapon_ATKSPDUpNoAP
+    Weapon_ATKDMGUpNoAP Weapon_ATKSPDUpNoAP
 """, "Verify a concrete weapon link, trigger, scaling and runtime handler.")
 
 
@@ -2128,6 +2161,223 @@ def check_status_actions(raw, actors, sites):
         raise ValueError("Review Mark consumption, excluded reasons and Burn duration")
 
 
+def check_life_actions(raw, actors, sites):
+    """Tie graph witnesses to class selection, delegates and numeric operands."""
+    assets = dict(packages(raw, "passives"))
+    enums = {k: v[0]["Names"] for k, v in packages(raw, "gear")
+             if k in {"Enum_Buff", "Enum_StatusToApplyOnDodge", "EDamageReason", "EHealReason"}}
+
+    def item(owner, name=None):
+        return next(x for x in assets[owner] if x["name"] == (name or "ExecuteUbergraph_" + owner))
+
+    def defaults(owner):
+        return next(x for x in assets[owner] if x["name"].startswith("Default__"))
+
+    def parent(owner, base):
+        if not any(x.get("parent", "").split("/")[-1].split(".")[0] == base
+                   for x in assets[owner] if x.get("parent")):
+            raise ValueError(f"Review inheritance of {owner}")
+
+    def step(f, pc):
+        return next(s for s in f["steps"] if s[0] == pc)
+
+    def spawn(f, pc, cls):
+        sites(f, {pc: "SpawnObject"})
+        if cls not in {p.rsplit("/", 1)[-1] for p in step(f, pc)[6]}:
+            raise ValueError(f"Review {f['name']} class at {pc}")
+
+    def balance(f, pc, key):
+        if key not in step(f, pc)[5]:
+            raise ValueError(f"Review {f['name']} setting at {pc}")
+
+    for owner, bind, add_pc, callback, delegate, entry in [
+        ("CleasDeath", 567, 590, "BuffAlliesOnDeath", "OnDeath", 632),
+        ("CleasDeath_Buff", 29, 52, "RemoveBuffOnDeath", "OnDeath", 98),
+        ("EmpoweredHealer", 181, 204, "CheckIfHeal", "OnSkillPreExecution", 250),
+        ("GradientCure", 72, 95, "GradientChargeMultiplier", "OnSkillPreExecution", 141),
+        ("HealingShare", 10, 80, "HealingShare", "OnCharacterHealSuccessful", 126),
+        ("SharedCare", 669, 739, "HealSelfOnHeal", "OnCharacterHealSuccessful", 10),
+        ("Foretell_HealSelfOnConsume", 10, 126, "HealOnForetellConsumed", "OnForetellConsumed", 172),
+        ("FreezeOnLowHP2", 447, 470, "FreezeSelf", "OnHPChanged", 10),
+        ("DodgeCanInflictStatus", 165, 188, "OnDodgeSuccessful", "OnDodgeSuccessful", 234),
+        ("ReviveWithStatusOnAllie", 907, 930, "OnCharacterResurected", "OnResurected", 972),
+    ]:
+        asset = "BP_LU_" + owner
+        f = item(asset)
+        sites(f, {bind: "BindDelegate", add_pc: "AddMulticastDelegate"})
+        if (f["facts"][str(bind)]["callback"] != callback or delegate not in f["facts"][str(add_pc)]["fields"]
+                or [s[3] for s in item(asset, callback)["steps"] if s[3] is not None] != [entry]):
+            raise ValueError("Review delegate binding " + asset)
+
+    for cls, turns in {"Power": 3, "Defense": 3, "Speed": 3, "Initiative15": 5, "Frozen": 3}.items():
+        if defaults("BP_BattleBuff_" + cls)["fields"]["TurnDuration"] != turns:
+            raise ValueError("Review inherited duration " + cls)
+    for child, base in [("Powerful_125", "Power"), ("Defenseless", "Defense"), ("Defense15", "Defense")]:
+        parent("BP_BattleBuff_" + child, "BP_BattleBuff_" + base)
+    for child, cls in [("Powerful", "Powerful_125"), ("Shell", "Defense15"), ("Speed", "Speed")]:
+        name = "BP_LU_LastStand" + child
+        parent(name, "BP_LU_LastStandEffect")
+        if defaults(name)["fields"]["Buff"]["ObjectPath"].split("/")[-1] != "BP_BattleBuff_" + cls + ".0":
+            raise ValueError("Review " + name)
+    last = item("BP_LU_LastStandEffect")
+    sites(last, {53: "GetAllAliveHeroes", 281: "LastStandEfffect", 300: "SpawnObject",
+                 330: "SetIntPropertyByName", 367: "ActivateBuff", 437: "GetAllAliveHeroes", 775: "LastStandEfffect"})
+    d = last["operands"]
+    if (any(d[pc][2][1] != "EqualEqual_IntInt" or d[pc][2][2][1] != ["int", 1] for pc in ("158", "689"))
+            or d["192"] != ["guard", d["158"][1]] or d["267"] != ["guard", d["238"][1]]
+            or d["238"][2][1] != "Not_PreBool" or d["761"] != ["guard", d["723"][1]]
+            or d["723"][2] != ["call", "BooleanAND", [d["689"][1], d["651"][1]]]):
+        raise ValueError("Review Last Stand living count and identity checks")
+    revival = item("BP_LU_ReviveWithStatusOnAllie")
+    sites(revival, {1042: "Delay", 301: "SetIntPropertyByName", 357: "ActivateBuff"})
+    if (revival["operands"]["1042"][2][1] != ["decimal", "0.4"] or step(revival, 1042)[3] != 15
+            or any(f["operands"][pc][2][1:] != [["name", "TurnDuration"], ["int", 3]]
+                   for f, pc in [(last, "330"), (revival, "301")])
+            or "Buff" in defaults("BP_LU_ReviveWithStatusOnAllie")["fields"]):
+        raise ValueError("Review revival delay, turn override or parent default")
+    for arm, (child, cls, pc) in enumerate([("Regen", "Regen", 241), ("Power", "Powerful_125", 633),
+                                            ("Shell", "Defense15", 687), ("Rush", "Speed", 741)]):
+        name = "BP_LU_ReviveWith" + child
+        parent(name, "BP_LU_ReviveWithStatusOnAllie")
+        key = defaults(name)["fields"].get("Buff", "Enum_Buff::NewEnumerator0")
+        if (enums["Enum_Buff"][key] != arm or revival["operands"][str(15+45*arm)][2][2]
+                != [["field", "Buff"], ["int", arm]]):
+            raise ValueError("Review revival arm " + name)
+        spawn(revival, pc, "BP_BattleBuff_" + cls)
+
+    dodge = item("BP_LU_DodgeCanInflictStatus")
+    d = dodge["operands"]
+    if (d["302"][2] != ["call", "RandomFloatInRange", [["decimal", "0.0"], ["decimal", "1.0"]]]
+            or d["348"][2] != ["call", "Less_DoubleDouble", [d["302"][1], ["decimal", "0.25"]]]
+            or d["386"] != ["guard", d["348"][1]]):
+        raise ValueError("Review dodge roll")
+    for child, arm, cls, pc, activate, target in [
+        ("DodgeDefensless", 1, "Defenseless", 1232, "761", "Enemy"),
+        ("DodgeAccelerate", 3, "Initiative15", 1340, "1389", "Character")
+    ]:
+        name = "BP_LU_" + child
+        parent(name, "BP_LU_DodgeCanInflictStatus")
+        key = defaults(name)["fields"]["StatusToInflict"]
+        spawn(dodge, pc, "BP_BattleBuff_" + cls)
+        if (enums["Enum_StatusToApplyOnDodge"][key] != arm or d[str(400+45*arm)][2][2]
+                != [["field", "StatusToInflict"], ["int", arm]]
+                or d[activate][1][1] != ["local", "K2Node_CustomEvent_" + target]
+                or d[activate][2][1] != "ActivateBuff" or d[activate][2][2][1] != ["int", 2]):
+            raise ValueError("Review dodge status or recipient " + child)
+
+    heal = actors["AC_jRPG_CharacterBattleStats"]["RecoverHP"]
+    sites(heal, {742: "OnCharacterHealed", 1030: "GetCurrentAmount", 1084: "Greater_DoubleDouble",
+                 1221: "CheckCanRecoverHP", 3165: "CallMulticastDelegate"})
+    if ("OnCharacterHealSuccessful" not in heal["facts"]["3165"]["fields"]
+            or enums["EHealReason"]["EHealReason::NewEnumerator1"] != 2):
+        raise ValueError("Review passive healing broadcast")
+    for name, guard, check, amount, scale, call, factor in [
+        ("HealingShare", "238", 473, "551", "605", "651", "0.15"),
+        ("SharedCare", "55", 313, "413", "467", "513", "0.5")
+    ]:
+        f = item("BP_LU_" + name)
+        sites(f, {check: "CheckCanRecoverHP", int(amount): "GetCurrentAmount", int(call): "RecoverHP"})
+        d = f["operands"]
+        if (d[guard][2][1] != "NotEqual_ByteByte" or d[guard][2][2][1] != ["int", 2]
+                or d[scale][2] != ["call", "Multiply_DoubleDouble", [d[amount][1], ["decimal", factor]]]
+                or d[call][2][2][:4] != [d[scale][1], d[call][1], ["bool", True], ["int", 2]]):
+            raise ValueError("Review healing recursion guard or amount " + name)
+    d = item("BP_LU_HealingShare")["operands"]
+    care = item("BP_LU_SharedCare")["operands"]
+    if (d["269"][2][2][1] != ["int", 1] or d["171"][1][2] != ["field", "TargetCharacter"]
+            or d["300"][2][0] != d["171"][1] or care["86"][2][0] != care["513"][1]
+            or care["140"][2][0] != d["171"][1]):
+        raise ValueError("Review heal source/target exclusions")
+
+    foretell = item("BP_LU_Foretell_HealSelfOnConsume")
+    balance(foretell, 302, "Foretell_HealSelfOnConsume_HealPerForetell")
+    sites(foretell, {172: "Greater_IntInt", 220: "GetMaxHP", 265: "Conv_IntToDouble",
+                     365: "Multiply_DoubleDouble", 420: "Multiply_DoubleDouble", 466: "RecoverHP"})
+    d = foretell["operands"]
+    if (d["172"][2][2] != [d["265"][2][2][0], ["int", 0]] or d["206"] != ["guard", d["172"][1]]
+            or d["365"][2][2][0] != d["265"][1] or d["420"][2][2][0] != d["365"][1]
+            or d["466"][2][2][:4] != [d["420"][1], d["466"][1], ["bool", True], ["int", 2]]):
+        raise ValueError("Review Foretell recovery")
+    counter = "BP_LU_GradientCounterCharge"
+    f = item(counter, "ProcessDealtRawDamages")
+    sites(f, {45: "Array_Contains", 127: "IsBuffTarget", 321: "ChangeGradientGauge"})
+    balance(f, 258, "GradientCounterCharge_GradientChargeOnParry")
+    if ([enums["EDamageReason"][r] for r in defaults(counter)["fields"]["Valid Reasons"]] != [10, 5, 9, 11, 8]
+            or f["operands"]["45"][2][2][2][0] != ["field", "Valid Reasons"]):
+        raise ValueError("Review Gradient Counter damage reasons")
+
+    for name, pc in [("EmpoweredHealer", 250), ("GradientCure", 141)]:
+        balance(item("BP_LU_" + name), pc, "SkillInfos.SkillEffect.Heal")
+    cure = item("BP_LU_GradientCure", "ProcessHeal")
+    balance(cure, 14, "GradientCure_GradientChargeOnHeal")
+    sites(cure, {124: "ChangeGradientGauge"})
+    armed = ["field", "IsHealingSkill"]
+    if (item("BP_LU_GradientCure")["operands"]["10"] != ["assign", armed, ["bool", True]]
+            or cure["operands"]["0"] != ["guard", armed]
+            or cure["operands"]["252"] != ["assign", armed, ["bool", False]]):
+        raise ValueError("Review Gradient Cure one-shot")
+    for key, pc, setting, apply in [("CleasDeath", 20, "DamageIncrease", 304),
+                                    ("EmpoweredHealer", 10, "DamageMultiplier", 203)]:
+        name = "BP_LU_" + key
+        spawn(item(name), pc, name + "_Buff")
+        f = item(name + "_Buff", "ProcessDealtRawDamages")
+        balance(f, 0, key + "_" + setting)
+        sites(f, {apply: "AddDamageModifier"})
+    sites(item("BP_LU_CleasDeath"), {632: "GetAllAliveHeroes", 120: "SetPermanent", 215: "ActivateBuff"})
+    sites(item("BP_LU_CleasDeath_Buff"), {10: "MarkBuffForRemoval"})
+    sites(item("BP_LU_CleasDeath_Buff", "ProcessDealtRawDamages"), {63: "GetStackCount", 123: "Multiply_DoubleDouble"})
+    if defaults("BP_BattleBuffInstance")["fields"]["TurnDuration"] != 1:
+        raise ValueError("Review Empowered Healer duration")
+    ice = item("BP_LU_FreezeOnLowHP2")
+    balance(ice, 55, "FreezeOnLowHP_MaxHpPercentageToHeal")
+    spawn(ice, 301, "BP_BattleBuff_Frozen")
+    ward = item("BP_LU_FreezeOnLowHP2", "ProcessReceivedRawDamages")
+    sites(ward, {0: "HasBuffOfClass", 216: "AddDamageModifier"})
+    sites(item("BP_BattleBuff_Frozen"), {2487: "IsBuffTarget", 2529: "MarkBuffForRemoval"})
+    d = ice["operands"]
+    if (not d["173"][2][2][0][1].endswith("_PreviousHP") or not d["211"][2][2][0][1].endswith("_NewHP")
+            or d["249"][2] != ["call", "BooleanAND", [d["211"][1], d["173"][1]]]
+            or d["287"] != ["guard", d["249"][1]]
+            or d["173"][2][1] != "Greater_DoubleDouble" or d["211"][2][1] != "LessEqual_DoubleDouble"
+            or d["173"][2][2][1] != d["118"][1] or d["211"][2][2][1] != d["118"][1]
+            or ward["operands"]["120"][2] != ["decimal", "0.0"]):
+        raise ValueError("Review Frozen threshold crossing or damage factor")
+    media = item("BP_LU_InMediasRes")
+    sites(media, {99: "AddShieldPoints", 212: "Map_Find", 349: "Round", 423: "Map_Add",
+                  803: "CallMulticastDelegate", 1093: "FMin", 1161: "SetHP"})
+    if (media["operands"]["99"][2][2][0] != ["int", 3]
+            or media["operands"]["303"][2][2][1] != ["decimal", "0.5"]
+            or "OnHPChanged" not in media["facts"]["803"]["fields"]):
+        raise ValueError("Review base HP clamp and shield grant")
+    one = item("BP_LU_MaxHealth1")
+    sites(one, {199: "Map_Add", 416: "Map_Add", 971: "SetHP", 1112: "CallMulticastDelegate"})
+    balance(one, 136, "TheOne_NewHPValue")
+    balance(one, 333, "TheOne_NewMaxHpValue")
+
+    for grade in ("Low", "High", "Medium"):
+        name = "BP_LU_Weapon_Attack_Lifesteal_" + grade
+        if grade != "Medium":
+            parent(name, "BP_LU_Weapon_Attack_Lifesteal_Medium")
+        f = item(name)
+        for pc, field, setting in [(10, "PercentHPHeal", "multiplierDamageToHeal"),
+                                   (109, "HealClampOnMaxHP", "HealClampOnMaxHP")]:
+            balance(f, pc, "Weapon_ATKLifesteal" + grade + "_" + setting)
+            if f["operands"][str(pc+63)][1] != ["field", field]:
+                raise ValueError("Review lifesteal field " + field)
+    f = item("BP_LU_Weapon_Attack_Lifesteal_Medium")
+    sites(f, {213: "EqualEqual_ByteByte", 266: "GetInputDamages", 311: "IsBuffTarget", 381: "Greater_DoubleDouble",
+              471: "GetMaxHP", 516: "Multiply_DoubleDouble", 562: "RecoverHP"})
+    d = f["operands"]
+    if (d["213"][2][2][1] != ["int", 4] or d["311"][2][0] != d["562"][1]
+            or d["343"][2] != ["call", "BooleanAND", [d["311"][2][1], d["213"][1]]]
+            or d["381"][2][2] != [d["266"][2][2][0], ["field", "HealClampOnMaxHP"]]
+            or d["419"][2] != ["call", "BooleanAND", [d["343"][1], d["381"][1]]]
+            or d["457"] != ["guard", d["419"][1]] or d["471"][1] != d["562"][1]
+            or d["516"][2][2] != [d["471"][2][2][0], ["field", "PercentHPHeal"]]
+            or d["562"][2][2][:4] != [d["516"][1], d["562"][1], ["bool", True], ["int", 2]]):
+        raise ValueError("Review weapon recovery gate")
+
+
 def check_engine_order(raw):
     actors = {owner: {f["name"]: f for f in items if f["type"] == "Function"}
               for owner, items in packages(raw, "engine")}
@@ -2144,6 +2394,7 @@ def check_engine_order(raw):
                 raise ValueError(f"Review {f['name']} at {pc}, expected {label}")
 
     check_status_actions(raw, actors, sites)
+    check_life_actions(raw, actors, sites)
     sites(stats["ReceiveDamageFromObject"], {
         10828: "ProcessDealtRawDamages", 10895: "ProcessReceivedRawDamages",
         10954: "ApplyActiveModifiers", 10990: "InitFinalDamages", 11026: "ProcessFinalDamages",
@@ -2361,7 +2612,7 @@ def encode(db, raw):
                               markers=markers, points=points, beats=beats))
     review = runpy.run_path(str(Path(__file__).with_name("PassivePaths.py")))["review"]
     owners = {p["id"]: p["asset"].rsplit("/", 1)[-1] for p in passive_rows}
-    checks = review(packages(raw, "passives"), owners, TRACE_REQUESTS.keys() | HIT_RULES.keys() | BUFF_RULES.keys(),
+    checks = review(packages(raw, "passives"), owners, TRACE_REQUESTS.keys() | HIT_RULES.keys() | BUFF_RULES.keys() | LIFE_RULES.keys(),
                     set(HIT_RULES))
     return dict(build=str(build), passiveReview=checks, handlers=functions, skills=skills, passives=passives, pictos=pictos,
                 weapons=weapons, moves=moves, enemies=enemies, clips=clips, sequences=sequences,
@@ -2407,6 +2658,8 @@ def export_flow(raw, db, output):
 def model(rule):
     if not rule:
         return "needs host"
+    if rule["op"] == "lifeRule":
+        return "life event"
     if rule["op"] == "buffRule":
         return "status interceptor"
     if rule["op"] == "hitRule":
@@ -2488,5 +2741,9 @@ if __name__ == "__main__":
     report(data, coverage)
     mods = sum(r["op"] == "modifier" for r in RULES.values())
     ranks = sum(r["op"] == "rankRule" for r in RULES.values())
-    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)-len(TECHNIQUES)-2-len(HIT_RULES)-len(BUFF_RULES)} callback, {len(BUFF_RULES)} status interceptor, {len(HIT_RULES)} ordered hit, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance, 2 wheel "
+    life = len(LIFE_RULES) + len(REVIVE_VARIANTS)
+    callbacks = len(RULES) - mods - ranks - len(FATE) - len(TECHNIQUES) - 2 - len(HIT_RULES) - len(BUFF_RULES) - life
+    print(f"Exported build {data['build']}: {callbacks} callback, {life} life event, "
+          f"{len(BUFF_RULES)} status interceptor, {len(HIT_RULES)} ordered hit, {mods} modifier, "
+          f"{ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance, 2 wheel "
           f"and {len(SKILLS)} skill programs")

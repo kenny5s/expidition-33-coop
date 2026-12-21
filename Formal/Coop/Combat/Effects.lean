@@ -1,5 +1,5 @@
 import Coop.Combat.Chance
-import Coop.Combat.BuffDispatch
+import Coop.Combat.Recovery
 
 /-! Deterministic replay of a supplied callback order. One event expands
 before its siblings. The order, final hits and chosen targets are inputs.
@@ -33,6 +33,10 @@ inductive Reward
   deriving Repr, DecidableEq
 
 inductive Event
+  | resumeStatus (serial actor elapsedMs : Nat)
+  | limitHP (actor cap : Nat) (replaceBase : Bool)
+  | recover (src dst hundredths : Nat)
+  | thaw (actor : Actor)
   | buffVisit (serial actor passive : Nat)
   | buffChange (serial actor passive : Nat) (step : BuffOrder.Change)
   | buffFinish (serial : Nat)
@@ -107,6 +111,13 @@ theorem revival_order_preserved (queue : List Revival) (r : Revival)
   split <;> rfl
 
 structure Arena where
+  delayed : List DelayedStatus := []
+  nextStatus : Nat := 0
+  /-- The One uses a switch expression for both stat selection and SetHP.
+  Accept a one-HP activation only when the host confirms both values. -/
+  oneChecks : List (Actor × Nat × Nat) := []
+  healReports : List Recovery.Report := []
+  dodgeChecks : List (Actor × Nat × Nat) := []
   buffReports : List BuffOrder.Report := []
   addStack : List BuffOrder.Pending := []
   nextBuff : Nat := 0
@@ -160,6 +171,8 @@ def Arena.members (a : Arena) (team : Team) (life : Life := .ready) : List Actor
     a.roster[i]?.any fun v => v.team == team && v.life == life
 
 def Arena.valid (a : Arena) : Bool :=
+  (a.delayed.map DelayedStatus.serial).Nodup && a.delayed.all (fun d =>
+    d.serial < a.nextStatus && a.roster[d.actor]?.any (·.equipped.contains d.passive)) &&
   a.processingKill.isNone && (a.revivals.map Revival.actor).Nodup &&
   (a.revivals.map Revival.serial).Nodup && a.revivals.all (fun r =>
     r.serial < a.nextRevival && 0 < r.amount && a.roster[r.actor]?.any (·.life == .dead)) &&
@@ -429,6 +442,51 @@ def hitProgram (book : Book) (u v : Fighter) : List (DamageSide × HitRule) :=
   let phase := fun side actor => ((hitRules book actor).filter (HitRule.listens side)).map (side,·)
   phase .dealt u ++ phase .received v
 
+/-- Only callbacks actually observed on the public broadcast participate.
+The synthetic last slot denotes Frozen itself, independent of its source. -/
+def publicDamage (book : Book) (a : Arena) (s : Strike) (snapshot : Option Nat) :
+    Except Err (List Event) := do
+  let u ← a.get s.source
+  let v ← a.get s.target
+  let mut actions : List (Recovery.Listener × Event) := []
+  let mut weapon := false
+  for id in u.equipped do
+    let some r := book[id]?.join | throw .unverified
+    if r.hitRule == some .steal then
+      if let some n := snapshot then
+        actions := actions ++ [((s.source,id),.stealShields s.source s.target n)]
+    if let some (rate,threshold) := r.reaction.bind LifeRule.drain then
+      if s.hit.shieldBroadcast == some false then continue
+      let some reason := s.hit.reason | throw .missingBranch
+      if reason != 4 then continue
+      let some input := s.hit.inputDamage | throw .missingBranch
+      if input ≤ threshold then continue
+      let amount := u.maxHP * rate
+      actions := actions ++ [((s.source,id),.recover s.source s.source amount)]
+      weapon := true
+  for id in v.equipped do
+    if (book[id]?.join).bind Rule.hitRule == some .shieldAffinity then
+      actions := actions ++ [((s.target,id),.drainShields s.target)]
+  if v.has .frozen then actions := actions ++ [((s.target,book.size),.thaw s.target)]
+  if actions.isEmpty then
+    if s.hit.publicOrder.any (!·.isEmpty) then throw .stale
+    return []
+  let some fired := s.hit.shieldBroadcast | throw .missingBranch
+  if !fired then
+    if s.hit.publicOrder.any (!·.isEmpty) then throw .stale
+    return []
+  let expected := actions.map Prod.fst
+  if let some order := s.hit.publicOrder then
+    if !Recovery.exact expected order || s.hit.shieldListeners.isSome then throw .stale
+    return ← order.mapM fun k => do
+      let some e := actions.lookup k | throw .stale
+      return e
+  let events := actions.map Prod.snd
+  if events.length < 2 then return events
+  if weapon || v.has .frozen then throw .missingBranch
+  let some first := s.hit.shieldListeners | throw .missingBranch
+  return if first then events else events.reverse
+
 def dispatchHit (book : Book) (a : Arena) (original : Strike) : Expansion := do
   let s ← routeStrike a original
   let u ← a.get s.source
@@ -436,7 +494,10 @@ def dispatchHit (book : Book) (a : Arena) (original : Strike) : Expansion := do
   if !s.hit.consistent then throw .stale
   let rules := hitProgram book u v
   let post := (hitRules book v).contains .shieldAffinity
-  if rules.isEmpty && !post then return ← applyHit book a s
+  if rules.isEmpty && !post then
+    if v.has .frozen || (lifeRules book u).any (·.2.drain.isSome) then
+      return (a,[.rawPhase s [] none])
+    return ← applyHit book a s
   let some raw := s.hit.enteredRaw | throw .missingBranch
   if !raw then
     if s.hit.connected != some false then throw .missingBranch
@@ -450,17 +511,7 @@ def rawPhase (book : Book) (a : Arena) (s : Strike) (todo : List (DamageSide × 
     (snapshot : Option Nat) : Expansion := do
   let (side,rule) :: rest := todo | do
     let (b,events) ← applyHit book a s
-    let target ← a.get s.target
-    let drain := (hitRules book target).contains .shieldAffinity
-    if !drain && snapshot.isNone then return (b,events)
-    let some fired := s.hit.shieldBroadcast | throw .missingBranch
-    if !fired then return (b,events)
-    let steal := if let some n := snapshot then [Event.stealShields s.source s.target n] else []
-    let remove := if drain then [Event.drainShields s.target] else []
-    let mut listeners := steal ++ remove
-    if drain && snapshot.isSome then
-      let some first := s.hit.shieldListeners | throw .missingBranch
-      if !first then listeners := remove ++ steal
+    let listeners ← publicDamage book a s snapshot
     -- SetHP and shield changes precede the public damage notification.
     let first := events.takeWhile fun e => match e with
       | .hpChanged .. | .signal _ _ .shieldLost | .signal _ _ .brokeShield => true
@@ -480,6 +531,7 @@ def applyRaw (a : Arena) (i j : Actor) (change : RawChange) : Expansion := do
   | .spendAP n =>
     let some v := u.pay n | throw .invalidCost
     return (a.put i v,[])
+  | .gauge n => return (a,[.effect i i .grantGradient n])
   | .gainAP n => return (a,[.effect i i .ap n])
   | .strip own n => return (a,[.removeShields i (if own then i else j) n])
   | .spendBurn n => return (a,[.spendBurn j n])
@@ -522,7 +574,7 @@ def switchDamage (a : Arena) (i : Actor) (op : Op) : Expansion := do
 /-- The cleanse set is an explicit modeling assumption. -/
 def negative (s : Status) : Bool :=
   match s.family with
-  | .precision | .powerful | .rush | .regen | .shell | .fury => false
+  | .precision | .powerful | .rush | .regen | .shell | .fury | .clea | .empowered | .initiative15 => false
   | _ => true
 
 theorem fifth_requires_host (u : Fighter) (s) (full : u.style.stains.length = 4) :
@@ -646,7 +698,11 @@ def spendForetell (book : Book) (a : Arena) (src i : Actor) (requested : Option 
   let result := (({a with credits := reports}).put src {u with style.cycle := some next}).put i updated
   let mut children := []
   if paid > 0 then
-    for t in ts do
+    for id in u.equipped do
+      let some (some r) := book[id]? | throw .unverified
+      if r.reaction == some .consumedHeal then
+        children := Event.recover src src (u.maxHP*paid*2) :: children
+      let some t := r.talent | continue
       if t == .markOnSpend then children := Event.effect src i .mark 1 :: children
       if t == .burnOnSpend && u.style.sun > 0 then children := Event.effect src i .burn (2*u.style.sun) :: children
       if t == .extraSunAP && u.style.sun > 0 then children := Event.effect src src .ap paid :: children
@@ -850,6 +906,92 @@ def finishBuff (book : Book) (a : Arena) (serial : Nat) : Expansion := do
   if !u.alive || immune book u h.proposal.effect.tag.family then throw .stale
   return ← admitBuff book b h.proposal
 
+/-- ProcessHeal runs on the recipient before rounding. Successful healing
+listeners read GetCurrentAmount, even if SetHP clamps the actual gain. -/
+def recoverHP (book : Book) (a : Arena) (src i base : Nat) (secondary : Bool) : Expansion := do
+  let u ← a.get i
+  let fromUnit ← a.get src
+  if !u.alive then return (a,[])
+  let a ← if u.cureArmed then do
+    let some g := a.gauge | throw .missingBranch
+    if !hasLifeRule book u .cure then throw .stale
+    pure (({a with gauge := some (g.gain 50)}).put i {u with cureArmed := false})
+  else pure a
+  if !(← adjustments book .blockHeal u fromUnit {mode := .other}).isEmpty then return (a,[])
+  let bonuses ← adjustments book .healReceived u fromUnit {mode := .other}
+  let bonuses := bonuses ++ (← adjustments book .healDealt fromUnit u {mode := .other})
+  let bonuses := if (talents book fromUnit).contains .healMoon && fromUnit.style.moon > 0 then
+    Int.ofNat (30*fromUnit.style.moon) :: bonuses else bonuses
+  let amount ← scaled base bonuses a.stacking
+  if amount == 0 then return (a,[])
+  let v := ({u with cureArmed := false} : Fighter).heal ((amount+50)/100)
+  let next := a.put i v
+  let changed := hpChange i u.hp v.hp
+  if secondary then return (next,changed)
+  let signal := if src != i && fromUnit.team == u.team && v.hp > u.hp then
+    [Event.signal src i .healingAlly] else []
+  let expected := Recovery.audience book a.roster src i u.team 0
+  if expected.isEmpty then return (next,changed ++ signal)
+  let r :: rest := a.healReports | throw .missingBranch
+  let listeners := Recovery.audience book a.roster src i u.team r.reason
+  if r.src != src || r.dst != i || !Recovery.exact listeners (r.order.map Prod.fst) then throw .stale
+  let mut children := []
+  for ((j,id),accepted) in r.order do
+    if !accepted then continue
+    if !(← a.get j).alive then throw .stale
+    let percent := if (book[id]?.join).bind Rule.reaction == some .sharing then 15 else 50
+    children := Event.recover j j (amount*percent/100) :: children
+  return ({next with healReports := rest},changed ++ children.reverse ++ signal)
+
+def lifeCallback (book : Book) (a : Arena) (i target id : Actor) (sig : Signal)
+    (rule : LifeRule) : Expansion := do
+  let u ← a.get i
+  if rule == .clea && sig == .death then
+    return (a,(a.members .expedition).map fun j => Event.status i j ⟨.clea,1,none⟩ true)
+  if !u.alive then return (a,[])
+  if sig == .revived && rule.revival.isSome then
+    return ({a with delayed := ⟨a.nextStatus,i,id⟩ :: a.delayed,nextStatus := a.nextStatus+1},[])
+  if sig == .battle then
+    if let some op := rule.lastStand then
+      if a.members .expedition == [i] then return (a,[.effect i i op 3])
+    if rule == .medias then
+      let some base := u.baseHP | throw .missingBranch
+      if base == 0 then throw .stale
+      return (a,[.effect i i .shield 3,.limitHP i ((base+1)/2) false])
+    if rule == .one then
+      let (actor,maximum,hp) :: rest := a.oneChecks | throw .missingBranch
+      if actor != i || maximum != 1 || hp != 1 then throw .stale
+      return ({a with oneChecks := rest},[.limitHP i 1 true])
+  if sig == .healPre then
+    if rule == .cure then return (a.put i {u with cureArmed := true},[])
+    if rule == .healer then return (a,[.status i i ⟨.empowered,1,some 1⟩ false])
+  if rule == .freezeWard && sig == .atMostThirty then return (a,[.effect i i .freeze 3])
+  if sig == .dodge && (rule == .dodgeWeak || rule == .dodgeInitiative) then
+    let (owner,key,draw) :: rest := a.dodgeChecks | throw .missingBranch
+    if owner != i || key != id || draw > 10000 then throw .stale
+    let b := {a with dodgeChecks := rest}
+    if draw ≥ 2500 then return (b,[])
+    let enemy ← a.get target
+    if enemy.team == u.team then throw .invalidTarget
+    let (dst,effect) : Actor × Condition := if rule == .dodgeWeak then
+      (target,⟨.defenseless,1,some 3⟩) else (i,⟨.initiative15,1,some 5⟩)
+    return ← beginBuff book b {src := i,dst,effect} true
+  return (a,[])
+
+def resumeStatus (book : Book) (a : Arena) (serial i elapsedMs : Nat) : Expansion := do
+  if elapsedMs < 400 then throw .stale
+  let some d := a.delayed.find? (·.serial == serial) | throw .stale
+  if d.actor != i then throw .stale
+  let u ← a.get i
+  let some op := ((book[d.passive]?.join).bind Rule.reaction).bind LifeRule.revival | throw .stale
+  if !u.alive || !u.equipped.contains d.passive then throw .unverified
+  return ({a with delayed := a.delayed.erase d},[.effect i i op 3])
+
+theorem no_early_revival_buff (book a serial i elapsedMs) (early : elapsedMs < 400) :
+    resumeStatus book a serial i elapsedMs = .error .stale := by
+  simp only [resumeStatus,if_pos early]
+  rfl
+
 def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := do
   let fromUnit ← a.get src
   let u ← a.get i
@@ -994,7 +1136,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .defiantCost =>
     let hp := afterDefiant u.hp
     return (a.put i {u with hp},hpChange i u.hp hp)
-  | .modifier | .rankRule | .hitRule | .buffRule => throw .unverified
+  | .modifier | .rankRule | .hitRule | .buffRule | .lifeRule => throw .unverified
   | .setRank | .raiseRank | .lowerRank =>
     let some m := u.style.meter | throw .missingBranch
     if op == .setRank then
@@ -1025,17 +1167,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .stancelessPower =>
     if u.style.stance != .none then return (a,[])
     return (a,[.effect src i .powerful n])
-  | .heal =>
-    if !(← adjustments book .blockHeal u fromUnit {mode := .other}).isEmpty then return (a,[])
-    let bonuses ← adjustments book .healReceived u fromUnit {mode := .other}
-    let bonuses := bonuses ++ (← adjustments book .healDealt fromUnit u {mode := .other})
-    let bonuses := if (talents book fromUnit).contains .healMoon && fromUnit.style.moon > 0 then
-      Int.ofNat (30*fromUnit.style.moon) :: bonuses else bonuses
-    let percentage ← scaled (u.maxHP*n) bonuses a.stacking
-    let v := u.heal ((percentage+50)/100)
-    let signal := if src != i && fromUnit.team == u.team && v.hp > u.hp then
-      [Event.signal src i .healingAlly] else []
-    return (a.put i v,hpChange i u.hp v.hp ++ signal)
+  | .heal => recoverHP book a src i (u.maxHP*n) false
   | .resetCharges =>
     if u.style.chargeCap.isNone then throw .missingBranch
     return set {u with style.charges := 0}
@@ -1126,6 +1258,21 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     let key :: rest := a.buffChain | throw .stale
     if key != (i,id) then throw .stale
     return ({a with buffChain := rest},[])
+  | .resumeStatus serial i elapsed => resumeStatus book a serial i elapsed
+  | .recover src i amount => recoverHP book a src i amount true
+  | .thaw i => do
+    let u ← a.get i
+    return (a.put i (u.remove .frozen),[])
+  | .limitHP i cap base => do
+    let u ← a.get i
+    if !u.alive || cap == 0 then throw .invalidLife
+    -- These scripts can issue a manual OnHPChanged as well as SetHP.
+    -- Their relative values are opaque when threshold listeners are present.
+    if u.equipped.any (fun id => (book[id]?.join).any fun r =>
+        r.reaction == some .freezeWard ||
+        [Signal.lowLiving,.belowHalf,.atMostThirty,.belowThirty].contains r.trigger) then throw .missingBranch
+    let v := {u with maxHP := cap,hp := min cap u.hp,baseHP := if base then some cap else u.baseHP}
+    return (a.put i v,[])
   | .hpChanged i before after => do
     let u ← a.get i
     if u.hp != after || before > u.maxHP || before == after then throw .stale
@@ -1134,11 +1281,17 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     -- when several distinct threshold predicates hold at the same time.
     let callbacks := u.equipped.filterMap fun id => do
       let r ← book[id]?.join
+      if r.reaction == some .freezeWard && Recovery.crosses before after u.maxHP then
+        return Event.callback i i .atMostThirty id
       if !matchesHP.contains r.trigger then none else some (Event.callback i i r.trigger id)
     return (a,callbacks)
   | .endDeath i => do
     if a.processingKill != some i then throw .stale
-    return ({a with processingKill := none},[])
+    let b := {a with processingKill := none}
+    let [j] := a.members .expedition | return (b,[])
+    let u ← a.get j
+    return (b,(lifeRules book u).filterMap fun (_,r) =>
+      r.lastStand.map fun op => Event.effect j j op 3)
   | .completeRevive serial i => completeRevival a serial i
   | .resumeMark serial applied => do
     let some entry := a.pendingMarks.find? (·.1 == serial) | throw .stale
@@ -1295,7 +1448,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     else pure a
     let unit ← a.get i
     let unit := {unit with battle := unit.battle.record sig,raw := unit.raw.record sig}
-    let unit := if sig == .death then {unit with egide := 0}
+    let unit := if sig == .death then {unit.remove .clea with egide := 0,cureArmed := false}
       else if sig == .maskChange then {unit with style.maskChanges := unit.style.maskChanges+1}
       else if sig == .turn then {unit with egide := unit.egide-1}
       else if sig == .parry && unit.alive then
@@ -1325,6 +1478,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
   | .callback i target sig id => do
     let u ← a.get i
     let some (some r) := book[id]? | throw (.unknownPassive id)
+    if let some rule := r.reaction then return ← lifeCallback book a i target id sig rule
     if r.intercept.isSome then return (a,[])
     if let some hook := r.hitRule then return ← rawListener a i id hook sig
     if r.op == .longerStep || r.op == .randomStep then return (a,[])

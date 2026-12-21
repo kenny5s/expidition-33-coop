@@ -51,6 +51,12 @@ structure Modifier where
 
 inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
 inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
+inductive LifeRule
+  | clea | healer | consumedHeal | freezeWard | counterCharge | cure | sharing | medias
+  | soloPower | soloShell | soloRush | dodgeWeak | dodgeInitiative | care | one
+  | drainHigh | drainMedium | drainLow | reviveRegen | revivePower | reviveRush | reviveShell
+  deriving Repr, DecidableEq, FromJson
+
 inductive HitRule
   | alternating | sacrifice | firstExposed | burnMark | steal | cheater
   | consume | successive | defensiveMode | faster | opening | initiative
@@ -58,10 +64,11 @@ inductive HitRule
   | lightFire | lightHeal | parryBonus | stripMark | excessAP | doubleGradient
   | pain | randomDefense | parade | roulette | keepMark | shieldAffinity
   | sniper | triggerHappy | versatile | weakening
+  | frozenWard | gradientCounter | cleaBuff | healerBuff
   deriving Repr, DecidableEq, FromJson
 
 inductive Op
-  | hitRule | buffRule
+  | hitRule | buffRule | lifeRule
   | wheelDraw | maskOnBase | parrySpin | almightyAP | sunMoon
   | invert | stun | linkedPower | linkedRush | linkedShell
   | cleanHeal | precision | freeze | spinOne | startB | doubleBurn | timedBurn
@@ -98,6 +105,7 @@ structure Rule where
   draw : Option DrawKind := none
   hitRule : Option HitRule := none
   intercept : Option BuffOrder.Rule := none
+  reaction : Option LifeRule := none
   deriving Repr, DecidableEq, FromJson
 
 abbrev Book := Array (Option Rule)
@@ -105,8 +113,24 @@ abbrev Book := Array (Option Rule)
 def interceptors (book : Book) (u : Fighter) : List (Nat × BuffOrder.Rule) :=
   u.equipped.filterMap fun id => ((book[id]?.join).bind Rule.intercept).map (id,·)
 
+def lifeRules (book : Book) (u : Fighter) : List (Nat × LifeRule) :=
+  u.equipped.filterMap fun id => ((book[id]?.join).bind Rule.reaction).map (id,·)
+
+def hasLifeRule (book : Book) (u : Fighter) (rule : LifeRule) : Bool :=
+  (lifeRules book u).any (·.2 == rule)
+
 def hitRules (book : Book) (u : Fighter) : List HitRule :=
-  u.equipped.filterMap fun id => (book[id]?.join).bind Rule.hitRule
+  let equipped := u.equipped.filterMap fun id => do
+    let r ← book[id]?.join
+    match r.reaction with
+    | some .counterCharge => some HitRule.gradientCounter
+    | some .freezeWard => some .frozenWard
+    | _ => r.hitRule
+  let buffs := u.statuses.filterMap fun c => match c.tag with
+    | .clea => some HitRule.cleaBuff
+    | .empowered => some .healerBuff
+    | _ => none
+  equipped ++ buffs
 
 structure Tags where
   element : Option Element := none
@@ -468,6 +492,7 @@ def projectValues (book : Book) (u v : Fighter) (ctx : Context) (raw : BaseValue
   -- Stateful raw callbacks must run in the hit interpreter. A stateless
   -- estimate would silently omit their debits, gates and random results.
   if !(hitRules book u).isEmpty || !(hitRules book v).isEmpty ||
+     !(lifeRules book u).isEmpty || !(lifeRules book v).isEmpty ||
      !(interceptors book u).isEmpty || !(interceptors book v).isEmpty then throw .missingBranch
   let out ← adjustments book .dealt u v ctx
   let incoming ← adjustments book .taken v u ctx

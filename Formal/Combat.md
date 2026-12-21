@@ -25,15 +25,15 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
 | 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 165 ability and 9 item projections. Six Tints require explicit confirmation of an ally target. |
-| 657 passives | Event folders, handlers, effects and settings | 556 projections include 278 event callbacks (23 with observed draws), 34 ordered hit and turn rules, 13 status interceptors, 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 101 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
-| 342 Pictos | 288 explicit links, 54 unresolved | 243 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 308 point to projected rules. 81 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
+| 657 passives | Event folders, handlers, effects and settings | 575 projections include 275 event callbacks (23 with observed draws), 22 life event rules, 34 ordered hit and turn rules, 13 status interceptors, 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 82 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
+| 342 Pictos | 288 explicit links, 54 unresolved | 257 point to a projected rule. A missing link blocks the loadout. |
+| 117 weapons | 351 effect slots | 309 point to projected rules. 82 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
 | 7,538 functions and 1,015 shared event graphs | 178,052 statements, 12,668 conditional jumps, 5,239 graph entries and 2,831 latent continuations | Stack, jumps, address-matched guard answers, dispatch and delayed work. Most expression operands and native calls require runtime evidence. |
 
-Of the 101 unprojected passives, 76 have an explicit weapon or Picto link. The other 25 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
+Of the 82 unprojected passives, 61 have an explicit weapon or Picto link. The other 21 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
 
 ```powershell
 Import-Csv .\dist\combat-lean\coverage.csv |
@@ -45,13 +45,14 @@ Counts describe this scan, which includes variants and test content. A linked as
 
 ### Passive order review
 
-Of the 148 IDs in this review, 47 now participate in combat replay. The categories below are disjoint.
+Of the 148 IDs in this review, 66 now participate in combat replay. The categories below are disjoint.
 
 | IDs | What Lean checks | What still needs the host |
 |---:|---|---|
 | 34 | [HitPassives](Coop/Combat/HitPassives.lean) and [Effects](Coop/Combat/Effects.lean) replay combat changes. Each activating example is compared with the ordered effect calls on its corresponding script path. | Guard results, engine frames, native outcomes and final damage |
 | 13 | [BuffOrder](Coop/Combat/BuffOrder.lean) replays status interception, including nested replacements. All 31 paths through these handlers are compared with the extracted scripts. | Component verdicts, ordered listeners, duration switches and reference outcomes |
-| 87 | [PassiveOrder](Coop/Combat/PassiveOrder.lean) maps observed branches to ordered calls, field writes and continuations, including paths with no tagged changes. | Argument semantics and resulting state transitions |
+| 19 | [LifePaths](Coop/Combat/LifePaths.lean) checks selected script paths for healing, death, revival, dodge and damage reactions. Replay checks cover the resulting state changes. | Native eligibility, listener order, random draws, delayed resumption and opaque switches |
+| 68 | [PassiveOrder](Coop/Combat/PassiveOrder.lean) maps observed branches to ordered calls, field writes and continuations, including paths with no tagged changes. | Argument semantics and resulting state transitions |
 | 14 | No linked passive-specific handler was found. These IDs stay blocked. | An implementation or evidence that the record is unused |
 
 Run the atlas check above, then inspect the private report locally. Keep the CSV out of Git and release packages.
@@ -88,6 +89,21 @@ The checked segment of `ReceiveDamageFromObject` visits `ProcessDealtRawDamages`
 Double Mark tracks two charges. Its damage listener tests the **input** damage, reasons 2 and 6 and the ignore-removal flag before decrementing. The host reports those observations through `Hit.markCheck`. A shield or zero final HP loss alone cannot establish whether Mark was consumed. Longer Break tracks the target's reported blocker reference. A conflicting later Break stops replay until a fresh authoritative state establishes the blocker's release.
 
 These checks assume stable participation for the duration of each reported broadcast. Changes to listener registration during a call, puppeted actors, unknown classes and interaction with additional native listeners require separate evidence. The model tracks one active condition per family and replays the supplied application or stack operation. It does not infer independent expiry times for individual Burn stacks or recompute a Greater variant's contribution to final host damage.
+
+### Healing, death and revival
+
+[Recovery](Coop/Combat/Recovery.lean) and [Effects](Coop/Combat/Effects.lean) replay 19 additional passives and the three previously modeled revival variants. [LifePaths](Coop/Combat/LifePaths.lean) checks 57 paths, including rejection cases, inherited handlers and the two parts of the latent revival action. The exporter checks delegate bindings, default properties, numeric enum values, recipients, class references and balance keys against the local scan.
+
+* Healing runs the recipient's heal processing before rounding and clamping. A positive, unprevented heal writes HP before the success broadcast. Healing Share and Shared Care use 15% and 50% of the adjusted amount before clamping. For example, a heal of 20 on an ally at 99/100 still requests 3 and 10 HP respectively. Supply the reason, listener order and each recovery verdict in `Arena.healReports`. Reason 2 prevents another generation of shared heals. Lean proves that exclusion and checks each actor's supplied listener order.
+* Gradient Cure and Empowered Healer need the observed healing tag in `Cast.healingTag`. The former arms a one-shot 50-point grant on the wearer's next heal processing callback. The latter adds a one-turn damage modifier. Consuming Foretell requests 2% of maximum HP per credited stack. The consumption handler and its referenced row disagree with the description of 5% on application.
+* Gradient Counter Charge adds 5 gauge points for damage reasons 5, 8, 9, 10 and 11. The descriptive 10% conflicts with the actual balance row. The three attack lifesteal grades check reason 4 and a strict input-damage threshold before requesting a percentage of maximum HP. `Hit.inputDamage` uses hundredths of HP. A final HP delta cannot supply this input.
+* Freeze on Low HP 2 requires a crossing from above 30% to at most 30%. Its incoming raw listener requests a zero factor while Frozen. The host still supplies final damage and whether the public damage broadcast reached the thaw listener. Supply `Hit.publicOrder` when thaw or weapon healing competes with another public listener. Use the actor and passive index, with `book.size` for Frozen itself.
+* The dodge variants consume a host roll in ten-thousandths, with a strict cutoff of 2500. A passing roll still needs an activation report. The inherited graph selects Defenseless on the enemy for Power Breaker Dodge and Initiative15 on the dodger for Speedster Dodge. The enum suffix alone gives the wrong arm for the latter.
+* Clea's Death grants a permanent stacking damage buff to living heroes in host roster order. Each recipient's own death removes it. The three Last Stand variants check the sole living hero at battle start and during the player-killed callback, before deferred resurrection completes.
+* Revive With Regen, Power, Shell and Rush queue a continuation. Supply `resumeStatus serial actor elapsedMs` when the host resumes it. Lean rejects completion before 400 ms, for another actor or twice. The Regen arm writes three turns explicitly despite a separate two-turn setting. The other variants inherit three turns from their classes.
+* In Medias Res grants three shields before capping HP at half of `Fighter.baseHP`, rounded to the nearest integer. The One requires a living target and observed maximum and current HP of one in `Arena.oneChecks` because the native switch expressions are opaque. Both projections hold when an HP threshold listener could distinguish a manual HP broadcast from the one associated with the write.
+
+These checks apply to the selected paths on this build. They assume the supplied listener order, observed guard choices, hundredth-HP arithmetic and the declared active loadout. They do not establish the timing of other native listeners or capture observations from a running session.
 
 ### Character coverage
 
@@ -224,7 +240,7 @@ All 26 Sciel skill rows have replay programs. [Foretell](Coop/Combat/Foretell.le
 | Targets and time | For Shadow Bringer report ten damage targets and an independent Foretell target for each contact. Searing Bond checks the secondary targets against living burning enemies. Fourth Hit Foretell advances once per distinct connected host frame, even across enemies, and resets at turn end. |
 | Cards and buffs | Supply the card draw or random charge result. Equipment can restrict the draw. Dark Cleansing requires the observed AP price and the list of shared buffs. The replay accepts only Powerful, Rush, Shell and Regen already present on the selected ally. |
 
-The projection assumes each lowered charge channel fires one decrease notification, and that a queued fourth-hit effect settles after that frame's hits. It uses confirmed contacts for raw damage callbacks. The host still determines native listener order, effective caps, phase transitions, frame timing and eligibility for buff propagation. The Dark conversion and Mark retention queries expose policies for callers. They do not control the engine. Some Sciel passives remain unresolved, including propagation and damage on Twilight entry. `Foretell_HealSelfOnConsume` is blocked because its description says 5% on application while its consume handler references a 2% setting.
+The projection assumes each lowered charge channel fires one decrease notification, and that a queued fourth-hit effect settles after that frame's hits. It uses confirmed contacts for raw damage callbacks. The host still determines native listener order, effective caps, phase transitions, frame timing and eligibility for buff propagation. The Dark conversion and Mark retention queries expose policies for callers. They do not control the engine. Some Sciel passives remain unresolved, including propagation and damage on Twilight entry.
 
 The proofs cover stack bounds and conservation, protected consumption with missing or bounded credit, the initial and expired Twilight bonus, duplicate frames and the distribution of AP before caps. [CombatCheck](CombatCheck.lean) also exercises every Foretell rule and tests missing observations, reordered hits, draws and payouts against this catalog.
 
@@ -302,6 +318,6 @@ For Heavy Bounce, hit two occurs at tick 96,400. The next interruption check is 
 
 [Audit.lean](Audit.lean) checks the transitive axiom dependencies of the library. Theorems cover resource conservation, discount bounds, rank thresholds, damage-loss floors, immunity, confirmed misses, revival and trigger limits, damage bounds, branch and interruption behavior, and the timing implication for each declared consumer. [CombatDemo.lean](CombatDemo.lean) runs synthetic fights. [CombatCheck.lean](CombatCheck.lean) checks this build's references and exercises every listed projection. These executable tests do not prove that the scanner found every game path.
 
-The projection assumes an ordered host callback stream, one application per passive ID, integral HP, nearest-integer positive healing and upward rounding for positive resurrection amounts, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies meter thresholds, ordinary Perfection events, attack-specific conditions, other immunities, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events. The two-versus-three-turn duration on Revive With Regen and the five-versus-ten-percent gain on Gradient Counter Charge remain unresolved.
+The projection assumes an ordered host callback stream, one application per passive ID, integral HP, nearest-integer positive healing and upward rounding for positive resurrection amounts, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies meter thresholds, ordinary Perfection events, attack-specific conditions, other immunities, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events.
 
 To add a rule, check the handler, settings, conditions and target policy on the pinned build. Replace its trace request with the projection in [Encode.py](Encode.py) and implement any new operation in Lean. Add a positive and a blocking scenario, update the expected coverage counts and rerun verification. Reassess the build pin and evidence after game updates.

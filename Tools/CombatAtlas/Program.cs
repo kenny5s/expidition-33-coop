@@ -36,6 +36,10 @@ string? Select(string type, string path)
 {
     string name = Path.GetFileName(path);
     if (!path.StartsWith("/Game/") || path.StartsWith("/Game/L10N/")) return null;
+    if (type == "UserDefinedEnum" && path.StartsWith("/Game/Gameplay/Lumina/Passives/") &&
+        name is "Enum_StatusToApplyOnDodge" or "Enum_Buff") return "gear";
+    if (type == "UserDefinedEnum" && path is "/Game/Gameplay/Battle/EDamageReason" or
+        "/Game/Gameplay/Battle/Stains/EHealReason") return "gear";
     if (name is "DT_UniqueMechanic_Transform_Masks" or "E_Transform_Masks_Mechanic" or
         "BP_UniqueMechanic_TransformMasks_Component") return "wheel";
     if (name is "DT_jRPG_Items" or "DT_jRPG_Items_Composite" or "DT_ShapeshiftCaptureLootItems" or
@@ -110,6 +114,7 @@ foreach (var batch in selected)
                         var props = item["Properties"] as JObject ?? new JObject();
                         items.Add(new {type=obj.ExportType,name=obj.Name,parent=item["Super"]?["ObjectPath"],
                             refs=Paths(props),fields=props.Properties().Where(p=>(group=="wheel" && p.Name=="MaskList") ||
+                                (group=="passives" && p.Name is "Buff" or "StatusToInflict" or "Valid Reasons") ||
                                 p.Value.Type is JTokenType.Integer or
                                 JTokenType.Float or JTokenType.Boolean).ToDictionary(p=>p.Name,p=>p.Value)});
                     }
@@ -226,6 +231,18 @@ static object Summary(JObject fn, string group)
             var expression = Operand(node);
             if ((string)expression[0] != "unknown")
                 operands.Add(node["StatementIndex"]!.ToString(), expression);
+        }
+        if (group is "passives" or "engine" &&
+            kind is "BindDelegate" or "AddMulticastDelegate" or "CallMulticastDelegate" or "RemoveMulticastDelegate")
+        {
+            // Keep the callback and its binding target distinct from ordinary calls.
+            var fields = node.DescendantsAndSelf().OfType<JObject>()
+                .Where(t => t["Property"] is JObject)
+                .Select(t => t["Property"]?["Name"]?.ToString()).OfType<string>().ToArray();
+            string? callback = node["FunctionName"] is JObject reference
+                ? reference["ObjectName"]?.ToString().TrimEnd('\'').Split(':').Last()
+                : node["FunctionName"]?.ToString();
+            facts[node["StatementIndex"]!.ToString()] = new { callback, fields };
         }
         if (group == "actors" && ActionFact(node,kind,calls) is { } fact)
             facts[node["StatementIndex"]!.ToString()]=fact;

@@ -75,6 +75,7 @@ structure Pool where
 inductive Forced | prepare | release | cancel deriving DecidableEq, Repr
 
 structure Cast where
+  healingTag : Option Bool := none
   forced : Option Forced := none
   /-- Native boss and archetype decisions for execution skills. -/
   targetBoss : Option Bool := none
@@ -639,8 +640,12 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
   let healing := [.light,.revitalize,.tree,.recovery,.versoRecovery].contains sk.program
   let castSignals := if sk.cost == .gradient then [Event.signal c.actor c.actor .gradientCast] else []
   let afterCast := if healing then [Event.signal c.actor c.actor .healingSkill] else []
+  let tags ← if hasLifeRule book u .cure || hasLifeRule book u .healer then do
+    let some tagged := c.healingTag | throw .missingBranch
+    pure (if tagged then [Event.signal c.actor c.actor .healPre] else [])
+  else pure []
   let settled ← resolve book fuel {start with gauge}
-    (spent ++ gradient ++ pre ++ effects ++ post ++ override ++ switch ++ castSignals ++ afterCast ++ [.finishSkill c.actor])
+    (spent ++ gradient ++ tags ++ pre ++ effects ++ post ++ override ++ switch ++ castSignals ++ afterCast ++ [.finishSkill c.actor])
   if sk.wheel.isSome || sk.program == .mighty then
     let some mask := c.maskAfter | throw .missingBranch
     if (← settled.get c.actor).style.mask != some mask then throw .stale

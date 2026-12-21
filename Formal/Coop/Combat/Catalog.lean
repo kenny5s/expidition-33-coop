@@ -251,6 +251,9 @@ def Catalog.valid (c : Catalog) : Bool :=
     f.settings.all (· < c.settings.size)) &&
   c.passives.all (fun p => p.evidence.valid c && (!p.conflict || p.rule.isNone) &&
     p.rule.all (fun r =>
+      (r.reaction.isSome == (r.op == .lifeRule)) &&
+      (r.op != .lifeRule || (r.trigger == .other && r.scope == .owner && r.amount == 0 &&
+        r.limit == .always && r.draw.isNone && r.modifiers.isEmpty)) &&
       (r.intercept.isSome == (r.op == .buffRule)) &&
       (r.op != .buffRule || (r.trigger == .other && r.scope == .owner && r.amount == 0 &&
         r.limit == .always && r.draw.isNone && r.modifiers.isEmpty)) &&

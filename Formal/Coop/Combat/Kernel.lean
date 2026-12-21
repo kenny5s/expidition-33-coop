@@ -22,7 +22,7 @@ inductive Status
   | mark | curse | inverted | stunned | burning | foretell | poison | charm
   | blight | bound | dizzy | exhaust | silenced | barbapapa
   | greaterPowerful | greaterPowerless | greaterPrecision | greaterShell | greaterSlow | greaterRush
-  | doubleMark
+  | doubleMark | clea | empowered | initiative15
   deriving Repr, DecidableEq, FromJson
 
 /-- Keep the native replacement distinct while answering family predicates. -/
@@ -72,7 +72,7 @@ inductive Signal
   | hitBurning | hitFrozen | hitSkillStunned | brokeShield | healingSkill | gradientCast
   | drawJustice | drawDeath | drawChariot | drawEmpress
   | leftVirtuose | lowLiving
-  | resetWheel | rankS | belowThirty | atMostThirty | energyTint | buffGiven
+  | healPre | resetWheel | rankS | belowThirty | atMostThirty | energyTint | buffGiven
   | rankUp | rankDown | maskChange | stanceChange | lethal | other
   deriving Repr, DecidableEq, FromJson
 
@@ -181,6 +181,9 @@ structure Fighter where
   team : Team
   hp : Nat
   maxHP : Nat
+  /-- Unmodified stat map entry, read by In Medias Res. -/
+  baseHP : Option Nat := none
+  cureArmed : Bool := false
   ap : Nat := 0
   maxAP : Nat := 9
   shields : Nat := 0
@@ -297,6 +300,12 @@ structure Hit where
   some true = steal first, some false = drain first. -/
   shieldListeners : Option Bool := none
   shieldBroadcast : Option Bool := none
+  /-- Input damage before mitigation in hundredths of HP. The weapon
+  listener tests this independently of the final HP debit. -/
+  inputDamage : Option Nat := none
+  /-- Native public damage order if weapon recovery or thaw competes
+  with another listener. -/
+  publicOrder : Option (List (Actor × Nat)) := none
   /-- Final physical recipient for an attack that can be intercepted. -/
   recipient : Option Actor := none
   /-- Final credited healing for a Burn conversion, including explicit zero. -/
