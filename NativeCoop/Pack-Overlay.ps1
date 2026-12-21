@@ -14,7 +14,7 @@ $folder = (New-Item -ItemType Directory -Path $Output).FullName
 $loader = "$folder\loader"
 Expand-Archive -LiteralPath $LoaderZip -DestinationPath $loader
 $expected = @('NativeCoop.exe','HOST.md','JOIN.md','README.md','START-HERE.md',
-    'Campaign.cmd','Setup.ps1','Overlay.ps1','BindAssets.ps1','ViGEm-LICENSE.txt','LICENSE',
+    'Campaign.cmd','Singleplayer.cmd','Setup.ps1','Overlay.ps1','BindAssets.ps1','ViGEm-LICENSE.txt','LICENSE',
     'Bridge\main.lua','Bridge\probe.lua','Bridge\sync.lua','Bridge\menu.lua','Bridge\campaign.lua','Bridge\battle.lua',
     'Bridge\combat_trace.lua','ue.zip','UE4SS-LICENSE.txt')
 foreach ($size in 'small','full') {

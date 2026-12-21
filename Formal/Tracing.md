@@ -1,6 +1,8 @@
 # Check combat order in a live fight
 
-Use the Steam overlay from this checkout on build **23765773**. F6 works in singleplayer or co-op and does not arm sync. Both players need the same bridge for multiplayer. Each PC records locally, with no trace data in the game packets. Use a disposable private checkpoint because gameplay can autosave.
+Use the Steam overlay from this checkout on build **23765773**. F6 works in singleplayer or co-op and does not arm sync. Both players need the same bridge for multiplayer. Each PC records locally, with no trace data in the game packets.
+
+Use a disposable private checkpoint for experiments. For farming on your usual Steam profile, close the game and use [Singleplayer.cmd](../NativeCoop/START-HERE.md#singleplayer-with-a-backup) with the same prepared `Play` folder. The launcher backs up the slot and index first. Load that slot from the original menu. Autosaves go to your normal game profile. A previous Auto configuration stays active across launches. To enable Auto for a new view, run the command below once. The watcher is optional.
 
 ## Record a series of battles
 

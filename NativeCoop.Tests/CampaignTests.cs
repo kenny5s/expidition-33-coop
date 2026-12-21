@@ -96,6 +96,29 @@ internal static class CampaignTests
         const string account = "76561000000000001";
         string source = Directory.CreateDirectory(Path.Combine(normal, account)).FullName;
         CampaignFiles.Install(source, checkpoint);
+        var selected = Path.Combine(source, "EXPEDITION_0.sav");
+        var first = await Launcher.BackupSingleplayer(normal, folder, selected, account, default);
+        var next = Sample(12);
+        CampaignFiles.Install(source, next);
+        var second = await Launcher.BackupSingleplayer(normal, folder, selected, null, default);
+        check(first != second && Directory.GetFiles(first).Length == 2 &&
+            CampaignFiles.Read(first, 0).Encode().SequenceEqual(checkpoint.Encode()) &&
+            CampaignFiles.Read(second, 0).Encode().SequenceEqual(next.Encode()) &&
+            CampaignFiles.Read(source, 0).Encode().SequenceEqual(next.Encode()),
+            "singleplayer preserves separate verified snapshots and leaves native progress alone");
+        async Task RejectBackup(string file, string parent, string active, string reason)
+        {
+            try { await Launcher.BackupSingleplayer(normal, parent, file, active, default); }
+            catch (InvalidDataException) { check(true, reason); return; }
+            throw new Exception(reason);
+        }
+        await RejectBackup(selected, folder, "76561000000000002", "reject another active Steam profile");
+        await RejectBackup(selected, source, account, "never back up into the normal save tree");
+        await RejectBackup(Path.Combine(first, "EXPEDITION_0.sav"), folder, account, "reject a private copy as a normal save");
+        await RejectBackup(Path.Combine(source, CampaignFiles.Index), folder, account, "reject a save index as a playable slot");
+        var start = Launcher.OverlayCommand("Launch", folder);
+        check(!start.ArgumentList.Contains("-UserDir"), "singleplayer launches without a campaign directory");
+        CampaignFiles.Install(source, checkpoint);
         var root = Path.Combine(folder, "Campaigns");
         var hostId = Guid.NewGuid().ToString("N");
         var copy = await CampaignGame.Prepare(root, host, hostId, account, "host",

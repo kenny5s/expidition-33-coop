@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace NativeCoop;
 
@@ -63,6 +64,35 @@ internal static class Launcher
         return processes.Length != 0;
     }
 
+    // The selected slot identifies what to protect. Only the game writes to
+    // the normal profile, and there is no import or copy-back on exit.
+    internal static async Task<string> BackupSingleplayer(string normal, string parent,
+        string source, string? activeAccount, CancellationToken ct)
+    {
+        normal = CampaignFiles.Ordinary(normal);
+        parent = CampaignFiles.Ordinary(parent);
+        var file = CampaignFiles.Ordinary(source);
+        var profile = Path.GetDirectoryName(file)!;
+        var account = Path.GetFileName(profile);
+        int slot = Enumerable.Range(0, Checkpoint.MaxSlot + 1).FirstOrDefault(
+            i => string.Equals(Path.GetFileName(file), Checkpoint.FileName(i), StringComparison.OrdinalIgnoreCase), -1);
+        if (slot < 0 || account.Length != 17 || !account.All(char.IsAsciiDigit) ||
+            !string.Equals(Path.GetDirectoryName(profile), normal, StringComparison.OrdinalIgnoreCase) ||
+            (activeAccount != null && account != activeAccount))
+            throw new InvalidDataException("Choose the active Steam profile's normal EXPEDITION_N.sav.");
+        if (parent.Equals(normal, StringComparison.OrdinalIgnoreCase) ||
+            parent.StartsWith(normal + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Keep the launcher outside SaveGames.");
+
+        var checkpoint = await CampaignFiles.Stable(profile, slot, ct);
+        var root = Directory.CreateDirectory(Path.Combine(parent, "SingleplayerBackups")).FullName;
+        CampaignFiles.Ordinary(root);
+        var run = Path.Combine(root, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}Z-{Guid.NewGuid():N}");
+        var backup = Directory.CreateDirectory(Path.Combine(run, account)).FullName;
+        CampaignFiles.Install(backup, checkpoint);
+        return backup;
+    }
+
     // Windows can still list a process briefly after HasExited. Overlay.ps1
     // checks both names again before it permits the elevated unmount.
     internal static async Task<bool> WaitForShutdown(Func<string, bool> listed, int intervalMs = 500)
@@ -95,11 +125,33 @@ internal static class Launcher
                 $"NativeCoop-{root.GetProperty("id").GetString()}.view");
             bool existing = File.Exists(mounted);
             var mailbox = new MenuMailbox(bridge.Folder);
-            CampaignGame? campaign = role == null ? null : await CampaignGame.Create(bridge.Folder, mailbox.Id, role, source, ct);
+            bool solo = role == "singleplayer";
+            if (solo)
+            {
+                if (Listed("SandFall-Win64-Shipping") || Listed("Expedition33_Steam"))
+                    throw new InvalidOperationException("Close the game before backing up your save.");
+                object? raw = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam\ActiveProcess", "ActiveUser", null);
+                string? account = raw is int n && n != 0 ? (76561197960265728L + unchecked((uint)n)).ToString() : null;
+                if (account == null) Console.WriteLine("Steam did not report an account. Check the selected slot in the game before playing.");
+                var normal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Sandfall", "Saved", "SaveGames");
+                var backup = await BackupSingleplayer(normal, Path.GetDirectoryName(view)!, source!, account, ct);
+                Console.WriteLine($"Verified backup of {Path.GetFileName(source)} and its index in {backup}");
+            }
+            CampaignGame? campaign = role == null || solo ? null : await CampaignGame.Create(bridge.Folder, mailbox.Id, role, source, ct);
             if (campaign != null) build = CampaignGame.BuildId(build);
             await Overlay("Mount", view);
             try
             {
+                if (solo)
+                {
+                    // No lobby, private -UserDir, remote inputs or checkpoint transfer.
+                    Console.WriteLine("Singleplayer uses your normal Steam saves. Load the slot you backed up. Leave this window open.");
+                    await Overlay("Launch", view);
+                    using var soloGame = Process.GetProcessesByName("SandFall-Win64-Shipping").Single();
+                    await soloGame.WaitForExitAsync(ct);
+                    return;
+                }
                 await using var lobby = new Lobby(new LobbyDevices(bridge), build, campaign);
                 mailbox.Publish(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), lobby);
                 await Overlay("Launch", view, campaign?.UserDir);

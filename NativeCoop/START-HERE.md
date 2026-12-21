@@ -2,10 +2,20 @@
 
 Use this guide for the **NativeCoop overlay ZIP**. Both PCs need this build. Older packages use a different bridge.
 
-| What you want | Open on both PCs |
+| What you want | Open |
 | --- | --- |
+| Farm on your usual Steam save with a backup before play | [Singleplayer.cmd](#singleplayer-with-a-backup) |
 | The host owns progress and the guest loads automatically | [Campaign.cmd](#host-owned-campaign) |
-| Each PC selects its own save, or you want Singleplayer | [NativeCoop.exe](#in-game-menu) |
+| Choose Singleplayer or Multiplayer in the game, with independent saves | [NativeCoop.exe](#in-game-menu) |
+
+## Singleplayer with a backup
+
+1. Finish syncing in Steam, close the game and double-click **Singleplayer.cmd** in the extracted overlay package. Select the main `EXPEDITION_N.sav` you plan to play under your normal Steam profile. The launcher verifies a copy of that slot and `SavesContainer.sav` in a new dated folder under `SingleplayerBackups` beside `Play`. Keep these copies private.
+2. Approve the overlay prompt if needed. The game opens its original menu without a lobby. **Load the slot you selected.** Choosing a file for backup does not change which slot Continue opens. If Steam could not report the active account, check the profile and progress carefully before playing.
+3. Farm normally. The game writes autosaves directly to its usual profile, so you can continue in Steam after unmounting. The launcher never copies a campaign over your normal progress. It keeps the recording settings of the selected `Play` folder. No invite, Tailscale or virtual controller is needed.
+4. Quit normally and keep the launcher open until cleanup finishes. If the overlay was already mounted before launch, it stays mounted. Run `.\Overlay.ps1 Unmount` from that folder after the game closes.
+
+The command line is `.\NativeCoop.exe singleplayer "path\to\EXPEDITION_0.sav"` with an optional prepared `Play` folder as the last argument. To switch from a private campaign, exit the game first. Progress from the private run stays in its own folder. A fresh package needs the same Steam game and local co-op mod as the in-game menu.
 
 ## Host-owned campaign
 

@@ -49,6 +49,7 @@ foreach ($role in 'host','join') {
     $size = if ($role -eq 'host') { 'full' } else { 'small' }
     $package = "$Packages\verify-$size"
     if (!(Test-Path -LiteralPath "$package\Campaign.cmd")) { throw 'Missing campaign launcher.' }
+    if (!(Test-Path -LiteralPath "$package\Singleplayer.cmd")) { throw 'Missing singleplayer launcher.' }
     $game = "$Scratch\Steam $role"
     $view = "$Scratch\$role"
     New-Item -ItemType Directory -Path "$game\$bin","$game\$paks" | Out-Null

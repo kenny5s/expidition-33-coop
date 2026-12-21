@@ -8,6 +8,7 @@ if (args.Contains("--help"))
     Console.WriteLine("""
         NativeCoop                         Launch Steam with the in-game multiplayer menu
         NativeCoop play [private Play folder]
+        NativeCoop singleplayer <EXPEDITION_N.sav> [Play folder]   Back up one normal Steam slot, then play locally
         NativeCoop campaign host [EXPEDITION_N.sav]    Import a private copy or continue the last campaign
         NativeCoop campaign join                      Use an empty guest profile
         NativeCoop host <game folder> [private IPv4] [port] [--pads 1+1|2+1|1+2]
@@ -30,6 +31,11 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 var ct = stop.Token;
 try
 {
+    if (args is ["singleplayer", _] or ["singleplayer", _, _])
+    {
+        await Launcher.Run(args.Length == 3 ? args[2] : null, ct, "singleplayer", args[1]);
+        return 0;
+    }
     if (args is ["campaign", "host" or "join"] or ["campaign", "host", _])
     {
         await Launcher.Run(null, ct, args[1], args.Length == 3 ? args[2] : null);

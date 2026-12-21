@@ -1,5 +1,7 @@
 # NativeCoop for two Windows PCs
 
+To farm while recording battles on your usual Steam profile, use [Singleplayer.cmd](START-HERE.md#singleplayer-with-a-backup) from the overlay ZIP. It backs up the selected slot and index before launching. Your game can autosave to the normal profile.
+
 **Does your ZIP contain `Overlay.ps1`?** Follow the [in-game menu guide](START-HERE.md#in-game-menu) to launch Steam with **Singleplayer** and **Multiplayer**. Use the same build on both PCs. Menu sessions arm automatically. The manual CLI instructions below use F8 and the manual installation changes the Steam game folder.
 
 **Experimental. Use disposable checkpoints.** Each PC runs its own copy of Expedition 33. Both games can autosave and their progress can diverge. Only the overlay's [host-owned campaign mode](START-HERE.md#host-owned-campaign) transfers a save. The host selects a private copy and explicitly shares one checkpoint and its save index. The guest loads it in a separate profile. Manual setup and ordinary menu sessions still use independent saves.
