@@ -26,6 +26,7 @@ structure Verdict where
   reaction : Reaction
   baseGain : Option Nat := none
   timing : Option WindowSample := none
+  baseParryAP : Option Nat := none
   deriving Repr, DecidableEq
 
 /-- Validate successes against equipment before replaying any batch effects.
@@ -98,6 +99,12 @@ def defend (book : Book) (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
     if !u.alive || u.team != .expedition then throw .invalidTarget
     let role := if shared then Room.Role.party else .hero v.target
     if result s (cue.batch.answers s) role != some v.input then throw .unmatchedPrompt
+    if let .parry ap := v.reaction then
+      if (hitRules book u).any (fun r => r == .parryBonus || r == .pain) && v.baseParryAP.isNone then
+        throw .missingBranch
+      if let some base := v.baseParryAP then
+        if (← parryCredit book u base) != ap then throw .stale
+    else if v.baseParryAP.isSome then throw .stale
     validateDefense book u v t.arena.stacking
     let child ← interpret t.caster v
     events := events ++ child

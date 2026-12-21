@@ -265,5 +265,36 @@ class ActionEvidence(unittest.TestCase):
                     check(key, ["field"], {"field": Decimal(bad)})
 
 
+class PassiveOrderTests(unittest.TestCase):
+    api = runpy.run_path(str(Path(__file__).with_name("PassivePaths.py")))
+
+    def test_same_pc_different_stack(self):
+        body = [(0, "JumpIfNot", 30), (10, "PushExecutionFlow", 60), (20, "Jump", 50),
+                (30, "PushExecutionFlow", 70), (40, "Jump", 50),
+                (50, "PopExecutionFlow", None), (60, "Return", None), (70, "Return", None)]
+        self.assertCountEqual(list(self.api["paths"](body, 0)), [
+            ([0, 10, 20, 50, 60], [(0, True)]), ([0, 30, 40, 50, 70], [(0, False)])])
+
+    def test_back_edge_requires_ordered_guard_answers(self):
+        body = [(0, "JumpIfNot", 20), (10, "Jump", 0), (20, "Return", None)]
+        self.assertIn(([0, 10, 0, 20], [(0, True), (0, False)]), list(self.api["paths"](body, 0)))
+
+    def test_pop_if_not_does_not_fall_through(self):
+        body = [(0, "PushExecutionFlow", 30), (10, "PopExecutionFlowIfNot", None),
+                (20, "Return", None), (30, "Return", None)]
+        self.assertIn(([0, 10, 30], [(10, False)]), list(self.api["paths"](body, 0)))
+
+    def test_latent_and_direct_entries(self):
+        body = [(10, "CallMath", None, 80, ["Delay"], None, None),
+                (20, "Context", None, 70, [], None, None)]
+        self.assertEqual(self.api["requests"](body, {}, [20, 10]),
+                         [(20, ("dispatch", "70")), (10, ("scheduling", "Delay")), (10, ("delayed", "80"))])
+
+    def test_nested_native_order_needs_review(self):
+        body = [(0, "Context", None, None, ["GainAP", "ReduceAP"], None, None)]
+        with self.assertRaisesRegex(ValueError, "within-statement order"):
+            self.api["requests"](body, {}, [0])
+
+
 if __name__ == "__main__":
     unittest.main()

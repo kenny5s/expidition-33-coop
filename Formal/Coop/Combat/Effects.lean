@@ -1,4 +1,5 @@
 import Coop.Combat.Chance
+import Coop.Combat.HitPassives
 
 /-! Deterministic replay of a supplied callback order. One event expands
 before its siblings. The order, final hits and chosen targets are inputs.
@@ -55,6 +56,10 @@ inductive Event
   | debitSun (actor : Actor)
   | collect (src target : Actor) (quantity : Option Nat) (reward : Reward)
   | delay (actor : Actor) (amount : Nat)
+  | rawPhase (s : Strike) (todo : List (DamageSide × HitRule)) (snapshot : Option Nat)
+  | rawAction (wearer other : Actor) (rule : HitRule) (change : RawChange)
+  | stealShields (source target : Actor) (initial : Nat)
+  | drainShields (target : Actor)
   | hit (s : Strike)
   | testAureole (actor : Actor) (eligible : Bool)
   | transfer (donor receiver : Actor) (effect : Condition)
@@ -101,6 +106,7 @@ theorem revival_order_preserved (queue : List Revival) (r : Revival)
 structure Arena where
   roster : Array Fighter
   fields : List FieldEffect := []
+  turnChecks : List (Actor × Nat × Bool) := []
   reports : List DrawReport := []
   nextDraw : Nat := 0
   pendingMarks : List (Nat × Actor × Actor) := []
@@ -370,8 +376,7 @@ theorem no_shortcut_at_boundary (before after maximum) (eq : 10*after = 3*maximu
   · simp
   · simp [eq]
 
-def applyHit (book : Book) (a : Arena) (original : Strike) : Expansion := do
-  let s ← routeStrike a original
+private def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
   let actor ← a.get s.source
   let target ← a.get s.target
   let hostile := actor.team != target.team
@@ -411,6 +416,87 @@ def applyHit (book : Book) (a : Arena) (original : Strike) : Expansion := do
   let reset := if resets && s.hit.connected != some false && s.hit.reason == some 1 then
       [Event.signal s.target s.source .resetWheel] else []
   return (after.put s.target v,changed ++ events ++ reset ++ burn ++ strikeSignal)
+
+/-- Add stateful callbacks only on an explicitly observed raw damage path.
+An incoming listener can observe AP and shield changes made by the attacker. -/
+def hitProgram (book : Book) (u v : Fighter) : List (DamageSide × HitRule) :=
+  let phase := fun side actor => ((hitRules book actor).filter (HitRule.listens side)).map (side,·)
+  phase .dealt u ++ phase .received v
+
+def dispatchHit (book : Book) (a : Arena) (original : Strike) : Expansion := do
+  let s ← routeStrike a original
+  let u ← a.get s.source
+  let v ← a.get s.target
+  if !s.hit.consistent then throw .stale
+  let rules := hitProgram book u v
+  let post := (hitRules book v).contains .shieldAffinity
+  if rules.isEmpty && !post then return ← applyHit book a s
+  let some raw := s.hit.enteredRaw | throw .missingBranch
+  if !raw then
+    if s.hit.connected != some false then throw .missingBranch
+    return ← applyHit book a s
+  if !u.alive || !v.alive || u.team == v.team then throw .unverified
+  -- A raw callback can precede a later miss. Do not infer raw entry from
+  -- final damage, a shield count, or a defense result.
+  return (a,[.rawPhase s rules none])
+
+def rawPhase (book : Book) (a : Arena) (s : Strike) (todo : List (DamageSide × HitRule))
+    (snapshot : Option Nat) : Expansion := do
+  let (side,rule) :: rest := todo | do
+    let (b,events) ← applyHit book a s
+    let target ← a.get s.target
+    let drain := (hitRules book target).contains .shieldAffinity
+    if !drain && snapshot.isNone then return (b,events)
+    let some fired := s.hit.shieldBroadcast | throw .missingBranch
+    if !fired then return (b,events)
+    let steal := if let some n := snapshot then [Event.stealShields s.source s.target n] else []
+    let remove := if drain then [Event.drainShields s.target] else []
+    let mut listeners := steal ++ remove
+    if drain && snapshot.isSome then
+      let some first := s.hit.shieldListeners | throw .missingBranch
+      if !first then listeners := remove ++ steal
+    -- SetHP and shield changes precede the public damage notification.
+    let first := events.takeWhile fun e => match e with
+      | .hpChanged .. | .signal _ _ .shieldLost | .signal _ _ .brokeShield => true
+      | _ => false
+    return (b,first ++ listeners ++ events.drop first.length)
+  let (i,j) := if side == .dealt then (s.source,s.target) else (s.target,s.source)
+  let u ← a.get i
+  let v ← a.get j
+  let (state,changes) ← rawChanges rule side u v s.hit
+  let capture := if rule == .steal then some v.shields else snapshot
+  let next := Event.rawPhase s rest capture
+  return (a.put i {u with raw := state},changes.map (Event.rawAction i j rule) ++ [next])
+
+def applyRaw (a : Arena) (i j : Actor) (change : RawChange) : Expansion := do
+  let u ← a.get i
+  match change with
+  | .spendAP n =>
+    let some v := u.pay n | throw .invalidCost
+    return (a.put i v,[])
+  | .gainAP n => return (a,[.effect i i .ap n])
+  | .strip own n => return (a,[.removeShields i (if own then i else j) n])
+  | .spendBurn n => return (a,[.spendBurn j n])
+  | .burn duration => return (a,if duration == 0 then [] else [.effect i j .timedBurn duration])
+  | .heal n => return (a,[.effect i i .heal n])
+  | .play => return (a,[.effect i i .play 1])
+  | .breakTarget => return (a,[.effect i j .breakTarget 1,.signal i j .breakEnemy])
+  | .preserveMark | .factor .. | .bonus .. => return (a,[])
+
+def rawListener (a : Arena) (i id : Actor) (rule : HitRule) (sig : Signal) : Expansion := do
+  let u ← a.get i
+  if !u.alive then return (a,[])
+  if sig == .battle && rule == .initiative then
+    return (a.put i {u with initiativeAdded := u.initiativeAdded+1000},[])
+  if sig != .turn then return (a,[])
+  if rule == .excessAP then
+    let n := u.ap-4
+    return (a.put i {u with ap := u.ap-n,raw.consumedAP := n},[])
+  if rule == .cheater || rule == .faster then
+    let (actor,passive,success) :: rest := a.turnChecks | throw .missingBranch
+    if actor != i || passive != id then throw .stale
+    return ({a with turnChecks := rest},if success then [.effect i i .play 1] else [])
+  return (a,[])
 
 def switchDamage (a : Arena) (i : Actor) (op : Op) : Expansion := do
   let u ← a.get i
@@ -792,7 +878,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .defiantCost =>
     let hp := afterDefiant u.hp
     return (a.put i {u with hp},hpChange i u.hp hp)
-  | .modifier | .rankRule => throw .unverified
+  | .modifier | .rankRule | .hitRule => throw .unverified
   | .setRank | .raiseRank | .lowerRank =>
     let some m := u.style.meter | throw .missingBranch
     if op == .setRank then
@@ -1058,7 +1144,15 @@ def expand (book : Book) (a : Arena) : Event → Expansion
       if i != src then throw .stale
       return ({a with burningContact := none},[.effect src src .heal 20])
     return (a,[])
-  | .hit s => applyHit book a s
+  | .hit s => dispatchHit book a s
+  | .rawPhase s todo snapshot => rawPhase book a s todo snapshot
+  | .rawAction i j _ change => applyRaw a i j change
+  | .stealShields src target initial => do
+    let lost := initial - (← a.get target).shields
+    return (a,if lost > 0 then [.effect src src .shield lost] else [])
+  | .drainShields target => do
+    let n := (← a.get target).shields
+    return (a,if n > 0 then [.removeShields target target n] else [])
   | .gain i target g crit => applyGain book a i target g crit
   | .status src i condition stack => do
     let _ ← a.get src
@@ -1085,7 +1179,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
       pure (a.put i {unit with style.history.eachAtStart := all})
     else pure a
     let unit ← a.get i
-    let unit := {unit with battle := unit.battle.record sig}
+    let unit := {unit with battle := unit.battle.record sig,raw := unit.raw.record sig}
     let unit := if sig == .death then {unit with egide := 0}
       else if sig == .maskChange then {unit with style.maskChanges := unit.style.maskChanges+1}
       else if sig == .turn then {unit with egide := unit.egide-1}
@@ -1116,6 +1210,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
   | .callback i target sig id => do
     let u ← a.get i
     let some (some r) := book[id]? | throw (.unknownPassive id)
+    if let some hook := r.hitRule then return ← rawListener a i id hook sig
     if r.op == .longerStep || r.op == .randomStep then return (a,[])
     if sig == .item && r.op == .sunMoon then return (a,[.effect i i .moon 1])
     if sig == .battle && r.op == .almightyAP && u.style.mask == some .almighty then

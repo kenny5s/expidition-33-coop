@@ -25,15 +25,15 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
 | 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 165 ability and 9 item projections. Six Tints require explicit confirmation of an ally target. |
-| 657 passives | Event folders, handlers, effects and settings | 278 event callbacks (23 with observed draws), 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 148 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
-| 342 Pictos | 288 explicit links, 54 unresolved | 209 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 290 point to projected rules. 71 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
+| 657 passives | Event folders, handlers, effects and settings | 543 projections include 278 event callbacks (23 with observed draws), 34 ordered hit and turn rules, 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 114 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
+| 342 Pictos | 288 explicit links, 54 unresolved | 231 point to a projected rule. A missing link blocks the loadout. |
+| 117 weapons | 351 effect slots | 307 point to projected rules. 80 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
 | 7,529 functions and 1,015 shared event graphs | 177,948 statements, 12,666 conditional jumps, 5,239 graph entries and 2,831 latent continuations | Stack, jumps, address-matched guard answers, dispatch and delayed work. Most expression operands and native calls require runtime evidence. |
 
-Of the 148 unprojected passives, 122 have an explicit weapon or Picto link. The other 26 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
+Of the 114 unprojected passives, 89 have an explicit weapon or Picto link. The other 25 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
 
 ```powershell
 Import-Csv .\dist\combat-lean\coverage.csv |
@@ -42,6 +42,38 @@ Import-Csv .\dist\combat-lean\coverage.csv |
 ```
 
 Counts describe this scan, which includes variants and test content. A linked asset supplies evidence of a potential relationship. Even a projected callback may have unobserved native listeners. A scripted operation can have different outcomes on different branches. A successful projection proves no claim of parity with the game.
+
+### Passive order review
+
+The review covers the 148 IDs that were pending before this batch. The categories below are disjoint.
+
+| IDs | What Lean checks | What still needs the host |
+|---:|---|---|
+| 34 | [HitPassives](Coop/Combat/HitPassives.lean) and [Effects](Coop/Combat/Effects.lean) replay combat changes. Each activating example is compared with the ordered effect calls on its corresponding script path. | Guard results, engine frames, native outcomes and final damage |
+| 13 | [BuffOrder](Coop/Combat/BuffOrder.lean) predicts the requests of one status interceptor. All 31 paths through these handlers are compared with the extracted scripts. | Replacement activation, re-entry and listener visibility before these can participate in a fight |
+| 87 | [PassiveOrder](Coop/Combat/PassiveOrder.lean) maps observed branches to ordered calls, field writes and continuations, including paths with no tagged changes. | Argument semantics and resulting state transitions |
+| 14 | No linked passive-specific handler was found. These IDs stay blocked. | An implementation or evidence that the record is unused |
+
+Run the atlas check above, then inspect the private report locally. Keep the CSV out of Git and release packages.
+
+```powershell
+$orders = Import-Csv .\dist\combat-lean\passive-order.csv
+$orders | Where-Object passive -eq 'ConsumingAttack' | Format-List
+$orders | Where-Object link -eq 'no linked handler' | Select-Object passive
+```
+
+[PassivePaths.py](PassivePaths.py) follows byte offsets, jump targets and the continuation stack. It records 128 direct and six inherited implementations. From 445 entry points it constructs 755 terminating paths covering reachable control-flow edges, including back edges. The CSV repeats a shared route for each linked passive. `guards` records the supplied branch answers in visit order. `requests` preserves effect order. `milestones` lists the selected byte offsets for 47 manually reviewed paths. These offsets can decrease when a branch jumps backwards.
+
+Lean walks the separately linked statement indices and checks the visited addresses and 1,045 tagged requests, including seven delayed resumptions. The traversal treats guards as inputs. Some combinations may be impossible in live gameplay. Each invocation is checked separately. Calling a native function establishes neither its success nor the order of nested broadcasts. Missing observations block the replay. The checks exercise build 23765773 and do not establish equivalence to every game path.
+
+#### What happens during a hit
+
+The checked segment of `ReceiveDamageFromObject` visits `ProcessDealtRawDamages`, `ProcessReceivedRawDamages`, `ApplyActiveModifiers`, `InitFinalDamages` and `ProcessFinalDamages` in that order. The theorem `dealt_before_received` covers arbitrary ordered loadouts. Each listener sees the previous listener's changes. The host supplies listener order within each side and whether the hit entered the raw callbacks, even when it later misses. The model records factors and bonuses and debits the final host amount once.
+
+* Mark Break Shields can expose a target before Defensive Mode checks its shields. Defensive Mode requires a confirmed AP change. Consuming Attack adds its modifier before removing up to 100 Burn stacks.
+* Can Steal Shield samples the defender at its own callback. If the defender also has Shield Affinity, the order of the damage listeners matters. Starting with three shields and losing one on impact, the attacker can steal one or three. The replay requires the host's ordering and broadcast result.
+* Frenzy and Damage Bonus Per Hit apply `1.1 ^ (count - 1)` after incrementing the frame counter. The [Kismet function reference](https://uepp.dev/5.6/Kismet/KismetMathLibrary/) identifies `MultiplyMultiply_FloatFloat` as exponentiation. The third distinct frame yields a nominal 1.21×. Frenzy Attack reads the count before incrementing it. Additional targets on the same frame can therefore see different base-attack factors.
+* Auto Dispel Energy prevents the incoming buff before requesting 2 AP. Dispel on AP Consume spends 1 AP before prevention. The isolated model preserves both sequences. It requires the observed duration when a replacement uses a native duration switch.
 
 ### Character coverage
 

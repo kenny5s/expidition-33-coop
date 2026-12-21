@@ -1,5 +1,5 @@
 import Coop.Combat.Operands
-import Coop.Combat.Order
+import Coop.Combat.BuffOrder
 
 /-! Reconcile the typed model against every row of the pinned local build.
 Run only on the private JSON produced by Encode.py. -/
@@ -49,7 +49,7 @@ def sizes (c : Catalog) : IO Unit := do
   IO.println s!"Lean checked {c.build}, {c.enemies.size} enemies, {damage.size} handlers with damage calls."
   let modeled := (links.filter (fun slot => (book[slot.2]?.join).isSome)).size
   let pictos := (c.pictos.filter fun p => p.passive.any (fun i => (book[i]?.join).isSome)).size
-  ensure (modeled == 290 && pictos == 209) "modeled equipment links"
+  ensure (modeled == 307 && pictos == 231) "modeled equipment links"
   IO.println s!"Mapped {modeled}/{links.size} weapon slots and {pictos}/{c.pictos.size} Pictos to modeled rules."
 
 def hero : Fighter := {team := .expedition,hp := 10,maxHP := 100,ap := 9}
@@ -533,9 +533,193 @@ def revivalChecks (c : Catalog) : IO Unit := do
   ensure (healed.roster[0]?.any (·.hp == 52) && revived.roster[0]?.any (·.hp == 26))
     "nearest integer for healing and ceiling for resurrection"
 
+def physicalHit : Hit :=
+  {amount := 1,connected := some true,enteredRaw := some true,reason := some 1,criticalHit := some true,
+   frame := some 10,lightRoll := some true,lightCritTurns := some 3,lightFireTurns := some 3,
+   burningMarkAccepted := some true,shotFactor := some 100,baseElement := some 7,roulette := some true,
+   randomDefense := some (75,true),defensePaid := some true,shieldBroadcast := some true,
+   forceReplay := some true,sniperBreak := some true,removedMark := some false}
+
+def rawTrace (a : Arena) : List RawChange :=
+  a.trace.reverse.filterMap fun e => match e with
+    | .rawAction _ _ _ change => some change
+    | _ => none
+
+def rawLabel (rule : HitRule) : RawChange → String
+  | .bonus _ | .factor .. => "AddDamageModifier"
+  | .spendAP _ => if rule == .defensiveMode then "TryConsumeAP" else "ReduceAP"
+  | .gainAP _ => "GainAP"
+  | .strip .. => "TryConsumeShieldPoints"
+  | .spendBurn _ => "TryRemoveBuffStacks"
+  | .burn _ => "ActivateBuff"
+  | .heal _ => "RecoverHP"
+  | .preserveMark => "SetIgnoreMarkedRemoval"
+  | .breakTarget => "TryPerformBreakStun"
+  | .play => "Force Play Again"
+
+/-- One activating witness for each equipped passive, including turn listeners
+that run before the first strike. The one point here is the final native amount. -/
+def checkHitRule (book : Book) (id : Nat) (key : String) (rule : HitRule) : IO (List String) := do
+  let series : FrameSeries := ⟨some 1,some 1,1⟩
+  let history : RawHistory :=
+    {nextNonCrit := true,parries := 2,shots := 9,versatile := true,gradient := true,
+     baseSeries := series,skillSeries := series,mixedSeries := series}
+  let u := {hero with
+    equipped := [id],ap := 5,shields := if [.sacrifice,.shieldAffinity].contains rule then 2 else 0,
+    raw := history}
+  let v := {enemy with
+    shields := if [.steal,.stripMark].contains rule then 2 else 0,
+    statuses := [⟨.mark,1,none⟩,⟨.stunned,1,none⟩,⟨.burning,5,none⟩]}
+  let a := (scene.put 0 u).put 2 v
+  let start ← if [.cheater,.faster,.excessAP,.initiative].contains rule then do
+    let trigger := if rule == .initiative then Signal.battle else Signal.turn
+    let replay := rule == .cheater || rule == .faster
+    if replay then
+      ensure ((resolve book 100 a [.signal 0 0 trigger]).toOption.isNone) key
+    let b ← expect (resolve book 100 {a with turnChecks := if replay then [(0,id,true)] else []}
+      [.signal 0 0 trigger])
+    let wearer ← expect (b.get 0)
+    ensure (b.turnChecks.isEmpty && (if replay then wearer.immediateTurn
+      else if rule == .excessAP then wearer.ap == 4 else wearer.initiativeAdded == 1000)) key
+    pure b
+  else pure a
+  if rule == .initiative then return ["AddInitiative"]
+  if rule == .cheater then return ["Force Play Again"]
+  let (src,dst) := if rule.listens .dealt then (0,2) else (2,0)
+  let reason := match rule with
+    | .sacrifice | .consume | .frenzyBase | .versatile => 4
+    | .sniper | .triggerHappy => 3
+    | _ => 1
+  let h := {physicalHit with reason := some reason,criticalHit := some (rule != .alternating)}
+  let run := fun hit => resolve book 200 start [.hit ⟨src,dst,hit⟩]
+  ensure ((run {h with enteredRaw := none}).toOption.isNone) key
+  let b ← expect (run h)
+  let x ← expect (b.get 0)
+  let y ← expect (b.get 2)
+  let xs : List RawChange := match rule with
+    | .cheater | .initiative | .steal => []
+    | .opening | .gradientPlus | .excessAP => [.factor 150 100]
+    | .alternating => [.bonus 100]
+    | .sacrifice => [.strip true 2,.bonus 200]
+    | .firstExposed | .versatile => [.bonus 50]
+    | .burnMark | .lightCrit | .lightFire => [.burn 3]
+    | .consume => [.factor 150 100,.spendBurn 5]
+    | .successive | .frenzy => [.factor 11 10]
+    | .defensiveMode => [.spendAP 1,.factor 70 100]
+    | .roulette | .faster => [.factor 50 100]
+    | .frenzyBase | .doubleGradient | .parryBonus => [.factor 200 100]
+    | .fullEnergy => [.spendAP 1,.bonus 20]
+    | .stunReplay => [.play]
+    | .lightHeal => [.heal 3]
+    | .stripMark => [.strip false 2]
+    | .pain => [.gainAP 1]
+    | .randomDefense => [.factor 100 75]
+    | .parade => [.bonus 10]
+    | .keepMark => [.preserveMark]
+    | .shieldAffinity => [.bonus 30]
+    | .sniper => [.bonus 200,.breakTarget]
+    | .triggerHappy => [.factor 100 100,.gainAP 2]
+    | .weakening => [.factor 70 100]
+  ensure (rawTrace b == xs) s!"{key} ordered actions {repr (rawTrace b)}"
+  ensure (if dst == 0 then x.hp == 9 else y.hp == (if rule == .steal then 100 else 99)) key
+  ensure (match rule with
+    | .burnMark | .lightCrit | .lightFire => y.stacks .burning == 6
+    | .consume => !y.has .burning
+    | .lightHeal => x.hp == 13
+    | .sacrifice => x.shields == 0
+    | .stripMark => y.shields == 0
+    | .steal => x.shields == 1 && y.shields == 1
+    | .stunReplay => x.immediateTurn
+    | .pain => x.ap == 6
+    | .triggerHappy => x.ap == 7 && x.raw.shots == 10
+    | .fullEnergy | .defensiveMode => x.ap == 4
+    | .sniper => y.broken && !x.raw.sniper
+    | .firstExposed => x.raw.exposed
+    | _ => true) key
+  if rule == .steal then return ["AddShieldPoints"]
+  let removed := if rule == .firstExposed && x.raw.exposed then ["MarkBuffForRemoval"] else []
+  return (rawTrace b).map (rawLabel rule) ++ removed
+
+def hitInteractions (c : Catalog) : IO Unit := do
+  let book := c.book
+  let gear := fun (keys : List String) => keys.mapM fun key => lookup c.passives (·.key == key)
+  let both := fun outgoing incoming => do
+    let src := {hero with ap := 5,equipped := ← gear outgoing}
+    let dst := {enemy with ap := 3,equipped := ← gear incoming}
+    pure ((scene.put 0 src).put 2 dst)
+  let run := fun a hit => resolve book 500 a [.hit ⟨0,2,hit⟩]
+  let h := physicalHit
+  let a ← both ["FullEnergyAttack"] ["DefensiveMode"]
+  let b ← expect (run a h)
+  let order := b.trace.reverse.filterMap fun e => match e with
+    | .rawAction i _ _ (.spendAP _) => some i
+    | .hpChanged i _ _ => some (i+10)
+    | _ => none
+  ensure (order == [0,2,12] && (← expect (b.get 0)).ap == 4 && (← expect (b.get 2)).ap == 2 &&
+    (← expect (b.get 2)).hp == 99) "outgoing cost before incoming cost before final HP"
+  ensure ((run a {h with defensePaid := none}).toOption.isNone) "no inferred AP payment"
+  let miss := {h with amount := 0,connected := some false,criticalHit := some false}
+  let early ← expect (run a {miss with enteredRaw := some false})
+  let late ← expect (run a miss)
+  ensure ((rawTrace early).isEmpty && rawTrace late == rawTrace b) "miss before or after raw damage"
+  let shielded := fun (state : Arena) => do
+    let target ← expect (state.get 2)
+    pure (state.put 2 {target with shields := 3,statuses := [⟨.mark,1,none⟩]})
+  let strip ← shielded (← both ["MarkBreakShields"] ["DefensiveMode"])
+  let after ← expect (run strip h)
+  ensure (rawTrace after == [.strip false 3,.spendAP 1,.factor 70 100]) "exposed before AP check"
+  let steal ← shielded (← both ["CanStealShield"] ["ShieldAffinity"])
+  ensure ((run steal h).toOption.isNone &&
+    (run steal {h with shieldBroadcast := none}).toOption.isNone) "competing listeners need host order"
+  let first ← expect (run steal {h with shieldListeners := some true})
+  let last ← expect (run steal {h with shieldListeners := some false})
+  ensure ((← expect (first.get 0)).shields == 1 && (← expect (last.get 0)).shields == 3 &&
+    (← expect (first.get 2)).shields == 0 && (← expect (last.get 2)).shields == 0)
+    "listener before or after remaining shield removal"
+  let grab := fun keys => do
+    let start ← shielded (← both keys [])
+    let result ← expect (run start h)
+    pure (← expect (result.get 0)).shields
+  ensure ((← grab ["CanStealShield","MarkBreakShields"]) == 3 &&
+    (← grab ["MarkBreakShields","CanStealShield"]) == 0) "snapshot at the actual listener"
+  let frames := fun name reason => do
+    let start ← both name []
+    let hit := fun frame => Event.hit ⟨0,2,{h with frame := some frame,reason := some reason}⟩
+    let result ← expect (resolve book 500 start [hit 3,hit 3,hit 4,hit 4])
+    ensure ((run result {h with frame := some 3,reason := some reason}).toOption.isNone) "stale frame"
+    let reset ← expect (resolve book 500 result [.endTurn 0,hit 5])
+    ensure (rawTrace reset == rawTrace result) "end-turn counter reset"
+    pure (rawTrace result)
+  ensure ((← frames ["Frenzy","SecondHitDontConsumeMark"] 1) ==
+    [.factor 11 10,.preserveMark,.factor 11 10,.preserveMark]) "same-frame skill recipients"
+  ensure ((← frames ["FrenzyAttack"] 4) == [.factor 200 100,.factor 300 100]) "base reads before increment"
+  let frenzy ← both ["Frenzy","DamageBonusPerHit"] []
+  let series := [3,4,5].map fun frame => Event.hit ⟨0,2,{h with frame := some frame}⟩
+  let combo ← expect (resolve book 500 frenzy series)
+  ensure (rawTrace combo == [.factor 11 10,.factor 11 10,.factor 121 100,.factor 121 100])
+    "skill and mixed counters use a power on the third frame"
+  let fire ← both ["LightDamageBurn"] []
+  ensure ((run fire {h with lightFireTurns := none}).toOption.isNone &&
+    !(← expect ((← expect (run fire {h with lightFireTurns := some 0})).get 2)).has .burning)
+    "native activation can fail even after a positive random roll"
+  let shots ← both ["TriggerHappy"] []
+  let shot := {h with reason := some 3}
+  ensure ((run shots {shot with shotFactor := none}).toOption.isNone &&
+    (run shots {shot with shotFactor := some 200}).toOption.isNone) "require observed switch arm"
+  let parry := fun keys => do
+    let start ← both keys []
+    pure (parryCredit book (← expect (start.get 0)) 1).toOption
+  ensure ((← parry ["ManOfParry"]) == some 2 && (← parry ["PowerOfPain"]) == some 0 &&
+    (← parry ["ManOfParry","PowerOfPain"]).isNone) "parry AP conflict"
+  let random ← both ["Roulette"] ["RandomDefense"]
+  ensure ((run random {h with roulette := none}).toOption.isNone &&
+    (run random {h with randomDefense := some (49,false)}).toOption.isNone) "random facts required"
+  IO.println "Raw listener ordering, shield snapshots, AP, misses and per-frame counters passed."
+
 def rules (c : Catalog) : IO Unit := do
   revivalChecks c
   hitChains c
+  hitInteractions c
   callbackChains c
   let book := c.book
   let mut count := 0
@@ -543,6 +727,7 @@ def rules (c : Catalog) : IO Unit := do
   let mut ranks := 0
   let mut fates := 0
   let mut techniques := 0
+  let mut hitCount := 0
   let mut wheelRules := 0
   for i in [:c.passives.size] do
     let some p := c.passives[i]? | throw <| IO.userError "passive index"
@@ -550,6 +735,9 @@ def rules (c : Catalog) : IO Unit := do
       ensure (p.contractOf.unresolved && !supported book (scene.put 0 {hero with equipped := [i]})) p.key
       continue
     for m in r.modifiers do witness book i p.key m
+    if r.hitRule.isSome then
+      hitCount := hitCount+1
+      continue
     if let some kind := r.draw then
       try drawCheck book i r kind p.key
       catch e => throw <| IO.userError s!"{p.key}: {e}"
@@ -655,8 +843,8 @@ def rules (c : Catalog) : IO Unit := do
   let charged ← expect (resolve book 60 (scene.put 0 {hero with ap := 0,equipped := [moon,bonus]})
     [.signal 0 2 .base,.spendCharge 0 false])
   ensure (charged.roster[0]?.any fun u => u.style.moon == 0 && u.ap == 1) "moon charge"
-  ensure (techniques == 7 && wheelRules == 2 && count == 278 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
-  IO.println s!"Lean exercised {count} callbacks, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
+  ensure (hitCount == 34 && techniques == 7 && wheelRules == 2 && count == 278 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
+  IO.println s!"Lean exercised {count} callbacks, {hitCount} ordered hit rules, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
 
 def modifierChains (c : Catalog) : IO Unit := do
   let book := c.book
@@ -1865,6 +2053,101 @@ def timings (c : Catalog) : IO Unit := do
     "interrupt before third hit"
   IO.println s!"Lean matched all 1777 baseline forecasts ({ok} fits, {hold} hold, {review} review) and 11 interrupt markers."
 
+/-- Compare the activating combat replay with the actual calls on the
+corresponding pinned native path, independently of the PC checks. -/
+def hitOrders (c : Catalog) (handlers : Array PassiveOrder.Handler) (lib : Flow.Library)
+    (tags : PassiveOrder.Tags) : IO Unit := do
+  for id in [:c.passives.size] do
+    let some p := c.passives[id]? | throw <| IO.userError "passive index"
+    let some rule := p.rule.bind Rule.hitRule | continue
+    let calls ← try checkHitRule c.book id p.key rule
+      catch e => throw <| IO.userError s!"{p.key}: {e}"
+    let graph := [.steal,.cheater,.initiative].contains rule
+    let handler := if rule.listens .dealt then "ProcessDealtRawDamages" else "ProcessReceivedRawDamages"
+    let some h := handlers.find? (fun h => h.keys.contains p.key && !h.pins.isEmpty &&
+      (if graph then h.name.startsWith "ExecuteUbergraph_" else h.name == handler)) |
+        throw <| IO.userError p.key
+    let some (gs,_) := h.pins.head? | throw <| IO.userError p.key
+    let requests ← expect (PassiveOrder.program lib tags p.key h gs)
+    let core := requests.filterMap fun (_,kind,name) =>
+      if [PassiveOrder.Kind.status,.modifier,.damage,.ap,.hp,.shields,.turn].contains kind then
+        some name else none
+    ensure (core == calls) s!"{p.key} expected {repr core}, replayed {repr calls}"
+  IO.println "Lean matched 34 activating combat replays to the native effect calls."
+
+def buffOrders (handlers : Array PassiveOrder.Handler) (lib : Flow.Library)
+    (tags : PassiveOrder.Tags) : IO Unit := do
+  let sample : BuffOrder.Attempt :=
+    {matchesClass := true,wearerIsTarget := true,wearerIsSource := true,targetTeam := 2,ap := 1,
+     triggered := false,duration := 3,permanent := false,castOK := some true,selectedDuration := some 5}
+  let mut count := 0
+  for (key,rule) in BuffOrder.rules do
+    let some h := handlers.find? (fun h => h.keys.contains key && h.name.startsWith "ExecuteUbergraph_") |
+      throw <| IO.userError key
+    for (_,guards) in h.routes do
+      let commands ← expect (PassiveOrder.program lib tags key h guards)
+      let first := guards.head?.any Prod.snd
+      let second := guards[1]?.any Prod.snd
+      let a := {sample with
+        matchesClass := if rule == .burn then second else first,
+        wearerIsSource := if rule == .burn then first else true,
+        castOK := some second,permanent := second}
+      let result ← expect (BuffOrder.changes rule a)
+      ensure (result.map BuffOrder.Change.label == commands.map (·.2.2)) s!"{key} replacement order"
+      count := count+1
+    if BuffOrder.extendsBuff rule then
+      ensure ((BuffOrder.changes rule {sample with selectedDuration := none}).toOption.isNone &&
+        (BuffOrder.changes rule {sample with selectedDuration := some 4}).toOption.isNone &&
+        (← expect (BuffOrder.changes rule sample)).contains (.setDuration 5)) key
+  ensure ((← expect (BuffOrder.changes .spendAP {sample with ap := 0})).isEmpty &&
+    (← expect (BuffOrder.changes .autoDispel {sample with triggered := true})).isEmpty &&
+    (← expect (BuffOrder.changes .longerBreak {sample with targetTeam := 1})).isEmpty &&
+    (BuffOrder.changes .doubleMark {sample with castOK := none}).toOption.isNone &&
+    (← expect (BuffOrder.changes .markBurn sample)) ==
+      [.prevent,.spawn .markBurn,.stacks 3,.activate,.notify]) "status interception guards"
+  ensure (count == 31) "buff routes"
+  IO.println s!"Lean matched all {count} paths through 13 status interceptors."
+
+def passiveOrder (c : Catalog) (json : Lean.Json) (lib : Flow.Library) : IO Unit := do
+  let review ← IO.ofExcept (json.getObjVal? "passiveReview")
+  let handlers : Array PassiveOrder.Handler ← IO.ofExcept (review.getObjValAs? _ "entries")
+  let tags : PassiveOrder.Tags ← IO.ofExcept (review.getObjValAs? _ "tags")
+  let batch : List String ← IO.ofExcept (review.getObjValAs? _ "batch")
+  hitOrders c handlers lib tags
+  buffOrders handlers lib tags
+  let mut linked := []
+  let mut count := 0
+  let mut continuations := 0
+  let mut routes := 0
+  let mut pins := 0
+  for h in handlers do
+    let label := s!"{h.owner}.{h.name} at {h.start}"
+    let some f := lib.find? (fun f => f.owner == h.owner && f.name == h.name) |
+      throw <| IO.userError label
+    ensure (PassiveOrder.checked f h) label
+    let some key := h.keys.head? | throw <| IO.userError label
+    for k in h.keys do
+      ensure (batch.contains k) k
+      if !linked.contains k then linked := k :: linked
+    ensure (h.routes.length == h.expected.length) label
+    for (_,guards) in h.routes, expected in h.expected do
+      let actual ← expect (PassiveOrder.program lib tags key h guards)
+      ensure (actual == expected) s!"{label} typed effects"
+      if !guards.isEmpty then
+        ensure ((PassiveOrder.program lib tags key h guards.dropLast).toOption.isNone) label
+      count := count + actual.length
+      continuations := continuations + (actual.filter (fun (_,kind,_) => kind == .delayed)).length
+    for (answers,sites) in h.pins do
+      if sites.length > 1 then
+        ensure (!PassiveOrder.checked f {h with pins := [(answers,sites.reverse)]}) s!"reversed {label}"
+    routes := routes + h.routes.length
+    pins := pins + h.pins.length
+  ensure (handlers.size == 445 && routes == 755 && pins == 47) "passive paths"
+  ensure (batch.length == 148 && batch.eraseDups.length == 148 && linked.length == 134 &&
+    count == 1045 && continuations == 7) "passive request coverage"
+  IO.println s!"Lean matched {count} typed requests across {linked.length} passives. {batch.length-linked.length} lack a linked handler."
+  IO.println s!"Lean replayed {routes} passive paths from {handlers.size} entries and checked {pins} reviewed orders."
+
 def engineOrder (lib : Flow.Library) : IO Unit := do
   let get := fun owner name => do
     let some f := lib.find? (fun f => f.owner == owner && f.name == name) | throw <| IO.userError name
@@ -1872,6 +2155,10 @@ def engineOrder (lib : Flow.Library) : IO Unit := do
   let stats := get "AC_jRPG_CharacterBattleStats"
   let manager := get "AC_jRPG_BattleManager"
   let damage ← stats "ReceiveDamageFromObject"
+  ensure (PassiveOrder.rawCalls damage) "attacker, defender, modifiers, final damage"
+  let swapped := {damage with body := damage.body.map fun s =>
+    if s.pc == 10828 then {s with calls := #["ProcessReceivedRawDamages"]} else s}
+  ensure (!PassiveOrder.rawCalls swapped) "missing outgoing phase"
   ensure (DamageOrder.guardPaths damage) "shield, HP, Break, public damage, death and cleanup order"
   -- A reordering of the continuation stack must fail even when all calls remain.
   let some target := damage.body.find? (·.pc == 16630) | throw <| IO.userError "missing death continuation"
@@ -1999,6 +2286,7 @@ def main (args : List String) : IO Unit := do
   Check.timings c
   let graphs ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile flow))
   let lib : Flow.Library ← IO.ofExcept (Lean.fromJson? graphs)
+  Check.passiveOrder c json lib
   Check.controlFlow c lib
   let rawSites ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile operands))
   let sites : Array Operands.Site ← IO.ofExcept (Lean.fromJson? rawSites)

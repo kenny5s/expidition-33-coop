@@ -51,7 +51,17 @@ structure Modifier where
 
 inductive Scope | owner | others | team | enemies | target deriving DecidableEq, Repr, FromJson
 inductive Limit | always | battle | turn deriving DecidableEq, Repr, FromJson
+inductive HitRule
+  | alternating | sacrifice | firstExposed | burnMark | steal | cheater
+  | consume | successive | defensiveMode | faster | opening | initiative
+  | frenzy | frenzyBase | fullEnergy | gradientPlus | stunReplay | lightCrit
+  | lightFire | lightHeal | parryBonus | stripMark | excessAP | doubleGradient
+  | pain | randomDefense | parade | roulette | keepMark | shieldAffinity
+  | sniper | triggerHappy | versatile | weakening
+  deriving Repr, DecidableEq, FromJson
+
 inductive Op
+  | hitRule
   | wheelDraw | maskOnBase | parrySpin | almightyAP | sunMoon
   | invert | stun | linkedPower | linkedRush | linkedShell
   | cleanHeal | precision | freeze | spinOne | startB | doubleBurn | timedBurn
@@ -86,9 +96,13 @@ structure Rule where
   talent : Option Talent := none
   technique : Option Technique := none
   draw : Option DrawKind := none
+  hitRule : Option HitRule := none
   deriving Repr, DecidableEq, FromJson
 
 abbrev Book := Array (Option Rule)
+
+def hitRules (book : Book) (u : Fighter) : List HitRule :=
+  u.equipped.filterMap fun id => (book[id]?.join).bind Rule.hitRule
 
 structure Tags where
   element : Option Element := none
@@ -447,6 +461,9 @@ supplies any actual critical result and never rolls a new outcome here. -/
 def projectValues (book : Book) (u v : Fighter) (ctx : Context) (raw : BaseValues)
     (policy : Option Stacking := none) : Except Err BaseValues := do
   if !u.valid || !v.valid || !u.alive || !v.alive || u.team == v.team then throw .invalidTarget
+  -- Stateful raw callbacks must run in the hit interpreter. A stateless
+  -- estimate would silently omit their debits, gates and random results.
+  if !(hitRules book u).isEmpty || !(hitRules book v).isEmpty then throw .missingBranch
   let out ← adjustments book .dealt u v ctx
   let incoming ← adjustments book .taken v u ctx
   let gauge ← adjustments book .breakPower u v ctx

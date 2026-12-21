@@ -251,6 +251,9 @@ def Catalog.valid (c : Catalog) : Bool :=
     f.settings.all (· < c.settings.size)) &&
   c.passives.all (fun p => p.evidence.valid c && (!p.conflict || p.rule.isNone) &&
     p.rule.all (fun r =>
+      (r.hitRule.isSome == (r.op == .hitRule)) &&
+      (r.op != .hitRule || (r.trigger == .other && r.scope == .owner && r.amount == 0 &&
+        r.limit == .always && r.draw.isNone)) &&
       (r.technique.isSome == (r.op == .stanceRule)) &&
       (r.op != .stanceRule || (r.amount == 0 && r.trigger == .other && r.limit == .always)) &&
       (r.talent.isSome == (r.op == .fateRule)) &&

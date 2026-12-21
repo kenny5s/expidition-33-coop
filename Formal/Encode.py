@@ -2,6 +2,7 @@
 import csv
 import json
 import re
+import runpy
 import sqlite3
 import sys
 from collections import defaultdict
@@ -18,7 +19,7 @@ def add(keys, trigger, op, amount, scope="owner", limit="always", *, draw=None):
     for key in keys.split():
         if key in RULES:
             raise ValueError("Duplicate rule " + key)
-        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None, draw=draw)
+        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None, draw=draw, hitRule=None)
 
 
 add("AutoDeath", "battle", "suicide", 1)
@@ -1626,6 +1627,51 @@ HIT_PARENTS = {
     "BP_LU_Perfection_HealMediumOnRankDown": "Perfection_HealLowOnRankDown",
 }
 HIT_SETTINGS = {
+    "AutoDispelEnergy_APGainAmount": "2",
+    "BurnDurationIncrease_DurationIncrease": "2",
+    "DispelOnAPConsume_APConsumed": "1",
+    "GreaterDefenseless_DamageReceivedMultiplierOverride": "1.4",
+    "GreaterPowerful_DamageMultiplier": "1.4",
+    "LongerPowerful_DurationIncrease": "2",
+    "LongerShell_DurationIncrease": "2",
+    "LongerRush_DurationIncrease": "2",
+    "LongerBreak_BreakDurationIncrease": "1",
+    "MarkIsBurn_BurnStack": "3",
+    "AP+1Parry_ApBonus": "1",
+    "AlternatingCritical_DamageIncrease": "1",
+    "AttackConsumeShieldForExtraDMG_DamageIncreasePerShieldPoint": "1",
+    "Augmented1stStrike_DamageIncrease": "0.5",
+    "BurningMark_BurnMultiplier": "1",
+    "BurningMark_Duration": "3",
+    "ConsumingAttack_DamageMultiplierPerBurn": "0.1",
+    "ConsumingAttack_MaxBurnConsumed": "100",
+    "DefensiveMode_DamageModifierMutltiplier": "0.7",
+    "FasterThanStrong_DamageMultiplier": "0.5",
+    "FirstOffensive_DamageMultiplierDealtValue": "1.5",
+    "FirstOffensive_DamageMultiplierValue": "1.5",
+    "FirstStrike_InitiativeAmount": "1000",
+    "FrenzyAttack_DamageMultiplierIncreasePerHit": "1",
+    "Frenzy_DamageMultiplierPerHit": "1.1",
+    "FullEnergyAttack_ApToReduce": "1",
+    "FullEnergyAttack_CurrentApSuperiorOrEqualTo": "1",
+    "FullEnergyAttack_DamageIncrease": "0.2",
+    "GradientAttackAndCounterDMG+_DamageMultiplier": "1.5",
+    "LightDMGBurnOnCrit_BurnStack": "1",
+    "LightSkillsRegenHP_PercentHealPerLightDamage": "0.03",
+    "PowerOfPain_ApGainAmount": "1",
+    "RandomDefense_LowMultiplier": "0.5",
+    "ReinforcementParade_DamageIncreasePerParry": "0.05",
+    "Roulette_HighValue": "2",
+    "Roulette_LowValue": "0.5",
+    "ShieldAffinity_DamageIncrease": "0.3",
+    "Sniper_DamageIncrease": "2",
+    "Stance_DamageBonusPerHit_DamageMultiplier": "1.1",
+    "Stance_More4ApDamageBonus_DamageMultiplier": "0.5",
+    "TriggerHappy_APGain": "2",
+    "TriggerHappy_DamageMultiplier": "3",
+    "TriggerHappy_ShotsAmount": "10",
+    "Versatile_DamageIncrease": "0.5",
+    "WeakeningMark_DamageModifierValue": "0.7",
     "SosShell_Duration": "5",
     "AttackBurnWhilePowerful_BurnDamageMultiplier": "1",
     "AttackBurnWhilePowerful_ChanceToBurn": "0.2",
@@ -1829,6 +1875,47 @@ def action_evidence(raw, skills):
     return bonuses, observed
 
 
+HIT_RULES = {
+    "AlternatingCritical": "alternating",
+    "AttackConsumeShieldForExtraDMG": "sacrifice",
+    "Augmented1stStrike": "firstExposed",
+    "BurningMark": "burnMark",
+    "CanStealShield": "steal",
+    "Cheater": "cheater",
+    "ConsumingAttack": "consume",
+    "DamageBonusPerHit": "successive",
+    "DefensiveMode": "defensiveMode",
+    "FasterThanStrong": "faster",
+    "FirstOffensive": "opening",
+    "FirstStrike": "initiative",
+    "Frenzy": "frenzy",
+    "FrenzyAttack": "frenzyBase",
+    "FullEnergyAttack": "fullEnergy",
+    "GradientAttackAndCounterDMG+": "gradientPlus",
+    "InstantReplayOnHittingStunEnemy": "stunReplay",
+    "LightDMGBurnOnCrit": "lightCrit",
+    "LightDamageBurn": "lightFire",
+    "LightSkillsRegenHP": "lightHeal",
+    "ManOfParry": "parryBonus",
+    "MarkBreakShields": "stripMark",
+    "More4ApDamageBonus": "excessAP",
+    "MoreGradientDamageLessCharge": "doubleGradient",
+    "PowerOfPain": "pain",
+    "RandomDefense": "randomDefense",
+    "ReinforcementParade": "parade",
+    "Roulette": "roulette",
+    "SecondHitDontConsumeMark": "keepMark",
+    "ShieldAffinity": "shieldAffinity",
+    "Sniper": "sniper",
+    "TriggerHappy": "triggerHappy",
+    "Versatile": "versatile",
+    "WeakeningMark": "weakening",
+}
+for key, kind in HIT_RULES.items():
+    add(key, "other", "hitRule", 0)
+    RULES[key]["hitRule"] = kind
+
+
 # A trace request is an investigation plan. It cannot authorize replay.
 TRACE_REQUESTS = dict(CONFLICTS)
 
@@ -1841,26 +1928,22 @@ def require_trace(keys, note):
 
 
 require_trace("""
-    AlmightyConsumeBurn AttackConsumeShieldForExtraDMG ConsumingAttack DamageBonusDarkStains
-    FullEnergyAttack GradientOvercharge More4ApDamageBonus ShotApplyAttackConsumeForetell
+    AlmightyConsumeBurn DamageBonusDarkStains GradientOvercharge ShotApplyAttackConsumeForetell
     Stains_ConsumeFourDarkStainsDMG+OnSkills ThunderSkillConsumeBurn
 """, "Record the pre-hit resources, amount consumed, beneficiary, damage multiplier and next-hit state.")
 require_trace("""
-    AlmightyDoubleBurn AlternatingCritical Augmented1stStrike CriticalHavoc
-    DMG+OnAlternatingPhysicalLight DMG+WhenNoDMGTaken DamageBonusPerHit EmpoweredHealer Feint
-    FirstOffensive Frenzy FrenzyAttack ReinforcementParade Sniper Stains_ElementalCyclingDMG+
-    TriggerHappy Versatile
+    AlmightyDoubleBurn CriticalHavoc DMG+OnAlternatingPhysicalLight DMG+WhenNoDMGTaken
+    EmpoweredHealer Feint Stains_ElementalCyclingDMG+
 """, "Trace hit ordinals, bonus activation, reset event and scope across a missed or repeated hit.")
 require_trace("""
     AttackPropagatesBurn Foretell_ApplyForetellPerChargeOnTwilightSwitch
     Foretell_DealAOEDamagePerChargeOnTwilightSwitch Foretell_PropagateForetellOnApplication
-    Foretell_PropagationOnApplication Foretell_PropagationOnKill FreeAimDoubleShot LightDMGBurnOnCrit
-    LightDamageBurn LightSkillsRegenHP TriggerLightningOnCrit
+    Foretell_PropagationOnApplication Foretell_PropagationOnKill FreeAimDoubleShot
+    TriggerLightningOnCrit
 """, "Capture the source, eligible recipients, actual draws, child events and their order.")
 require_trace("""
-    AutoDispelEnergy BeneficialContamination BurnDurationIncrease BurningMark CharybdeToScylla
-    DispelOnAPConsume DoubleMark GainAPOnApplyBuffsDebuffs LongerBreak MarkBreakShields MarkIsBurn
-    PowerfulOnGivingAP SecondHitDontConsumeMark firstHitApplyMark
+    AutoDispelEnergy BeneficialContamination BurnDurationIncrease CharybdeToScylla DispelOnAPConsume
+    DoubleMark GainAPOnApplyBuffsDebuffs LongerBreak MarkIsBurn PowerfulOnGivingAP firstHitApplyMark
 """, "Trace status application, attempted replacement, charges, removal and passive attribution.")
 require_trace("""
     BaseAttackToDarkStain Stains_AdditionalFire Stains_GenerateDarkStainRandom
@@ -1873,12 +1956,10 @@ require_trace("""
     BrambleSkin BreakEarthBurst DamageShare DoubleHit HealingShare LuneDoubleHit SharedCare
 """, "Trace redirected or secondary hits and heals with source, amount, recipients and recursion guards.")
 require_trace("""
-    CanStealShield DefensiveMode FreezeSelfOnLowHP2 InMediasRes ProtectionSpirit ShieldAffinity
-    SoulEater TheOne
+    FreezeSelfOnLowHP2 InMediasRes ProtectionSpirit SoulEater TheOne
 """, "Trace shield and HP debits, absorption, clamps and ordering against lethal checks.")
 require_trace("""
-    Cheater FasterThanStrong FirstStrike HazardousChoice InstantReplayOnHittingStunEnemy PostGradient
-    ProRetreat
+    HazardousChoice PostGradient ProRetreat
 """, "Capture turn insertion or cancellation, initiative, eligibility and removal timing.")
 require_trace("""
     CleasDeath Foretell_ApplyGreaterRushSlowOnSunMoon Foretell_ApplyGreaterRushSlowOnTwilight
@@ -1891,11 +1972,10 @@ require_trace("""
     Foretell_DrawFoolOnForetellStacks Foretell_FoolEverySecondTurn Foretell_TryConsumeForDMG+
 """, "Trace the deck, current phase, charge totals, available cards and actual draw.")
 require_trace("""
-    GradientAttackAndCounterDMG+ GradientCure InflictMarkIfSkillLess4Ap MoreGradientDamageLessCharge
-    OverPowered PhysicalFighter WeakeningMark
+    GradientCure InflictMarkIfSkillLess4Ap OverPowered PhysicalFighter
 """, "Capture the action reason, raw values, effective cost, stacking order and final clamp.")
 require_trace("""
-    ManOfParry PerfectHeal PerfectReward PowerOfPain
+    PerfectHeal PerfectReward
 """, "Trace prompts, verdicts, native AP or healing credit and order of modifier callbacks.")
 require_trace("""
     PerfectionOnDamage Perfection_Perfection+butDMG+ Perfection_PerfectionBaseOnCurrentHP
@@ -1904,9 +1984,6 @@ require_trace("""
 require_trace("""
     PowerBreakerDodge SpeedSterDodge
 """, "Resolve the inherited status class and recipient against the in-game effect.")
-require_trace("""
-    RandomDefense Roulette
-""", "Capture each random outcome, its multiplier and the damage stage where it applies.")
 require_trace("""
     SelfBurnButDmg+
 """, "Trace self-inflicted Burn, stack attribution, duration and damage conversion.")
@@ -1967,6 +2044,8 @@ def check_engine_order(raw):
                 raise ValueError(f"Review {f['name']} at {pc}, expected {label}")
 
     sites(stats["ReceiveDamageFromObject"], {
+        10828: "ProcessDealtRawDamages", 10895: "ProcessReceivedRawDamages",
+        10954: "ApplyActiveModifiers", 10990: "InitFinalDamages", 11026: "ProcessFinalDamages",
         15814: "GetIgnoreShields", 15899: "TryConsumeShieldPoints", 16167: "SetAbsorbedByShield",
         17502: "NotifyListeners", 16240: "ApplyTargetClampAndRounding", 16393: "ReduceHP",
         16578: "AddBreakBarDamage", 16928: "OnCharacterReceivedDamage", 17447: "OnDamageReceivedPublic",
@@ -2179,7 +2258,10 @@ def encode(db, raw):
         sequences.append(dict(key=s["sequence"], startTick=s["start_tick"], endTick=s["end_tick"],
                               hz=hz, groupAttack=path in party, sections=sections, speeds=speeds,
                               markers=markers, points=points, beats=beats))
-    return dict(build=str(build), handlers=functions, skills=skills, passives=passives, pictos=pictos,
+    review = runpy.run_path(str(Path(__file__).with_name("PassivePaths.py")))["review"]
+    owners = {p["id"]: p["asset"].rsplit("/", 1)[-1] for p in passive_rows}
+    checks = review(packages(raw, "passives"), owners, TRACE_REQUESTS.keys() | HIT_RULES.keys(), set(HIT_RULES))
+    return dict(build=str(build), passiveReview=checks, handlers=functions, skills=skills, passives=passives, pictos=pictos,
                 weapons=weapons, moves=moves, enemies=enemies, clips=clips, sequences=sequences,
                 settings=[dict(family=r["group"], key=r["setting"], decimal=str(r["value"])) for r in settings])
 
@@ -2223,6 +2305,8 @@ def export_flow(raw, db, output):
 def model(rule):
     if not rule:
         return "needs host"
+    if rule["op"] == "hitRule":
+        return "ordered hit"
     if rule["op"] in ("longerStep", "randomStep"):
         return "wheel"
     if rule["op"] == "stanceRule":
@@ -2236,14 +2320,38 @@ def model(rule):
     return "modifier" if rule["modifiers"] else "callback"
 
 
+def order_report(checks, path):
+    with path.open("w", encoding="utf-8", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(["passive", "link", "owner", "function", "entry", "guards", "requests", "milestones"])
+        for key in checks["batch"]:
+            evidence = checks["evidence"][key]
+            if evidence == "no linked handler":
+                out.writerow([key, evidence, "", "", "", "", "", ""])
+                continue
+            for h in checks["entries"]:
+                if key not in h["keys"]:
+                    continue
+                for (_, guards), calls in zip(h["routes"], h["expected"], strict=True):
+                    choices = " ".join(f"{pc}={'T' if val else 'F'}" for pc, val in guards)
+                    ordered = " -> ".join(f"{pc} {kind}/{name}" for pc, (kind, name) in calls)
+                    sites = next((sites for answers, sites in h["pins"] if answers == guards), [])
+                    out.writerow([key, evidence, h["owner"], h["name"], h["start"], choices,
+                                  ordered, " ".join(map(str, sites))])
+
+
 def report(c, path):
     path.parent.mkdir(exist_ok=True, parents=True)
+    order_report(c["passiveReview"], path.with_name("passive-order.csv"))
     with path.open("w", encoding="utf-8", newline="") as f:
         out = csv.writer(f)
         out.writerow(["kind", "id", "model", "evidence or blocker"])
         for p in c["passives"]:
             r = p["rule"]
             note = str(r) if r else TRACE_REQUESTS[p["key"]]
+            link = c["passiveReview"]["evidence"].get(p["key"])
+            if link:
+                note = f"{link}. {note}"
             out.writerow(["passive", p["key"], model(r), note])
         for s in c["skills"]:
             out.writerow(["skill", s["key"], s["program"],
@@ -2276,5 +2384,5 @@ if __name__ == "__main__":
     report(data, coverage)
     mods = sum(r["op"] == "modifier" for r in RULES.values())
     ranks = sum(r["op"] == "rankRule" for r in RULES.values())
-    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)-len(TECHNIQUES)-2} callback, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance, 2 wheel "
+    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)-len(TECHNIQUES)-2-len(HIT_RULES)} callback, {len(HIT_RULES)} ordered hit, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance, 2 wheel "
           f"and {len(SKILLS)} skill programs")

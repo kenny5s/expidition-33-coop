@@ -80,6 +80,39 @@ def age (c : Condition) : Option Condition :=
 
 inductive Windup | charging | ready deriving Repr, DecidableEq
 
+structure FrameSeries where
+  first : Option Nat := none
+  last : Option Nat := none
+  count : Nat := 0
+  deriving Repr, DecidableEq
+
+/-- Some listeners count frames within an action, others count every shot.
+Their resets are bound to different events. -/
+structure RawHistory where
+  nextNonCrit : Bool := false
+  openedOut : Bool := false
+  openedIn : Bool := false
+  exposed : Bool := false
+  sniper : Bool := true
+  shots : Nat := 0
+  versatile : Bool := false
+  parries : Nat := 0
+  consumedAP : Nat := 0
+  gradient : Bool := false
+  skillSeries : FrameSeries := {}
+  baseSeries : FrameSeries := {}
+  mixedSeries : FrameSeries := {}
+  deriving Repr, DecidableEq
+
+def RawHistory.record (h : RawHistory) : Signal → RawHistory
+  | .turn => {h with shots := 0,versatile := false,sniper := true,gradient := false}
+  | .gradientCast => {h with gradient := true}
+  | .parry => {h with parries := h.parries+1}
+  | _ => h
+
+def RawHistory.finish (h : RawHistory) : RawHistory :=
+  {h with parries := 0, skillSeries := {}, baseSeries := {}, mixedSeries := {}}
+
 /-- Per wearer, sampled between hits. A prior turn must actually exist before
 a clean-turn recovery can fire. Restore this state on mid-fight joins. -/
 structure BattleHistory where
@@ -121,6 +154,8 @@ theorem death_survives_revival (h : BattleHistory) :
     ((h.record .death).record .revived).revivals = h.revivals + 1 := by exact ⟨rfl,rfl⟩
 
 structure Fighter where
+  raw : RawHistory := {}
+  initiativeAdded : Nat := 0
   battle : BattleHistory := {}
   egide : Nat := 0
   initiativeRemoved : Nat := 0
@@ -173,7 +208,7 @@ def Fighter.applyStatus (u : Fighter) (c : Condition) (stack : Bool) : Fighter :
   {u with statuses := {c with stacks := total} :: (u.remove c.tag).statuses}
 
 def Fighter.turnEnd (u : Fighter) : Fighter :=
-  {u with statuses := u.statuses.filterMap age, thisTurn := [], immediateTurn := false,
+  {u with raw := u.raw.finish, statuses := u.statuses.filterMap age, thisTurn := [], immediateTurn := false,
           style.maskChanges := 0, style.sinceTurn := u.style.sinceTurn.map (fun _ => {}),
           style.cycle := u.style.cycle.map (fun c => {c with hitCount := 0,lastFrame := none})}
 
@@ -215,6 +250,28 @@ theorem gradient_capped (g : Gauge) (n) :
 
 structure Hit where
   amount : Nat
+  /-- Entered both raw-damage callbacks. A contact report alone cannot
+  establish this. Raw observations refer to the routed recipient. -/
+  enteredRaw : Option Bool := none
+  baseElement : Option Nat := none
+  lightRoll : Option Bool := none
+  /-- Activation result for the three distinct native Burn objects.
+  Zero turns means the attempt failed. The light scripts do not set a duration. -/
+  lightCritTurns : Option Nat := none
+  lightFireTurns : Option Nat := none
+  burningMarkAccepted : Option Bool := none
+  /-- Selected Trigger Happy factor in hundredths. The switch is opaque. -/
+  shotFactor : Option Nat := none
+  roulette : Option Bool := none
+  /-- Random Defense's sampled integer and selected reciprocal arm. -/
+  randomDefense : Option (Nat × Bool) := none
+  defensePaid : Option Bool := none
+  forceReplay : Option Bool := none
+  sniperBreak : Option Bool := none
+  /-- Order of the two public shield listeners when both are present.
+  some true = steal first, some false = drain first. -/
+  shieldListeners : Option Bool := none
+  shieldBroadcast : Option Bool := none
   /-- Final physical recipient for an attack that can be intercepted. -/
   recipient : Option Actor := none
   /-- Final credited healing for a Burn conversion, including explicit zero. -/
