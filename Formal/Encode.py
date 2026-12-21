@@ -19,7 +19,7 @@ def add(keys, trigger, op, amount, scope="owner", limit="always", *, draw=None):
     for key in keys.split():
         if key in RULES:
             raise ValueError("Duplicate rule " + key)
-        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None, draw=draw, hitRule=None)
+        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None, draw=draw, hitRule=None, intercept=None)
 
 
 add("AutoDeath", "battle", "suicide", 1)
@@ -1875,6 +1875,26 @@ def action_evidence(raw, skills):
     return bonuses, observed
 
 
+BUFF_RULES = {
+    "AutoDispelEnergy": "autoDispel",
+    "DispelOnAPConsume": "spendAP",
+    "BurnDurationIncrease": "burn",
+    "DoubleMark": "doubleMark",
+    "LongerBreak": "longerBreak",
+    "MarkIsBurn": "markBurn",
+    "GreaterDefenseless": "defenseless",
+    "GreaterPowerful": "powerful",
+    "GreaterPowerless": "powerless",
+    "GreaterPrecision": "precision",
+    "GreaterShell": "shell",
+    "GreaterSlow": "slow",
+    "GreaterSpeed": "speed",
+}
+for key, kind in BUFF_RULES.items():
+    add(key, "other", "buffRule", 0)
+    RULES[key]["intercept"] = kind
+
+
 HIT_RULES = {
     "AlternatingCritical": "alternating",
     "AttackConsumeShieldForExtraDMG": "sacrifice",
@@ -1942,8 +1962,7 @@ require_trace("""
     TriggerLightningOnCrit
 """, "Capture the source, eligible recipients, actual draws, child events and their order.")
 require_trace("""
-    AutoDispelEnergy BeneficialContamination BurnDurationIncrease CharybdeToScylla DispelOnAPConsume
-    DoubleMark GainAPOnApplyBuffsDebuffs LongerBreak MarkIsBurn PowerfulOnGivingAP firstHitApplyMark
+    BeneficialContamination CharybdeToScylla GainAPOnApplyBuffsDebuffs PowerfulOnGivingAP firstHitApplyMark
 """, "Trace status application, attempted replacement, charges, removal and passive attribution.")
 require_trace("""
     BaseAttackToDarkStain Stains_AdditionalFire Stains_GenerateDarkStainRandom
@@ -1963,8 +1982,7 @@ require_trace("""
 """, "Capture turn insertion or cancellation, initiative, eligibility and removal timing.")
 require_trace("""
     CleasDeath Foretell_ApplyGreaterRushSlowOnSunMoon Foretell_ApplyGreaterRushSlowOnTwilight
-    Foretell_BuffsOnStates Foretell_DeathDefenseless Foretell_EmpressPowerful GreaterDefenseless
-    GreaterPowerful GreaterPowerless GreaterPrecision GreaterShell GreaterSlow GreaterSpeed
+    Foretell_BuffsOnStates Foretell_DeathDefenseless Foretell_EmpressPowerful
     InvertedAffinity LastStandPowerful LastStandShell LastStandSpeed Perfection_PowerfulOnB
     Perfection_RushOnS Stance_ShellOnHighHP
 """, "Track each buff instance, its creator, duration and removal when the source condition changes.")
@@ -2028,6 +2046,88 @@ def check_queue_operands(manager, stats):
         raise ValueError("Review revival queue, release and continuation")
 
 
+def check_status_actions(raw, actors, sites):
+    action = actors["Action_AddBuff"]
+    for name, expected in {
+        "PreventAddBuff": ["assign", ["field", "IsPrevented"], ["bool", True]],
+        "WasPrevented": ["assign", ["out", "RawDamages"], ["field", "IsPrevented"]],
+        "SetParentAddAction": ["assign", ["field", "ParentAddAction"], ["local", "ParentAction"]],
+    }.items():
+        if action[name]["operands"]["0"] != expected:
+            raise ValueError("Review Action_AddBuff." + name)
+
+    activate = actors["AC_jRPG_CharacterBattleStats"]["ActivateBuff"]
+    sites(activate, {1163: "SpawnObject", 1502: "SetParentAddAction", 3636: "Array_Add",
+                     3751: "Array_Length", 3912: "Array_Get", 3993: "ProcessAddBuffAction",
+                     4114: "Array_RemoveItem", 2463: "WasPrevented", 3368: "ActivateBuff",
+                     3514: "CallMulticastDelegate"})
+    d = activate["operands"]
+    obj = d["1163"][1]
+    stack = ["field", "NestedAddBuffActionStack"]
+    audience = ["context", ["field", "BattleManagerReference"], ["field", "BattleListeners"]]
+    for pc, field, value in [(1193, "SourceCharacter", ["local", "LOCAL_SourceCharacter"]),
+                             (1234, "TargetCharacter", ["self"]), (1267, "BuffInstance", ["local", "BuffInstance"])]:
+        if d[str(pc)] != ["call", "SetObjectPropertyByName", [obj, ["name", field], value]]:
+            raise ValueError("Review buff action field " + field)
+    if (d["1110"][2] != ["call", "GreaterEqual_DoubleDouble", [d["442"][1], d["356"][1]]]
+            or d["1148"] != ["guard", d["1110"][1]]
+            or d["1443"][2][2][:2] != [stack, d["1384"][1]]
+            or d["1502"] != ["context", obj, ["call", "SetParentAddAction", [d["1443"][2][2][2]]]]
+            or any(d[str(pc)][2][2][2] != [stack, obj] for pc in (3636, 4114))
+            or d["3751"][2][2][2] != [audience] or d["3912"][2][2][0] != audience
+            or d["3993"][2][2] != [obj] or d["2463"][1] != obj
+            or d["2508"][2] != ["call", "Not_PreBool", d["2463"][2][2]]
+            or d["2537"] != ["guard", d["2508"][1]]
+            or d["3368"][1] != ["field", "BattleBuffComponent"]
+            or d["3440"] != ["guard", d["3368"][2][2][-1]]
+            or d["3352"] != ["assign", ["out", "Success"], ["bool", True]]):
+        raise ValueError("Review activation roll, parent stack, broadcast, veto or admission")
+
+    assets = dict(packages(raw, "passives"))
+
+    def defaults(name):
+        return next(x for x in assets[name] if x["name"].startswith("Default__"))
+
+    def graph(name):
+        return next(x for x in assets[name] if x["name"] == "ExecuteUbergraph_" + name)
+
+    dispels = set("Slow Defenseless Powerless Burn Cursed Frozen Inverted Marked Charmed Bound "
+                  "Silence Exhaust Blight Stun Dizzy Barbapapa".split())
+    for key in ("AutoDispelEnergy", "DispelOnAPConsume"):
+        if {ref.rsplit("/", 1)[-1] for ref in defaults("BP_LU_" + key)["refs"]} != {
+                "BP_BattleBuff_" + cls for cls in dispels}:
+            raise ValueError("Review the exact dispel class list for " + key)
+    for owner, names in {
+        "BurnDurationIncrease": {152: "Burn"}, "DoubleMark": {61: "Marked"},
+        "LongerBreak": {447: "Stun"}, "MarkIsBurn": {437: "Marked", 10: "Burn"},
+        "greaterDefenseless": {106: "Defenseless", 381: "GreaterDefenseless"},
+        "greaterPowerful": {106: "Powerful_125", 381: "GreaterPowerful"},
+        "greaterPowerless": {106: "Powerless", 381: "GreaterPowerless"},
+        "greaterPrecision": {106: "Precision", 381: "GreaterPrecision"},
+        "greaterShell": {106: "Defense15", 377: "GreaterShell"},
+        "greaterSlow": {106: "Slow", 381: "GreaterSlow"},
+        "greaterSpeed": {106: "Speed", 377: "GreaterSpeed"},
+    }.items():
+        refs = {s[0]: {path.rsplit("/", 1)[-1] for path in s[6]} for s in graph("BP_LU_" + owner)["steps"]}
+        for pc, cls in names.items():
+            if "BP_BattleBuff_" + cls not in refs[pc]:
+                raise ValueError(f"Review status class at {owner}.{pc}")
+    marked = graph("BP_BattleBuff_Marked")
+    sites(marked, {10: "GetInputDamages", 530: "GetIgnoreMarkedRemoval", 661: "SetHitCountToRemoveMark",
+                   815: "CallMulticastDelegate", 894: "MarkBuffForRemoval"})
+    m = marked["operands"]
+    count = ["field", "HitCountToRemoveMark"]
+    if (defaults("BP_BattleBuff_Burn")["fields"]["TurnDuration"] != 3
+            or defaults("BP_BattleBuff_Marked")["fields"]["HitCountToRemoveMark"] != 1
+            or graph("BP_LU_DoubleMark")["operands"]["329"][2][2] != [["int", 2]]
+            or m["55"][2][2] != [m["10"][2][2][0], ["decimal", "0.0"]]
+            or [m[pc][2][2][1] for pc in ("125", "178")] != [["int", 6], ["int", 2]]
+            or m["619"][2] != ["call", "Subtract_IntInt", [count, ["int", 1]]]
+            or m["661"][2] != [m["619"][1]]
+            or m["767"][2] != ["call", "LessEqual_IntInt", [count, ["int", 0]]]):
+        raise ValueError("Review Mark consumption, excluded reasons and Burn duration")
+
+
 def check_engine_order(raw):
     actors = {owner: {f["name"]: f for f in items if f["type"] == "Function"}
               for owner, items in packages(raw, "engine")}
@@ -2043,6 +2143,7 @@ def check_engine_order(raw):
             if label not in s[4] and label != s[1]:
                 raise ValueError(f"Review {f['name']} at {pc}, expected {label}")
 
+    check_status_actions(raw, actors, sites)
     sites(stats["ReceiveDamageFromObject"], {
         10828: "ProcessDealtRawDamages", 10895: "ProcessReceivedRawDamages",
         10954: "ApplyActiveModifiers", 10990: "InitFinalDamages", 11026: "ProcessFinalDamages",
@@ -2260,7 +2361,8 @@ def encode(db, raw):
                               markers=markers, points=points, beats=beats))
     review = runpy.run_path(str(Path(__file__).with_name("PassivePaths.py")))["review"]
     owners = {p["id"]: p["asset"].rsplit("/", 1)[-1] for p in passive_rows}
-    checks = review(packages(raw, "passives"), owners, TRACE_REQUESTS.keys() | HIT_RULES.keys(), set(HIT_RULES))
+    checks = review(packages(raw, "passives"), owners, TRACE_REQUESTS.keys() | HIT_RULES.keys() | BUFF_RULES.keys(),
+                    set(HIT_RULES))
     return dict(build=str(build), passiveReview=checks, handlers=functions, skills=skills, passives=passives, pictos=pictos,
                 weapons=weapons, moves=moves, enemies=enemies, clips=clips, sequences=sequences,
                 settings=[dict(family=r["group"], key=r["setting"], decimal=str(r["value"])) for r in settings])
@@ -2305,6 +2407,8 @@ def export_flow(raw, db, output):
 def model(rule):
     if not rule:
         return "needs host"
+    if rule["op"] == "buffRule":
+        return "status interceptor"
     if rule["op"] == "hitRule":
         return "ordered hit"
     if rule["op"] in ("longerStep", "randomStep"):
@@ -2384,5 +2488,5 @@ if __name__ == "__main__":
     report(data, coverage)
     mods = sum(r["op"] == "modifier" for r in RULES.values())
     ranks = sum(r["op"] == "rankRule" for r in RULES.values())
-    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)-len(TECHNIQUES)-2-len(HIT_RULES)} callback, {len(HIT_RULES)} ordered hit, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance, 2 wheel "
+    print(f"Exported build {data['build']}: {len(RULES)-mods-ranks-len(FATE)-len(TECHNIQUES)-2-len(HIT_RULES)-len(BUFF_RULES)} callback, {len(BUFF_RULES)} status interceptor, {len(HIT_RULES)} ordered hit, {mods} modifier, {ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance, 2 wheel "
           f"and {len(SKILLS)} skill programs")

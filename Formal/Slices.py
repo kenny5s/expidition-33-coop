@@ -143,7 +143,7 @@ def export(raw, flow, catalog, output, report):
                     seen.add(idx)
                     result.extend(sites(idx, f, entries[idx], settings))
     counts = Counter(s["name"] for s in result)
-    if len(seen) != len(library) or counts["guard"] != 12666:
+    if len(seen) != len(library) or counts["guard"] != 12668:
         raise ValueError("Function or guard coverage changed, review the build")
     output.write_text(json.dumps(result, separators=(",", ":")), encoding="utf-8")
     report.parent.mkdir(exist_ok=True, parents=True)

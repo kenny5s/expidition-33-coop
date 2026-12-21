@@ -20,8 +20,25 @@ inductive Life | ready | queued | dead deriving Repr, DecidableEq
 inductive Status
   | precision | weakFire | greaterDefenseless | fury | shell | powerful | rush | regen | slow | powerless | defenseless | frozen
   | mark | curse | inverted | stunned | burning | foretell | poison | charm
-  | blight | bound | dizzy | exhaust | silenced
+  | blight | bound | dizzy | exhaust | silenced | barbapapa
+  | greaterPowerful | greaterPowerless | greaterPrecision | greaterShell | greaterSlow | greaterRush
+  | doubleMark
   deriving Repr, DecidableEq, FromJson
+
+/-- Keep the native replacement distinct while answering family predicates. -/
+def Status.family : Status → Status
+  | .greaterPowerful => .powerful
+  | .greaterPowerless => .powerless
+  | .greaterPrecision => .precision
+  | .greaterShell => .shell
+  | .greaterSlow => .slow
+  | .greaterRush => .rush
+  | .greaterDefenseless => .defenseless
+  | .doubleMark => .mark
+  | s => s
+
+def Status.matchesTag (actual query : Status) : Bool :=
+  actual == query || actual.family == query
 
 structure Style where
   cycle : Option Cycle := none
@@ -174,6 +191,7 @@ structure Fighter where
   survivor : Bool := false
   breakFull : Bool := false
   broken : Bool := false
+  breakBlocked : Bool := false
   immediateTurn : Bool := false
   statuses : List Condition := []
   /-- Passive IDs in host callback order, already deduplicated across sources. -/
@@ -191,13 +209,13 @@ def Fighter.valid (u : Fighter) : Bool := decide (
   u.style.stains.length ≤ 4 ∧ u.style.charges ≤ u.style.chargeCap.getD 0 ∧
   u.style.wheel.all (fun w => u.style.mask == some w.mask) = true ∧
   u.style.cycle.all Cycle.valid = true ∧ u.style.meter.all Meter.valid = true ∧
-  u.equipped.Nodup ∧ (u.statuses.map Condition.tag).Nodup ∧
-  ∀ c ∈ u.statuses, 0 < c.stacks ∧ c.remaining ≠ some 0)
+  u.equipped.Nodup ∧ (u.statuses.map (fun c => c.tag.family)).Nodup ∧
+  ∀ c ∈ u.statuses, 0 < c.stacks ∧ c.remaining ≠ some 0 ∧ (c.tag = .doubleMark → c.stacks ≤ 2))
 
-def Fighter.has (u : Fighter) (s : Status) : Bool := u.statuses.any (·.tag == s)
+def Fighter.has (u : Fighter) (s : Status) : Bool := u.statuses.any (·.tag.matchesTag s)
 
 def Fighter.remove (u : Fighter) (s : Status) :=
-  {u with statuses := u.statuses.filter (·.tag != s)}
+  {u with statuses := u.statuses.filter (!·.tag.matchesTag s)}
 
 /-- The operation is supplied by the host's effect program. Stack addition
 and replacement are distinct. Refreshing sets the supplied duration. -/
@@ -205,7 +223,7 @@ def Fighter.applyStatus (u : Fighter) (c : Condition) (stack : Bool) : Fighter :
   if !u.alive || c.stacks == 0 || c.remaining == some 0 then u else
   let old := (u.statuses.find? (·.tag == c.tag)).map Condition.stacks |>.getD 0
   let total := if stack then old + c.stacks else c.stacks
-  {u with statuses := {c with stacks := total} :: (u.remove c.tag).statuses}
+  {u with statuses := {c with stacks := total} :: (u.remove c.tag.family).statuses}
 
 def Fighter.turnEnd (u : Fighter) : Fighter :=
   {u with raw := u.raw.finish, statuses := u.statuses.filterMap age, thisTurn := [], immediateTurn := false,
@@ -248,7 +266,14 @@ theorem gradient_conserved {g t : Gauge} {n} (paid : g.spend n = some t) :
 theorem gradient_capped (g : Gauge) (n) :
     (g.gain n).points ≤ g.cap := Nat.min_le_left _ _
 
+inductive MarkCheck
+  | noBroadcast | broadcast (nonzero ignored : Bool)
+  deriving Repr, DecidableEq
+
 structure Hit where
+  /-- OnCharacterReceivedDamages and GetInputDamages are separate from
+  connection and final HP loss. Required for the two-use Mark listener. -/
+  markCheck : Option MarkCheck := none
   amount : Nat
   /-- Entered both raw-damage callbacks. A contact report alone cannot
   establish this. Raw observations refer to the routed recipient. -/

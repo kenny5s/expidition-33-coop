@@ -1,5 +1,5 @@
 import Coop.Combat.Operands
-import Coop.Combat.BuffOrder
+import Coop.Combat.BuffPaths
 
 /-! Reconcile the typed model against every row of the pinned local build.
 Run only on the private JSON produced by Encode.py. -/
@@ -21,7 +21,7 @@ def lookup {α : Type} (xs : Array α) (f : α → Bool) : IO Nat := do
 
 def sizes (c : Catalog) : IO Unit := do
   ensure (c.build == "23765773" && c.valid) "build and cross references"
-  ensure (c.settings.size == 1914 && c.handlers.size == 7529) "settings and handlers"
+  ensure (c.settings.size == 1914 && c.handlers.size == 7538) "settings and handlers"
   ensure (c.passives.size == 657 && c.skills.size == 174 && c.pictos.size == 342) "abilities"
   ensure (c.weapons.size == 117 && (c.weapons.map (·.slots.size)).sum == 351) "weapon slots"
   ensure (c.enemies.size == 434 && (c.enemies.filter (·.boss)).size == 181 && c.moves.size == 3126)
@@ -49,7 +49,7 @@ def sizes (c : Catalog) : IO Unit := do
   IO.println s!"Lean checked {c.build}, {c.enemies.size} enemies, {damage.size} handlers with damage calls."
   let modeled := (links.filter (fun slot => (book[slot.2]?.join).isSome)).size
   let pictos := (c.pictos.filter fun p => p.passive.any (fun i => (book[i]?.join).isSome)).size
-  ensure (modeled == 307 && pictos == 231) "modeled equipment links"
+  ensure (modeled == 308 && pictos == 243) "modeled equipment links"
   IO.println s!"Mapped {modeled}/{links.size} weapon slots and {pictos}/{c.pictos.size} Pictos to modeled rules."
 
 def hero : Fighter := {team := .expedition,hp := 10,maxHP := 100,ap := 9}
@@ -716,10 +716,143 @@ def hitInteractions (c : Catalog) : IO Unit := do
     (run random {h with randomDefense := some (49,false)}).toOption.isNone) "random facts required"
   IO.println "Raw listener ordering, shield snapshots, AP, misses and per-frame counters passed."
 
+def statusChains (c : Catalog) : IO Unit := do
+  let book := c.book
+  let find := fun name => lookup c.passives (·.key == name)
+  let equip := fun slots => scene.put 0 {hero with equipped := slots,ap := 0}
+  let run := fun (a : Arena) facts events => resolve book 400 {a with buffReports := facts} events
+  let target := fun (a : Arena) => expect (a.get 2)
+  let player := fun (a : Arena) => expect (a.get 0)
+  let attempt := fun tag => Event.status 0 2 ⟨tag,1,some 3⟩ false
+  for (name,rule) in BuffOrder.rules do
+    let id ← find name
+    ensure (((book[id]?.join).bind Rule.intercept) == some rule) name
+    if rule == .markBurn then continue
+    let some kind := BuffOrder.replacementClass rule | continue
+    let some tag := BuffOrder.sourceClass rule | throw <| IO.userError name
+    let state := equip [id]
+    let longer := BuffOrder.extendsBuff rule
+    let turns := if longer then 5 else 3
+    let outer : BuffOrder.Report :=
+      {serial := 0,src := 0,dst := 2,effect := ⟨tag,1,some 3⟩,order := [(0,id)],
+       selectedDuration := if longer then some 5 else none,result := .prevented}
+    let inner : BuffOrder.Report :=
+      {serial := 1,src := 0,dst := 2,parent := some 0,effect := ⟨kind,1,some turns⟩,result := .admitted}
+    let events := [attempt tag]
+    let b ← expect (run state [outer,inner] events)
+    let dst ← target b
+    ensure (b.buffReports.isEmpty && b.addStack.isEmpty && dst.has tag && dst.has kind &&
+      dst.statuses == [⟨kind,1,some turns⟩]) name
+    let rejected ← expect (run state [outer,{inner with result := .rejected}] events)
+    ensure (!(← target rejected).has tag && rejected.buffReports.isEmpty) s!"{name} rejected child"
+    ensure ((run state [outer] events).toOption.isNone &&
+      (run state [outer,{inner with parent := none}] events).toOption.isNone &&
+      (run state [{outer with result := .admitted},inner] events).toOption.isNone) s!"{name} nested holds"
+  let auto ← find "AutoDispelEnergy"
+  let paid ← find "DispelOnAPConsume"
+  let cold : BuffOrder.Report :=
+    {serial := 0,src := 2,dst := 0,effect := ⟨.frozen,1,some 2⟩,
+     order := [(0,auto),(0,paid)],result := .prevented}
+  let freeze := Event.effect 2 0 .freeze 2
+  let a := equip [auto,paid]
+  let first ← expect (run a [cold] [freeze])
+  ensure ((← player first).ap == 1 && !(← player first).has .frozen &&
+    (← player first).spent == [auto]) "a veto does not skip the second listener"
+  let reverseCold := {cold with order := cold.order.reverse}
+  let rev ← expect (run (equip [paid,auto]) [reverseCold] [freeze])
+  ensure ((← player rev).ap == 2) "paid listener saw zero AP before refund"
+  let second ← expect (run first [{cold with serial := 1}] [freeze])
+  let third ← expect (run second [{cold with serial := 2,result := .admitted}] [freeze])
+  ensure ((← player third).ap == 0 && (← player third).has .frozen) "once per battle and AP exhaustion"
+  let saved ← expect (run a [{cold with order := [],result := .resisted}] [freeze])
+  ensure ((← player saved).spent.isEmpty && !(← player saved).has .frozen) "failed roll skips listeners"
+  ensure ((run a [] [freeze]).toOption.isNone && (run a [reverseCold] [freeze]).toOption.isNone &&
+    (run a [{cold with order := [(0,paid)]}] [freeze]).toOption.isNone &&
+    (run a [{cold with order := [(0,paid),(0,paid)]}] [freeze]).toOption.isNone &&
+    (run first [cold] [freeze]).toOption.isNone) "missing, reordered, omitted, duplicate or stale listener"
+  -- The receiver can veto the original Slow after its replacement has
+  -- completed. The dispel list contains the base class, not Greater Slow.
+  let stronger ← find "GreaterSlow"
+  let gifted := (equip [auto]).put 2 {enemy with equipped := [stronger]}
+  let slow : BuffOrder.Report :=
+    {serial := 0,src := 2,dst := 0,effect := ⟨.slow,1,some 3⟩,
+     order := [(2,stronger),(0,auto)],result := .prevented}
+  let replacement : BuffOrder.Report :=
+    {serial := 1,parent := some 0,src := 2,dst := 0,effect := ⟨.greaterSlow,1,some 3⟩,result := .admitted}
+  let slowEvents := [Event.effect 2 0 .slow 3]
+  let slowA ← expect (run gifted [slow,replacement] slowEvents)
+  let slowB ← expect (run gifted [{slow with order := slow.order.reverse},replacement] slowEvents)
+  ensure ((← player slowA).ap == 2 && (← player slowA).has .greaterSlow &&
+    (← player slowB).has .greaterSlow && (← player slowB).ap == 2 &&
+    (run gifted [slow,{replacement with order := [(0,auto)]}] slowEvents).toOption.isNone)
+    "a parent veto cannot roll back a completed child or cancel later listeners"
+  let shell ← find "GreaterShell"
+  let extendShell ← find "LongerShell"
+  let parent : BuffOrder.Report :=
+    {serial := 0,src := 0,dst := 0,effect := ⟨.shell,1,some 3⟩,result := .prevented,
+     order := [(0,shell),(0,extendShell)],selectedDuration := some 5}
+  let child : BuffOrder.Report :=
+    {serial := 1,parent := some 0,src := 0,dst := 0,effect := ⟨.greaterShell,1,some 5⟩,result := .admitted}
+  let shield ← expect (run (equip [shell,extendShell]) [parent,child] [.effect 0 0 .shell 3])
+  ensure ((← player shield).statuses == [⟨.greaterShell,1,some 5⟩] &&
+    (shield.trace.filter (· == .signal 0 0 .appliedShell)).length == 1)
+    "parent duration edits after activation cannot extend the child again"
+  let markBurn ← find "MarkIsBurn"
+  let extend ← find "BurnDurationIncrease"
+  let twice ← find "DoubleMark"
+  let mark := Event.effect 0 2 .mark 1
+  let outer : BuffOrder.Report :=
+    {serial := 0,src := 0,dst := 2,effect := ⟨.mark,1,none⟩,castOK := some true,
+     order := [(0,markBurn),(0,twice)],result := .prevented}
+  let inner : BuffOrder.Report :=
+    {serial := 1,parent := some 0,src := 0,dst := 2,effect := ⟨.burning,3,some 3⟩,
+     order := [(0,extend)],result := .admitted}
+  let fire ← expect (run (equip [markBurn,twice,extend]) [outer,inner] [mark])
+  let flow := fire.trace.reverse.filterMap fun e => match e with
+    | .buffVisit _ _ id => some id
+    | .buffFinish serial => some (1000+serial)
+    | _ => none
+  ensure (flow == [markBurn,extend,1001,twice,1000] &&
+    (← target fire).statuses == [⟨.burning,3,some 5⟩] &&
+    !fire.trace.contains (.signal 0 2 .appliedMark) && fire.trace.contains (.signal 0 2 .appliedBurn))
+    "nested Burn finishes before remaining parent listeners"
+  let markReport := {outer with order := [(0,twice)],result := .admitted}
+  let marked ← expect (run (equip [twice]) [markReport] [mark])
+  let hit := fun why check removed =>
+    Event.hit ⟨0,2,{physicalHit with reason := some why,markCheck := some check,removedMark := some removed}⟩
+  let regular := MarkCheck.broadcast true false
+  let excluded ← expect (run marked [] [hit 2 regular false,hit 6 regular false,
+    hit 1 (.broadcast false false) false,hit 1 (.broadcast true true) false,hit 1 .noBroadcast false])
+  ensure ((← target excluded).stacks .doubleMark == 2) "excluded reasons, zero input and preservation"
+  let one ← expect (run excluded [] [hit 1 regular false])
+  let two ← expect (run one [] [hit 1 regular true])
+  ensure ((← target one).stacks .doubleMark == 1 && (← target one).has .mark &&
+    !(← target two).has .mark && (run marked [] [hit 1 regular true]).toOption.isNone &&
+    (run marked [] [.hit ⟨0,2,physicalHit⟩]).toOption.isNone) "Mark debit and removal differ"
+  let retain ← find "SecondHitDontConsumeMark"
+  let preserve ← expect (run (equip [twice,retain]) [markReport] [mark])
+  let prime ← expect (run preserve [] [hit 1 regular false])
+  let later := fun ignored => Event.hit ⟨0,2,
+    {physicalHit with frame := some 11,markCheck := some (.broadcast true ignored)}⟩
+  ensure ((run prime [] [later false]).toOption.isNone &&
+    (← target (← expect (run prime [] [later true]))).stacks .mark == 1)
+    "ignore flag protects the remaining Mark charge"
+  let longer ← find "LongerBreak"
+  let stun : BuffOrder.Report :=
+    {serial := 0,src := 0,dst := 2,effect := ⟨.stunned,1,some 3⟩,
+     order := [(0,longer)],result := .admitted,breakReference := some true}
+  let broken ← expect (run (equip [longer]) [stun] [attempt .stunned])
+  ensure ((← target broken).statuses == [⟨.stunned,1,some 4⟩] && (← target broken).breakBlocked &&
+    (run broken [] [.effect 0 2 .breakTarget 1]).toOption.isNone &&
+    (run (equip [longer]) [{stun with breakReference := none}] [attempt .stunned]).toOption.isNone)
+    "longer break and blocker reference"
+  IO.println "All 13 status interceptors passed combat replay, including nested replacements and Mark debits."
+
 def rules (c : Catalog) : IO Unit := do
   revivalChecks c
   hitChains c
   hitInteractions c
+  statusChains c
   callbackChains c
   let book := c.book
   let mut count := 0
@@ -727,6 +860,7 @@ def rules (c : Catalog) : IO Unit := do
   let mut ranks := 0
   let mut fates := 0
   let mut techniques := 0
+  let mut buffCount := 0
   let mut hitCount := 0
   let mut wheelRules := 0
   for i in [:c.passives.size] do
@@ -735,6 +869,9 @@ def rules (c : Catalog) : IO Unit := do
       ensure (p.contractOf.unresolved && !supported book (scene.put 0 {hero with equipped := [i]})) p.key
       continue
     for m in r.modifiers do witness book i p.key m
+    if r.intercept.isSome then
+      buffCount := buffCount+1
+      continue
     if r.hitRule.isSome then
       hitCount := hitCount+1
       continue
@@ -843,8 +980,8 @@ def rules (c : Catalog) : IO Unit := do
   let charged ← expect (resolve book 60 (scene.put 0 {hero with ap := 0,equipped := [moon,bonus]})
     [.signal 0 2 .base,.spendCharge 0 false])
   ensure (charged.roster[0]?.any fun u => u.style.moon == 0 && u.ap == 1) "moon charge"
-  ensure (hitCount == 34 && techniques == 7 && wheelRules == 2 && count == 278 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
-  IO.println s!"Lean exercised {count} callbacks, {hitCount} ordered hit rules, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
+  ensure (buffCount == 13 && hitCount == 34 && techniques == 7 && wheelRules == 2 && count == 278 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
+  IO.println s!"Lean exercised {count} callbacks, {hitCount} ordered hit rules, {buffCount} status interceptors, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
 
 def modifierChains (c : Catalog) : IO Unit := do
   let book := c.book
@@ -2154,6 +2291,13 @@ def engineOrder (lib : Flow.Library) : IO Unit := do
     pure f
   let stats := get "AC_jRPG_CharacterBattleStats"
   let manager := get "AC_jRPG_BattleManager"
+  let action ← stats "ActivateBuff"
+  ensure (BuffOrder.paths action) "roll, parent link, listeners, pop, veto and component admission"
+  let altered := {action with body := action.body.map fun s =>
+    if s.pc == 4109 then {s with dest := action.body.findIdx? (·.pc == 4114)} else s}
+  ensure (!BuffOrder.paths altered) "one listener cannot skip the next"
+  let mark ← get "BP_BattleBuff_Marked" "ExecuteUbergraph_BP_BattleBuff_Marked"
+  ensure (BuffOrder.markPaths mark) "native mark gates, decrement and removal"
   let damage ← stats "ReceiveDamageFromObject"
   ensure (PassiveOrder.rawCalls damage) "attacker, defender, modifiers, final damage"
   let swapped := {damage with body := damage.body.map fun s =>
@@ -2177,7 +2321,7 @@ def engineOrder (lib : Flow.Library) : IO Unit := do
 
 def controlFlow (c : Catalog) (lib : Flow.Library) : IO Unit := do
   engineOrder lib
-  ensure (lib.size == 8544 && Flow.valid lib c) "function graph references"
+  ensure (lib.size == 8553 && Flow.valid lib c) "function graph references"
   let mut statements := 0
   let mut branches := 0
   let mut delayed := 0
@@ -2197,7 +2341,7 @@ def controlFlow (c : Catalog) (lib : Flow.Library) : IO Unit := do
         else
           dispatch := dispatch+1
           ensure (trace.dispatches == [e] && trace.deferred.isEmpty) "event route"
-  ensure (statements == 177948 && branches == 12666 && delayed == 2831 && dispatch == 5239)
+  ensure (statements == 178052 && branches == 12668 && delayed == 2831 && dispatch == 5239)
     "statement coverage"
   let idx ← lookup lib (fun f => f.owner == "BP_EnemyBattle_GrossTete" && f.name == "InterruptSkill")
   let some fn := lib[idx]? | throw <| IO.userError "missing handler"
@@ -2233,7 +2377,7 @@ def operandChecks (c : Catalog) (lib : Flow.Library) (sites : Array Site) : IO U
       withInputs := withInputs+1
       ensure constant.isNone "missing input"
     else if constant.isSome then values := values+1
-  ensure (guards == 12666) "guard inventory"
+  ensure (guards == 12668) "guard inventory"
   let amount := fun (owner name : String) (pc expected : Nat) => do
     let fn ← lookup lib (fun f => f.owner == owner &&
       (if name == "ChangeCharge" then f.name == "OnActionEffect" else f.name.startsWith "ExecuteUbergraph_"))

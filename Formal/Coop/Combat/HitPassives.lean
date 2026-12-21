@@ -188,7 +188,8 @@ def rawChanges (rule : HitRule) (side : DamageSide) (u v : Fighter) (h : Hit) :
     let (t,xs) ← frameChange history.skillSeries (← require h.frame) false
     if rule == .keepMark then
       -- Distinct listeners must not count the same frame twice.
-      if !xs.isEmpty && h.removedMark == some true then throw .stale
+      if !xs.isEmpty && (h.removedMark == some true ||
+          h.markCheck == some (.broadcast true false)) then throw .stale
       return ({history with skillSeries := t},if xs.isEmpty then [] else [.preserveMark])
     return ({history with skillSeries := t},xs)
 

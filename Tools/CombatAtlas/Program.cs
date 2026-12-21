@@ -53,7 +53,7 @@ string? Select(string type, string path)
         return "tints";
     if (path.Contains("/Gameplay/Lumina/") || path.Contains("/Gameplay/Buffs/")) return "passives";
     if (path.Contains("/Gameplay/Battle/Skills/") || path.Contains("/SkillDataComponents/")) return "actions";
-    if (name is "BP_jRPG_Character_Battle_Base" or "AC_jRPG_CharacterBattleStats" or "AC_jRPG_BattleManager" or
+    if (name is "Action_AddBuff" or "BP_jRPG_Character_Battle_Base" or "AC_jRPG_CharacterBattleStats" or "AC_jRPG_BattleManager" or
         "BP_jRPG_Enemy_Battle_Base" or "BP_EpicBattleSequenceActor" or "AC_jRPG_TargetingManager") return "engine";
     if (enemies && !name.StartsWith("ABP_")) return "actors";
     return null;

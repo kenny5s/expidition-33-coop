@@ -1,4 +1,4 @@
-import Coop.Combat.PassiveOrder
+import Coop.Combat.Kernel
 
 /-! One ProcessAddBuffAction invocation. A replacement can enter the native
 dispatcher recursively. Keep each activation as a request until the host
@@ -8,7 +8,7 @@ namespace Coop.Combat.BuffOrder
 inductive Rule
   | autoDispel | spendAP | burn | doubleMark | longerBreak | markBurn
   | defenseless | powerful | powerless | precision | shell | slow | speed
-  deriving Repr, DecidableEq
+  deriving Repr, DecidableEq, Lean.FromJson
 
 def rules : List (String × Rule) :=
   [("AutoDispelEnergy",.autoDispel),("DispelOnAPConsume",.spendAP),

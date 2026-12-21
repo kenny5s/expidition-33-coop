@@ -25,15 +25,15 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
 | 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 165 ability and 9 item projections. Six Tints require explicit confirmation of an ally target. |
-| 657 passives | Event folders, handlers, effects and settings | 543 projections include 278 event callbacks (23 with observed draws), 34 ordered hit and turn rules, 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 114 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
-| 342 Pictos | 288 explicit links, 54 unresolved | 231 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 307 point to projected rules. 80 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
+| 657 passives | Event folders, handlers, effects and settings | 556 projections include 278 event callbacks (23 with observed draws), 34 ordered hit and turn rules, 13 status interceptors, 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 101 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
+| 342 Pictos | 288 explicit links, 54 unresolved | 243 point to a projected rule. A missing link blocks the loadout. |
+| 117 weapons | 351 effect slots | 308 point to projected rules. 81 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
-| 7,529 functions and 1,015 shared event graphs | 177,948 statements, 12,666 conditional jumps, 5,239 graph entries and 2,831 latent continuations | Stack, jumps, address-matched guard answers, dispatch and delayed work. Most expression operands and native calls require runtime evidence. |
+| 7,538 functions and 1,015 shared event graphs | 178,052 statements, 12,668 conditional jumps, 5,239 graph entries and 2,831 latent continuations | Stack, jumps, address-matched guard answers, dispatch and delayed work. Most expression operands and native calls require runtime evidence. |
 
-Of the 114 unprojected passives, 89 have an explicit weapon or Picto link. The other 25 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
+Of the 101 unprojected passives, 76 have an explicit weapon or Picto link. The other 25 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
 
 ```powershell
 Import-Csv .\dist\combat-lean\coverage.csv |
@@ -45,12 +45,12 @@ Counts describe this scan, which includes variants and test content. A linked as
 
 ### Passive order review
 
-The review covers the 148 IDs that were pending before this batch. The categories below are disjoint.
+Of the 148 IDs in this review, 47 now participate in combat replay. The categories below are disjoint.
 
 | IDs | What Lean checks | What still needs the host |
 |---:|---|---|
 | 34 | [HitPassives](Coop/Combat/HitPassives.lean) and [Effects](Coop/Combat/Effects.lean) replay combat changes. Each activating example is compared with the ordered effect calls on its corresponding script path. | Guard results, engine frames, native outcomes and final damage |
-| 13 | [BuffOrder](Coop/Combat/BuffOrder.lean) predicts the requests of one status interceptor. All 31 paths through these handlers are compared with the extracted scripts. | Replacement activation, re-entry and listener visibility before these can participate in a fight |
+| 13 | [BuffOrder](Coop/Combat/BuffOrder.lean) replays status interception, including nested replacements. All 31 paths through these handlers are compared with the extracted scripts. | Component verdicts, ordered listeners, duration switches and reference outcomes |
 | 87 | [PassiveOrder](Coop/Combat/PassiveOrder.lean) maps observed branches to ordered calls, field writes and continuations, including paths with no tagged changes. | Argument semantics and resulting state transitions |
 | 14 | No linked passive-specific handler was found. These IDs stay blocked. | An implementation or evidence that the record is unused |
 
@@ -73,7 +73,21 @@ The checked segment of `ReceiveDamageFromObject` visits `ProcessDealtRawDamages`
 * Mark Break Shields can expose a target before Defensive Mode checks its shields. Defensive Mode requires a confirmed AP change. Consuming Attack adds its modifier before removing up to 100 Burn stacks.
 * Can Steal Shield samples the defender at its own callback. If the defender also has Shield Affinity, the order of the damage listeners matters. Starting with three shields and losing one on impact, the attacker can steal one or three. The replay requires the host's ordering and broadcast result.
 * Frenzy and Damage Bonus Per Hit apply `1.1 ^ (count - 1)` after incrementing the frame counter. The [Kismet function reference](https://uepp.dev/5.6/Kismet/KismetMathLibrary/) identifies `MultiplyMultiply_FloatFloat` as exponentiation. The third distinct frame yields a nominal 1.21×. Frenzy Attack reads the count before incrementing it. Additional targets on the same frame can therefore see different base-attack factors.
-* Auto Dispel Energy prevents the incoming buff before requesting 2 AP. Dispel on AP Consume spends 1 AP before prevention. The isolated model preserves both sequences. It requires the observed duration when a replacement uses a native duration switch.
+
+### Status application and replacement
+
+[BuffPaths](Coop/Combat/BuffPaths.lean) checks the ordinary, non-puppeted path of `AC_jRPG_CharacterBattleStats.ActivateBuff`. [Encode.py](Encode.py) verifies that the same `Action_AddBuff` object goes onto the target's stack, reaches the listeners, leaves the stack and is then checked for prevention. The loop reads the battle listener array again on each iteration. The checked paths include a failed roll, both parent cases and zero through three listener visits. The replay accepts longer lists within its event budget.
+
+1. A failed roll stops before the listener loop. Otherwise a nested attempt records the current top action for that target as its parent.
+2. Prevention sets a flag on the current action. Later listeners can still run and change AP or start another activation. With zero AP, Auto Dispel Energy followed by Dispel on AP Consume leaves 1 AP. Reversing them leaves 2 AP.
+3. A replacement completes its own listeners before the next parent listener runs. For example, Mark Is Burn prevents Mark and creates three Burn stacks with a default duration of three turns. Burn Duration Increase extends the child to five turns. A later Double Mark listener still sees the original Mark.
+4. After the loop, the target removes the action and reads its prevention flag. A veto skips the component. Otherwise the component's result controls admission. The outer function can return success even when the component rejects the status.
+
+[BuffDispatch](Coop/Combat/BuffDispatch.lean) requires a `Report` for each attempt involving a modeled interceptor and each nested replacement. The report identifies the serial, target-local parent, source, recipient, incoming condition, outcome and participating listener order. The order must contain every applicable listener exactly once and preserve each wearer's supplied order. The host reports the dynamic cast, selected duration or Break reference result where relevant. Class matches use the exact script classes. A Greater variant retains its identity while satisfying queries for its base status family.
+
+Double Mark tracks two charges. Its damage listener tests the **input** damage, reasons 2 and 6 and the ignore-removal flag before decrementing. The host reports those observations through `Hit.markCheck`. A shield or zero final HP loss alone cannot establish whether Mark was consumed. Longer Break tracks the target's reported blocker reference. A conflicting later Break stops replay until a fresh authoritative state establishes the blocker's release.
+
+These checks assume stable participation for the duration of each reported broadcast. Changes to listener registration during a call, puppeted actors, unknown classes and interaction with additional native listeners require separate evidence. The model tracks one active condition per family and replays the supplied application or stack operation. It does not infer independent expiry times for individual Burn stacks or recompute a Greater variant's contribution to final host damage.
 
 ### Character coverage
 
@@ -95,7 +109,7 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 
 | Site | Constant expression | Needs host input | Unsupported operation |
 |---|---:|---:|---:|
-| 12,666 branch conditions | 360 | 5,671 | 6,635 |
+| 12,668 branch conditions | 360 | 5,671 | 6,637 |
 | 10,978 arguments at selected combat calls | 5,293 | 4,364 | 1,321 |
 
 [Operands](Coop/Combat/Operands.lean) evaluates Boolean and integer expressions. It rejects missing or mistyped operands, signed 32-bit overflow, unsupported operations and fractional truncation. Each replay takes fresh observations for that branch occurrence. A constant argument says nothing about whether the call is reached. For example, Energy Death reads 4.0 from the Luminas table and truncates it to four AP. The affected allies and callback order still come from the host. The guard for Heavy Bounce is checked against the extracted instructions and replayed with a living hero count and two turn numbers.

@@ -98,7 +98,7 @@ ORDER BY picto;
 
 ### Reference run on Steam build 23765773
 
-The scan read 4,615 selected packages with no reported package failures. It found 165 character skills plus nine item actions, 342 Picto entries with 288 explicit passive links, 657 passive definitions, 351 weapon-effect links and 434 enemy definitions. Of those enemies, 427 have related sequences. The 1,075 sequence assets contain 13,094 event keys. Only 386 in-range keys across 133 sequences met the hit-path criterion. Of 219 team-targeting candidates, nine have multiple distinct hit-path times. There are 37 candidate death, kill or revival effects.
+The scan read 4,616 selected packages including the Action_AddBuff Blueprint with no reported package failures. It found 165 character skills plus nine item actions, 342 Picto entries with 288 explicit passive links, 657 passive definitions, 351 weapon-effect links and 434 enemy definitions. Of those enemies, 427 have related sequences. The 1,075 sequence assets contain 13,094 event keys. Only 386 in-range keys across 133 sequences met the hit-path criterion. Of 219 team-targeting candidates, nine have multiple distinct hit-path times. There are 37 candidate death, kill or revival effects.
 
 For Glaise, `MultiAoe` references the regular and alpha sequences. On the regular track, `Attack_AOEBigCombo` can call `PerformStandardHitOnCharacter` at markers near 1,583, 2,950 and 5,233 ms. A 0.7 speed key precedes each marker.
 

@@ -1,5 +1,5 @@
 import Coop.Combat.Chance
-import Coop.Combat.HitPassives
+import Coop.Combat.BuffDispatch
 
 /-! Deterministic replay of a supplied callback order. One event expands
 before its siblings. The order, final hits and chosen targets are inputs.
@@ -33,6 +33,9 @@ inductive Reward
   deriving Repr, DecidableEq
 
 inductive Event
+  | buffVisit (serial actor passive : Nat)
+  | buffChange (serial actor passive : Nat) (step : BuffOrder.Change)
+  | buffFinish (serial : Nat)
   | hpChanged (actor previous current : Nat)
   | endDeath (actor : Actor)
   | completeRevive (serial : Nat) (target : Actor)
@@ -104,6 +107,9 @@ theorem revival_order_preserved (queue : List Revival) (r : Revival)
   split <;> rfl
 
 structure Arena where
+  buffReports : List BuffOrder.Report := []
+  addStack : List BuffOrder.Pending := []
+  nextBuff : Nat := 0
   roster : Array Fighter
   fields : List FieldEffect := []
   turnChecks : List (Actor × Nat × Bool) := []
@@ -157,7 +163,7 @@ def Arena.valid (a : Arena) : Bool :=
   a.processingKill.isNone && (a.revivals.map Revival.actor).Nodup &&
   (a.revivals.map Revival.serial).Nodup && a.revivals.all (fun r =>
     r.serial < a.nextRevival && 0 < r.amount && a.roster[r.actor]?.any (·.life == .dead)) &&
-  a.buffChain.isEmpty && (a.pendingMarks.map Prod.fst).Nodup &&
+  a.addStack.isEmpty && a.buffChain.isEmpty && (a.pendingMarks.map Prod.fst).Nodup &&
   a.pendingMarks.all (fun (n,i,j) => n < a.nextDraw && i < a.roster.size && j < a.roster.size) &&
   a.roster.all Fighter.valid && (a.fields.map FieldEffect.id).Nodup &&
   (a.fields.map (fun f => (f.holder,f.kind))).Nodup &&
@@ -393,7 +399,7 @@ private def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
   let contact := s.hit.connected == some true && hostile && target.alive && actor.alive
   let keep := preservesMark book actor
   if s.hit.removedMark == some true && (!contact || !target.has .mark || keep) then throw .stale
-  if contact && target.has .mark && !keep && (actor.style.sinceTurn.isSome || actor.style.wheel.isSome) &&
+  if contact && target.has .mark && !target.has .doubleMark && !keep && (actor.style.sinceTurn.isSome || actor.style.wheel.isSome) &&
       s.hit.removedMark.isNone then throw .missingBranch
   let burnDraw := hostile && actor.has .powerful && actor.equipped.any (fun id =>
     (book[id]?.join).any (·.draw == some .whilePowerful))
@@ -404,7 +410,7 @@ private def applyHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
   let strike := if hostile && pierces book actor then {s with hit.shieldable := false} else s
   let (after,events) ← impactHit book a strike
   let v ← after.get s.target
-  let v := if s.hit.removedMark == some true then v.remove .mark else v
+  let v ← BuffOrder.takeMark v s.hit keep
   let v := if v.hp < target.hp then
     {v with battle := v.battle.injured s.hit.reason, style.sinceTurn := v.style.sinceTurn.map fun t => {t with hits := t.hits+1}} else v
   let burn := if appliesBurn && contact then [Event.effect s.source s.target .burn 1] else []
@@ -514,7 +520,8 @@ def switchDamage (a : Arena) (i : Actor) (op : Op) : Expansion := do
   return ({a with switchHits := rest},strikes.map Event.hit)
 
 /-- The cleanse set is an explicit modeling assumption. -/
-def negative : Status → Bool
+def negative (s : Status) : Bool :=
+  match s.family with
   | .precision | .powerful | .rush | .regen | .shell | .fury => false
   | _ => true
 
@@ -732,17 +739,125 @@ def completeRevival (a : Arena) (serial i : Nat) : Expansion := do
   if r.serial != serial || r.actor != i then throw .stale
   reviveNow a i r.amount
 
+/-- Only the component's admitted branch makes a buff visible. No status
+notifications are sent for a veto, resisted roll or component rejection. -/
+def admitBuff (book : Book) (a : Arena) (p : BuffOrder.Proposal) : Expansion := do
+  let u ← a.get p.dst
+  let tag := p.effect.tag.family
+  if immune book u tag then return (a,[])
+  let v := u.applyStatus p.effect p.stack
+  let v := if tag == .shell && v.has .shell then {v with egide := egideExtension v.egide} else v
+  let frozen := tag == .frozen && !u.has .frozen && v.has .frozen
+  let events := if frozen then [Event.signal p.dst p.dst .frozenAdded] else []
+  return (a.put p.dst v,events ++ p.signals.map (Event.signal p.src p.dst))
+
+/-- The host identifies an activation by target, parent, serial and exact
+incoming condition. Only compatible, complete listener orders are accepted. -/
+def beginBuff (book : Book) (a : Arena) (p : BuffOrder.Proposal) (nested := false) : Expansion := do
+  let src ← a.get p.src
+  let dst ← a.get p.dst
+  let listeners := BuffOrder.participants book p src dst
+  let reviewed := listeners.any fun (_,id) => (book[id]?.join).any (·.intercept.isSome)
+  if !nested && !reviewed then
+    let some axis := BuffOrder.longerAxis p.effect.tag | return ← admitBuff book a p
+    let extra ← adjustments book axis src dst {mode := .other}
+    return ← admitBuff book a {p with effect.remaining := p.effect.remaining.map (·+extra.sum.toNat)}
+  if p.effect.stacks == 0 || p.effect.remaining == some 0 || !dst.alive then throw .unverified
+  let r :: rest := a.buffReports | throw .missingBranch
+  if !BuffOrder.accepts r p a.nextBuff (BuffOrder.parentOf a.addStack p.dst) listeners then throw .stale
+  let b := {a with buffReports := rest,nextBuff := a.nextBuff+1}
+  if r.result == .resisted then return (b,[])
+  let stack := {proposal := p,report := r : BuffOrder.Pending} :: a.addStack
+  let visits := r.order.map fun (actor,id) => Event.buffVisit r.serial actor id
+  return ({b with addStack := stack},visits ++ [.buffFinish r.serial])
+
+def visitBuff (book : Book) (a : Arena) (serial i id : Nat) : Expansion := do
+  let h :: rest := a.addStack | throw .stale
+  if serial != h.report.serial || h.child.isSome then throw .stale
+  let p := h.proposal
+  let u ← a.get i
+  let dst ← a.get p.dst
+  let some (some r) := book[id]? | throw (.unknownPassive id)
+  if !u.equipped.contains id || !h.report.order.contains (i,id) then throw .stale
+  let some rule := r.intercept | do
+    let some extra := BuffOrder.extension r p.effect.tag | throw .unverified
+    let h := {h with proposal.effect.remaining := p.effect.remaining.map (·+extra)}
+    return ({a with addStack := h :: rest},[])
+  let facts : BuffOrder.Attempt :=
+    {matchesClass := true,wearerIsTarget := i == p.dst,wearerIsSource := i == p.src,
+     targetTeam := if dst.team == .enemy then 2 else 1,ap := u.ap,triggered := u.spent.contains id,
+     duration := p.effect.remaining.getD (if p.effect.tag == .burning then 3 else 0),permanent := p.effect.remaining.isNone,
+     castOK := h.report.castOK,selectedDuration := h.report.selectedDuration}
+  let steps ← BuffOrder.changes rule facts
+  return (a,steps.map (Event.buffChange serial i id))
+
+def changeBuff (book : Book) (a : Arena) (serial i id : Nat) (change : BuffOrder.Change) :
+    Expansion := do
+  let h :: rest := a.addStack | throw .stale
+  if serial != h.report.serial then throw .stale
+  let u ← a.get i
+  let p := h.proposal
+  let update := fun top => ({a with addStack := top :: rest},([] : List Event))
+  match change with
+  | .prevent => return update {h with prevented := true}
+  | .gain n => return (a,[.effect i i .ap n])
+  | .pay n =>
+    let some paid := u.pay n | throw .invalidCost
+    return (a.put i paid,[])
+  | .spent =>
+    let some spent := claim u id .battle | throw .stale
+    return (a.put i spent,[])
+  | .extendBurn n | .breakTurns n => return update {h with proposal.effect.remaining := some n}
+  | .requireHits n =>
+    return update {h with proposal.effect := ⟨.doubleMark,n,p.effect.remaining⟩}
+  | .blockBreak =>
+    let some added := h.report.breakReference | throw .missingBranch
+    let target ← a.get p.dst
+    return (a.put p.dst {target with breakBlocked := target.breakBlocked || added},[])
+  | .spawn rule =>
+    let some tag := BuffOrder.replacementClass rule | throw .unverified
+    let burn := tag == .burning
+    let child : BuffOrder.Proposal :=
+      {src := p.src,dst := p.dst,stack := burn,effect := ⟨tag,1,if burn then some 3 else p.effect.remaining⟩,
+       signals := if burn then [.appliedBurn] else p.signals}
+    return update {h with child := some child}
+  | .setDuration _ | .permanent | .stacks _ =>
+    let some child := h.child | throw .stale
+    let effect := match change with
+      | .stacks n => {child.effect with stacks := n}
+      | .setDuration n => {child.effect with remaining := some n}
+      | _ => {child.effect with remaining := none}
+    return update {h with child := some {child with effect}}
+  | .activate =>
+    let some child := h.child | throw .stale
+    let child ← if child.effect.tag == .burning then do
+      let changes ← adjustments book .burnStacks (← a.get child.src) (← a.get child.dst) {mode := .other}
+      let stacks ← scaled child.effect.stacks changes a.stacking
+      pure {child with effect.stacks := stacks}
+    else pure child
+    return ← beginBuff book {a with addStack := {h with child := none} :: rest} child true
+  -- Preserve the native property writes in the trace. Damage is already
+  -- final when the hit arrives, so do not multiply it a second time.
+  | .outgoing _ | .incoming _ | .notify | .handle => return (a,[])
+
+def finishBuff (book : Book) (a : Arena) (serial : Nat) : Expansion := do
+  let h :: rest := a.addStack | throw .stale
+  if serial != h.report.serial || h.child.isSome then throw .stale
+  let b := {a with addStack := rest}
+  if h.prevented != (h.report.result == .prevented) then throw .stale
+  if h.report.result != .admitted then return (b,[])
+  let u ← b.get h.proposal.dst
+  if !u.alive || immune book u h.proposal.effect.tag.family then throw .stale
+  return ← admitBuff book b h.proposal
+
 def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : Expansion := do
   let fromUnit ← a.get src
   let u ← a.get i
   let set := fun v => (a.put i v, ([] : List Event))
-  let buff := fun tag => inflict book u ⟨tag,1,some n⟩ false
+  let buff := fun tag => beginBuff book a {src,dst := i,effect := ⟨tag,1,some n⟩}
   let notify := fun v sig => (a.put i v,[Event.signal src i sig])
-  let give := fun tag axis sig => do
-    let extra ← adjustments book axis fromUnit u {mode := .other}
-    let v := inflict book u ⟨tag,1,some (n+extra.sum.toNat)⟩ false
-    let v := if tag == .shell then {v with egide := egideExtension v.egide} else v
-    return (a.put i v,[Event.signal src i sig,.signal src i .buffGiven])
+  let give := fun tag sig => beginBuff book a
+    {src,dst := i,effect := ⟨tag,1,some n⟩,signals := [sig,.buffGiven]}
   let switchMask := fun m sig =>
     let wheel := u.style.wheel.map (·.force m)
     let moved := a.put i {u with style.mask := some m,style.wheel := wheel}
@@ -757,10 +872,11 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     let exit := if u.style.stance == .virtuose then [Event.signal i i .leftVirtuose] else []
     (a.put i {u with style.stance := stance},Event.signal i i .stanceChange :: (exit ++ entered))
   let burnWith := fun amount remaining => do
-    if amount == 0 || immune book u .burning then return (a,[])
+    if amount == 0 then return (a,[])
     let increases ← adjustments book .burnStacks fromUnit u {mode := .other}
     let count ← scaled amount increases a.stacking
-    return notify (inflict book u ⟨.burning,count,remaining⟩ true) .appliedBurn
+    return ← beginBuff book a
+      {src,dst := i,effect := ⟨.burning,count,remaining⟩,stack := true,signals := [.appliedBurn]}
   let applyBurn := fun amount => burnWith amount none
   let grant := fun amount => do
     if amount == 0 then return set u
@@ -782,10 +898,10 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
       | .linkedPower => (Status.shell,Op.powerful)
       | .linkedRush => (.powerful,.rush)
       | _ => (.rush,.shell)
-    let some duration := (u.statuses.find? (·.tag == old)).bind (·.remaining) | throw .missingBranch
+    let some duration := (u.statuses.find? (·.tag.matchesTag old)).bind (·.remaining) | throw .missingBranch
     return (a,[.effect src i next duration])
-  | .invert => return set (buff .inverted)
-  | .stun => return set (buff .stunned)
+  | .invert => buff .inverted
+  | .stun => buff .stunned
   | .maskOnBase =>
     if u.ap == 0 then throw .missingBranch
     return (a,[.effect i i .loseAP 1,.effect i i .almighty 1])
@@ -804,7 +920,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     let statuses := u.statuses.map fun s => if s.tag == .burning then {s with stacks := s.stacks*2} else s
     return set {u with statuses}
   | .spinOne => return (a,[.wheelStep i 1])
-  | .precision => return set (buff .precision)
+  | .precision => buff .precision
   | .freeze => return (a,[.status src i ⟨.frozen,1,some n⟩ false])
   | .startB =>
     let hp := min u.hp (max 1 (u.maxHP*n/100))
@@ -839,9 +955,9 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     let cleared := {u with style.sun := 0,style.moon := 0}
     return (({a with chargeDraws := rest}).put i cleared,
       clearedCharges i u ++ [.effect i i (if sun then .sun else .moon) 1])
-  | .fury => return set (buff .fury)
-  | .curse => return set (buff .curse)
-  | .resetCurse => return set (if u.has .curse then buff .curse else u)
+  | .fury => buff .fury
+  | .curse => buff .curse
+  | .resetCurse => if u.has .curse then buff .curse else return (a,[])
   | .extendTime =>
     let some c := u.style.cycle | throw .missingBranch
     return set {u with style.cycle := some (c.extend n)}
@@ -858,7 +974,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     let group := a.members u.team
     if group.length < 2 || group.any (fun j => a.roster[j]?.any (·.egide > 0)) then throw .wrongPhase
     return set {u with egide := n}
-  | .weakFire => return set (buff .weakFire)
+  | .weakFire => buff .weakFire
   | .apPerMoon => grant (n*fromUnit.style.moon)
   | .burnPerSun => applyBurn (n*fromUnit.style.sun)
   | .burnPerFire => applyBurn (n*fromUnit.style.stains.count .fire)
@@ -878,7 +994,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .defiantCost =>
     let hp := afterDefiant u.hp
     return (a.put i {u with hp},hpChange i u.hp hp)
-  | .modifier | .rankRule | .hitRule => throw .unverified
+  | .modifier | .rankRule | .hitRule | .buffRule => throw .unverified
   | .setRank | .raiseRank | .lowerRank =>
     let some m := u.style.meter | throw .missingBranch
     if op == .setRank then
@@ -895,7 +1011,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .healAtD =>
     let some m := u.style.meter | throw .missingBranch
     if m.rank == .d then return (a,[.effect i i .heal n]) else return (a,[])
-  | .powerless => return set (buff .powerless)
+  | .powerless => buff .powerless
   | .clearShields =>
     if u.shields == 0 then return (a,[])
     return (a,[.removeShields src i u.shields])
@@ -926,7 +1042,9 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .addCharge =>
     let some cap := u.style.chargeCap | throw .missingBranch
     return set {u with style.charges := min cap (u.style.charges+n)}
-  | .breakTarget => return set {u with broken := true,breakFull := false}
+  | .breakTarget =>
+    if u.breakBlocked then throw .stale
+    return set {u with broken := true,breakFull := false}
   | .grantGradient =>
     let some g := a.gauge | throw .missingBranch
     if u.team != .expedition then throw .invalidTarget
@@ -939,13 +1057,13 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
     return notify {u with shields := u.shields + count} .appliedShield
   | .shield => return notify {u with shields := u.shields+n} .appliedShield
   | .burn => applyBurn n
-  | .shell => give .shell .shellTurns .appliedShell
-  | .powerful => give .powerful .powerfulTurns .appliedPowerful
-  | .rush => give .rush .rushTurns .appliedRush
-  | .regen => return notify (buff .regen) .buffGiven
-  | .slow => return set (buff .slow)
-  | .mark => return notify (u.applyStatus ⟨.mark,1,none⟩ false) .appliedMark
-  | .defenseless => return set (buff .defenseless)
+  | .shell => give .shell .appliedShell
+  | .powerful => give .powerful .appliedPowerful
+  | .rush => give .rush .appliedRush
+  | .regen => beginBuff book a {src,dst := i,effect := ⟨.regen,1,some n⟩,signals := [.buffGiven]}
+  | .slow => buff .slow
+  | .mark => beginBuff book a {src,dst := i,effect := ⟨.mark,1,none⟩,signals := [.appliedMark]}
+  | .defenseless => buff .defenseless
   | .foretell => putForetell book a src i n false
   | .cleanse => return set {u with statuses := u.statuses.filter (!negative ·.tag)}
   | .recharge => return set {u with breakFull := true}
@@ -1001,6 +1119,9 @@ def stanceOp : Stance → Op
   | .defensive => .defensive | .virtuose => .virtuose
 
 def expand (book : Book) (a : Arena) : Event → Expansion
+  | .buffVisit serial i id => visitBuff book a serial i id
+  | .buffChange serial i id change => changeBuff book a serial i id change
+  | .buffFinish serial => finishBuff book a serial
   | .unwind i id => do
     let key :: rest := a.buffChain | throw .stale
     if key != (i,id) then throw .stale
@@ -1124,7 +1245,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     if !negative status.tag || status.remaining != old.remaining || status.stacks == 0 then throw .stale
     if v.has status.tag then throw .missingBranch
     let cleared := a.put donor (u.remove status.tag)
-    return (cleared.put receiver (inflict book v status false),[])
+    beginBuff book cleared {src := donor,dst := receiver,effect := status}
   | .checkBurn src i => do
     let u ← a.get i
     if u.has .burning then return ({a with burningContact := some src},[])
@@ -1155,17 +1276,11 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     return (a,if n > 0 then [.removeShields target target n] else [])
   | .gain i target g crit => applyGain book a i target g crit
   | .status src i condition stack => do
-    let _ ← a.get src
-    let u ← a.get i
     if condition.stacks == 0 || condition.remaining == some 0 then throw .unverified
     if condition.tag == .burning then
       if condition.remaining.isSome || !stack then throw .unverified
       applyEffect book a src i .burn condition.stacks
-    else
-      let v := inflict book u condition stack
-      let v := if condition.tag == .shell && v.has .shell then {v with egide := egideExtension v.egide} else v
-      let frozen := condition.tag == .frozen && !u.has .frozen && v.has .frozen
-      return (a.put i v,if frozen then [.signal i i .frozenAdded] else [])
+    else beginBuff book a {src,dst := i,effect := condition,stack}
   | .effect src i op n => applyEffect book a src i op n
   | .signal i target sig => do
     let u ← a.get i
@@ -1210,6 +1325,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
   | .callback i target sig id => do
     let u ← a.get i
     let some (some r) := book[id]? | throw (.unknownPassive id)
+    if r.intercept.isSome then return (a,[])
     if let some hook := r.hitRule then return ← rawListener a i id hook sig
     if r.op == .longerStep || r.op == .randomStep then return (a,[])
     if sig == .item && r.op == .sunMoon then return (a,[.effect i i .moon 1])

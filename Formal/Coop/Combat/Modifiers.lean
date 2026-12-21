@@ -1,4 +1,4 @@
-import Coop.Combat.Kernel
+import Coop.Combat.BuffOrder
 
 /-! Conditional adjustments are evaluated against the pre-hit snapshot.
 These projections take unmodified inputs. The existing hit reducer always
@@ -61,7 +61,7 @@ inductive HitRule
   deriving Repr, DecidableEq, FromJson
 
 inductive Op
-  | hitRule
+  | hitRule | buffRule
   | wheelDraw | maskOnBase | parrySpin | almightyAP | sunMoon
   | invert | stun | linkedPower | linkedRush | linkedShell
   | cleanHeal | precision | freeze | spinOne | startB | doubleBurn | timedBurn
@@ -97,9 +97,13 @@ structure Rule where
   technique : Option Technique := none
   draw : Option DrawKind := none
   hitRule : Option HitRule := none
+  intercept : Option BuffOrder.Rule := none
   deriving Repr, DecidableEq, FromJson
 
 abbrev Book := Array (Option Rule)
+
+def interceptors (book : Book) (u : Fighter) : List (Nat × BuffOrder.Rule) :=
+  u.equipped.filterMap fun id => ((book[id]?.join).bind Rule.intercept).map (id,·)
 
 def hitRules (book : Book) (u : Fighter) : List HitRule :=
   u.equipped.filterMap fun id => (book[id]?.join).bind Rule.hitRule
@@ -182,7 +186,7 @@ def active (m : Modifier) (u v : Fighter) (c : Context) : Option Bool := do
   | .teamAlive => c.allAlive
 
 def Fighter.stacks (u : Fighter) (tag : Status) : Nat :=
-  ((u.statuses.find? (·.tag == tag)).map Condition.stacks).getD 0
+  ((u.statuses.find? (·.tag.matchesTag tag)).map Condition.stacks).getD 0
 
 def quantity (u v : Fighter) (c : Context) : Units → Option Nat
   | .revivals => some u.battle.revivals
@@ -463,7 +467,8 @@ def projectValues (book : Book) (u v : Fighter) (ctx : Context) (raw : BaseValue
   if !u.valid || !v.valid || !u.alive || !v.alive || u.team == v.team then throw .invalidTarget
   -- Stateful raw callbacks must run in the hit interpreter. A stateless
   -- estimate would silently omit their debits, gates and random results.
-  if !(hitRules book u).isEmpty || !(hitRules book v).isEmpty then throw .missingBranch
+  if !(hitRules book u).isEmpty || !(hitRules book v).isEmpty ||
+     !(interceptors book u).isEmpty || !(interceptors book v).isEmpty then throw .missingBranch
   let out ← adjustments book .dealt u v ctx
   let incoming ← adjustments book .taken v u ctx
   let gauge ← adjustments book .breakPower u v ctx
