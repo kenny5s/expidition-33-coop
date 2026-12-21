@@ -23,11 +23,15 @@ local function widget()
     w.SetText=noop
     w.SetPadding=noop
     w.SetUserFocus=noop
+    w.SetRenderOpacity=function(self,value) self.opacity=value end
     w.UpdateText=noop
     return w
 end
 
 local callbacks, rows, headings={},{},{}
+function verifyRow(index,label,opacity)
+    assert(headings[index].ContentText==label and rows[index].opacity==opacity,label)
+end
 function RegisterHook(path,cb) callbacks[path]=cb end
 function FText(s) return s end
 function StaticConstructObject() return widget() end

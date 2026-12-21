@@ -232,7 +232,11 @@ function Menu.draw(world,pc,title,tick,group)
     end
     if not view then return end
     local page=active and active.page or "offline"
-    if view.rows and lastPage~=page then
+    -- The local two-window test supplies its selection directly in Lua.
+    -- Repaint the same widgets as a page change, even on the same page.
+    local selected=active and active.focusRow
+    local confirmed=active and active.confirmed
+    if view.rows and (lastPage~=page or selected~=view.selected or confirmed~=view.confirmed) then
         local items=pages[page] or {}
         for i,button in ipairs(view.stock) do
             local show=page=="offline" or (page=="single" and i<=2) or (page=="home" and i>=3)
@@ -243,17 +247,24 @@ function Menu.draw(world,pc,title,tick,group)
             local row=items[i]
             item.action=row and row[2]
             if row then
-                item.heading.ContentText=FText(row[1])
+                local caption=row[1]
+                if selected==i then
+                    caption=confirmed and ("[ "..caption.." ]  OK") or (">  "..caption.."  <")
+                end
+                item.heading.ContentText=FText(caption)
                 item.heading:UpdateText()
+            end
+            if selected or view.selected then
+                item.button:SetRenderOpacity((not selected or selected==i) and 1 or 0.48)
             end
             item.button:SetVisibility(row and 0 or 1)
         end
         if page~="offline" then
-            local first=page=="single" and view.stock[1] or view.rows[1].button
+            local first=page=="single" and view.stock[1] or view.rows[selected or 1].button
             if not first:IsVisible() or not first:GetIsEnabled() then first=view.stock[2] end
             if view.box:IsVisible() then first:SetUserFocus(pc) end
         end
-        lastPage=page
+        lastPage,view.selected,view.confirmed=page,selected,confirmed
     end
     local note=active and active.note or ""
     if note=="-" then note="" end

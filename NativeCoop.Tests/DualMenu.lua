@@ -10,7 +10,7 @@ local profiles = {
 local function setupKeyboard(config)
     local menu=require("menu")
     local draw,read=menu.draw,menu.read
-    local active,focus,chosen
+    local active,chosen
     local probing=TEST_MENU
     local rows=config.role=="host" and {"Player Names","Party Slots","Check Pads","Back"}
         or {"Player Names","Check Pads","Back"}
@@ -28,7 +28,7 @@ local function setupKeyboard(config)
                     row,rev=tonumber(row),tonumber(rev)
                     if id==config.id and id==current.id and rev>last and rows[row] and
                         (mode=="focus" or mode=="select") then
-                        index,last,focus=row,rev,true
+                        index,last=row,rev
                         chosen=mode=="select" and rows[index] or nil
                         local f=io.open(config.folder.."keyboard.txt","wb")
                         if f then
@@ -37,6 +37,7 @@ local function setupKeyboard(config)
                         end
                     end
                 end
+                current.focusRow,current.confirmed=index,chosen~=nil
                 current.note=current.note:gsub("\n.*","").."\n"..(chosen and "Selected " or "Up / Down / Enter    ")..rows[index]
             end
             return current
@@ -48,24 +49,14 @@ local function setupKeyboard(config)
         active=probing and title and ready
         if title and not ready then return ready end
         local id=pc:GetAddress()
-        if owner==id and not focus then return ready end
-        owner,focus=id,false
+        if owner==id then return ready end
+        owner=id
         local ok,err=pcall(function()
-            local target
-            if active then
-                for _,o in ipairs(FindAllOf("WBP_MM_MainMenu_C") or {}) do
-                    if o:IsValid() and o:GetWorld():GetAddress()==world:GetAddress() then
-                        local box=o.TitleScreen.ButtonsBox
-                        if box:GetChildrenCount()==8 then target=box:GetChildAt(index+1) end
-                        break
-                    end
-                end
-            end
+            local target=nil
             -- EMouseLockMode.DoNotLock. Keep the cursor visible during clicks.
             local lib=StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
             lib:SetInputMode_GameAndUIEx(pc,target,0,false,false)
             pc.bShowMouseCursor=true
-            if target then target:SetUserFocus(pc) end
         end)
         if not ok then print("[NativeCoop] keyboard mode unavailable "..tostring(err).."\n") end
         return ready

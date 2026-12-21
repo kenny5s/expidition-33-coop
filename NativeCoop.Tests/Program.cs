@@ -90,36 +90,56 @@ foreach (bool probe in new[]{true,false})
     var vm=new Script();
     var wrapper=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"DualMenu.lua"));
     vm.Globals["TEST_MENU"]=probe;
+    vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"BridgeFixture.lua")));
+    vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"MenuFixture.lua")));
+    vm.Globals["menu"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge","menu.lua")));
     vm.DoString("""
         function LoopAsync() end
-        function FindAllOf() return {} end
-        local lib={}
-        function StaticFindObject() return lib end
-        function lib:SetInputMode_GameAndUIEx(pc,target,lock,hide,flush)
-            pc.unlocked=lock==0 and not hide and not flush
+        local find=StaticFindObject
+        function StaticFindObject(...)
+            local lib=find(...)
+            function lib:SetInputMode_GameAndUIEx(pc,target,lock,hide,flush)
+                pc.unlocked=lock==0 and not hide and not flush
+            end
+            return lib
         end
-        local menu={draw=function() return true end,read=function() return {note="Local test",id="abc"} end}
-        function require() return menu end
-        io={open=function() return {read=function() return command end,
-            write=function(self,...) message=table.concat({...}) end,close=function() end} end}
+        local open=io.open
+        io.open=function(path,...)
+            if path=="navigate.txt" or path=="keyboard.txt" then
+                return {read=function() return command end,
+                    write=function(self,...) result=table.concat({...}) end,close=function() end}
+            end
+            return open(path,...)
+        end
+        local id=string.rep("a",32)
+        lobby="1000 "..id.." 0 guests join Local test\n"
         function exercise()
-            local pc={GetAddress=function() return 42 end}
             menu.read("")
-            menu.draw({},pc,true)
+            menu.draw(world,pc,true,20)
             assert(pc.unlocked and pc.bShowMouseCursor)
-            command="abc 1 2 focus\n"
+            command=id.." 1 2 focus\n"
             menu.read("")
-            if not TEST_MENU then return not message end
-            assert(message=="Focused Check Pads\n")
-            command="abc 2 2 select\n"
-            assert(menu.read("").note:find("Selected Check Pads") and message=="Selected Check Pads\n")
-            menu.draw({},pc,false)
-            command="abc 3 1 focus\n"
+            if not TEST_MENU then return not result end
+            assert(result=="Focused Check Pads\n")
+            menu.draw(world,pc,true,22)
+            verifyRow(2,">  Check Pads  <",1)
+            verifyRow(1,"Player Names",0.48)
+            command=id.." 2 2 select\n"
+            assert(menu.read("").note:find("Selected Check Pads") and result=="Selected Check Pads\n")
+            menu.draw(world,pc,true,24)
+            verifyRow(2,"[ Check Pads ]  OK",1)
+            command=id.." 3 3 focus\n"
             menu.read("")
-            return message=="Selected Check Pads\n"
+            menu.draw(world,pc,true,26)
+            verifyRow(2,"Check Pads",0.48)
+            verifyRow(3,">  Back  <",1)
+            menu.draw(world,pc,false,28)
+            command=id.." 4 1 focus\n"
+            menu.read("")
+            return result=="Focused Back\n"
         end
         """);
-    vm.DoString(wrapper+"\nsetupKeyboard({role='join',folder='',id='abc'})");
+    vm.DoString(wrapper+"\nsetupKeyboard({role='join',folder='',id=string.rep('a',32)})");
     Check(vm.DoString("return exercise()").Boolean,probe ?
         "dual menu accepts guest keyboard selections and leaves the mouse free" :
         "dual campaign requests a free cursor and leaves gameplay keys to the game");
