@@ -53,7 +53,7 @@ internal sealed class MenuMailbox(string folder)
 
     internal void Publish(long now, Lobby lobby)
     {
-        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.SeedSettings}{lobby.WindupSettings}{lobby.RosterSettings}{lobby.Note}\n";
+        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.BridgeSettings}{lobby.RosterSettings}{lobby.Note}\n";
         File.WriteAllText(Path.Combine(folder, "lobby.txt"), text, Encoding.ASCII);
     }
 }
@@ -109,6 +109,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     Task? play;
     volatile LinkStatus? link;
     internal LinkStatus? Status => link;
+    internal string BridgeSettings => (Page is "campaignhost" or "campaignjoin") &&
+        (link?.Phase is "conflict" or "scriptError") ? "F " : SeedSettings+WindupSettings;
     internal string WindupSettings => (Page is "paired" or "campaignhost" or "campaignjoin") && link?.Phase!="conflict"
         ? (Page is "campaignjoin" or "campaignhost" ? link?.Permission : "") + (link?.Windup ?? "W0.0.0 ") : "";
     CampaignLink? campaignLink;

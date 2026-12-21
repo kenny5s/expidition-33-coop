@@ -16,6 +16,8 @@ A review of Steam build 23765773 found 19,039 nonlocalized world and Blueprint p
 | --- | ---: | --- |
 | Battle entry | 66 | Dialogue, manager and world enemy paths. The tower graph heals and refills before it requests the battle. |
 | Battle exit | 8 | Check pending revivals before accepting a result. Include the manager event graph. |
+| Victory and rewards | 7 | Four calls to `PreStopBattleSystems` include fleeing and restart. Check the accepted enum, the direct branch and the two camera delays. |
+| Interaction | 30 | Two calls to the general eligibility check and 28 requests across several classes. Only the reviewed trigger zone parents have a deferral adapter. |
 | Cinematics | 26 | Latent completion and nested sequences, including enemy attacks. |
 | Travel | 28 | Named destinations, spawn tags and direct level loads. |
 | Action dispatch | 159 | The internal executor can create save data before executing an action. |
@@ -23,4 +25,6 @@ A review of Steam build 23765773 found 19,039 nonlocalized world and Blueprint p
 | Camp, arena and area changes | 6 | Sleep, level start, combat arena swaps and area naming before travel. |
 | Other wrapper and debug paths | 7 | Check context before treating debug or prototype calls as production actions. |
 
-The 307 sites are a review inventory. One transition can involve several sites, and one site can invoke many data-driven actions. The scan cannot enumerate native C++, indirect delegates or all dynamically loaded content. Direct `OpenMainMenu` calls were absent from this scan even though the function is callable at runtime. See [the enforcement matrix](../../NativeCoop/TRANSITIONS.md) for the distinction between executable gates and observation after a change.
+The 344 sites are a review inventory. One transition can involve several sites, and one site can invoke many data-driven actions. The scan cannot enumerate native C++, indirect delegates or all dynamically loaded content. Direct `OpenMainMenu` calls were absent from this scan even though the function is callable at runtime. See [the enforcement matrix](../../NativeCoop/TRANSITIONS.md) for the distinction between executable gates and observation after a change.
+
+The private `paths/flows.jsonl` file contains local script exports for the battle manager, interaction system, trigger zone and tower dialogue. Keep it out of source control and distribution packages. The review checks the predicate callers and false branches, the outer interaction cleanup, the pending resurrection check, the victory camera branch and latent targets, the order of the reward calls and the tower victory dialogue. Rerun the scanner when upgrading from an older cache. Review any changed statements before relying on these hooks in a new build.

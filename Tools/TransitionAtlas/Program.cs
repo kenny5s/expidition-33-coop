@@ -32,6 +32,19 @@ string dir = Path.Combine(output, "paths");
 Directory.CreateDirectory(dir);
 using var log = new StreamWriter(Path.Combine(dir, "hits.tsv")) { AutoFlush = true };
 using var stat = new StreamWriter(Path.Combine(dir, "totals.tsv")) { AutoFlush = true };
+using var flows = new StreamWriter(Path.Combine(dir, "flows.jsonl"));
+var reviewed = new HashSet<string>(StringComparer.Ordinal)
+{
+    "/Game/jRPGTemplate/Blueprints/Components/AC_jRPG_BattleManager",
+    "/Game/Gameplay/Exploration/BP_InteractionSystem",
+    "/Game/LevelTools/MovementZone/BP_GameActionTriggerZone",
+    "/Game/Narrative/Dialogs/LevelsDialogs/SideLevels/CleasTower/BP_Dialog_Frame_CleasTower"
+};
+var guards = new HashSet<string>(StringComparer.Ordinal)
+{
+    "CanPlayerProcessInteraction", "OnInteract", "OnInteractionRequested", "OnInteractEnd",
+    "PreStopBattleSystems", "RollBattleRewards", "ReceiveBattleRewards", "OnBattleEndVictory"
+};
 var names = new System.Text.RegularExpressions.Regex(@"Map|(?:^|_)(?:Open|Change|Load|Unload|TravelTo)Level|ClientTravel|ServerTravel|TeleportToManor|StartBattle|BattleBeginTransition|BattleEndFlow|BattleFinished|StartEncounter|TriggerCinematic|StartLevelSequence|ExecuteGameAction|TriggerBattle|OpenMainMenu|ProcessVictoryEndFlow|ChangeAreaName", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 int errors = 0, files = 0, funcs = 0, unreadable = 0;
 foreach (var name in list)
@@ -52,13 +65,15 @@ foreach (var name in list)
                 count++; funcs++;
                 if (fn.ScriptBytecode == null) { bad++; continue; }
                 var data = JObject.FromObject(fn);
+                if (reviewed.Contains(name))
+                    flows.WriteLine(Newtonsoft.Json.JsonConvert.SerializeObject(new { package=name, function=fn.Name.ToString(), code=data["ScriptBytecode"] }));
                 foreach (var n in data["ScriptBytecode"]?.OfType<JObject>() ?? [])
                 {
                     foreach (var t in n.DescendantsAndSelf().OfType<JObject>())
                     {
                         if (t["Function"] is not JToken target) continue;
                         var call = (target as JObject)?["ObjectName"]?.ToString().TrimEnd('\'').Split(':').Last() ?? target.ToString();
-                        if (!names.IsMatch(call) || call.StartsWith("ExecuteUbergraph_")) continue;
+                        if ((!names.IsMatch(call) && !guards.Contains(call)) || call.StartsWith("ExecuteUbergraph_")) continue;
                         log.WriteLine($"{name}\t{fn.Name}\t{n["StatementIndex"]}\t{call}\t{(target as JObject)?["ObjectPath"]}\t{t["Token"]}");
                     }
                 }

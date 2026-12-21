@@ -279,8 +279,9 @@ internal static class BattleTests
             function m:GetBattleEndState() return 1 end
             m.BattleEndScreenReference=object(505,"panel")
             function m.BattleEndScreenReference:IsVisible() return true end
+            local held=battle.results(m,true)
             local result=battle.results(m)
-            assert(result.screen=="result.1")
+            assert(result.screen=="result.1" and held.screen=="verdict.1" and held.outcome==result.outcome)
             battle.leave()
             assert(result.outcome==battle.outcome)
             """);
@@ -297,6 +298,17 @@ internal static class BattleTests
             """);
         check(campaign.DoString("return battle.outcome:sub(-2)==':2'").Boolean,
             "a defeat between polls is recorded from the accepted game state");
+        campaign.DoString("""
+            battle.enter()
+            local m=pc.AC_jRPG_BattleManager
+            battle.results(m)
+            event("StartBattleEndFlow",m)
+            function m:GetBattleEndState() return 0 end
+            assert(not battle.results(m))
+            battle.leave()
+            """);
+        check(campaign.DoString("return battle.outcome:sub(-2)~=':2'").Boolean,
+            "a reserve team clearing the end state cannot leave a stale defeat");
         var host=Named(true);
         var guest=Named(false);
         check(host.DoString("return battle.hint=='Hero  /  Sam (P3) chooses' and config.Character2Assignment==2").Boolean,

@@ -56,8 +56,14 @@ function Menu.read(folder)
                 defense={seat=tonumber(seat),delay=localSeat and 0 or tonumber(delay),
                     hosts=tonumber(hosts),total=tonumber(total),host=role=="host",lead=tonumber(delay)}
                 note=text
+                if text:sub(1,2)=="F " then
+                    if not ((page=="campaignhost" and role=="host") or (page=="campaignjoin" and role=="join"))
+                        or text:sub(3,3)~="R" then return nil end
+                    defense.freeze=true
+                    text=text:sub(3)
+                end
                 if text:sub(1,1)=="S" then
-                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWR].+)$")
+                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWRJ].+)$")
                     if not seed or #seed~=8 then return nil end
                     defense.seed=tonumber(seed,16)
                     text=tail
@@ -70,7 +76,7 @@ function Menu.read(folder)
                         defense.command={serial=tonumber(id),tick=tonumber(stamp),op=op}
                         text=rest
                     end
-                    if text:match("^[OCPLETU]") then
+                    if text:match("^[OCPLETUJ]") then
                         local host=page=="campaignhost" and role=="host"
                         if not host and (page~="campaignjoin" or role~="join") then return nil end
                         if text:match("^[OCL]") then
@@ -79,6 +85,11 @@ function Menu.read(folder)
                                 tonumber(load)==0 or tonumber(rev)==0 then return nil end
                             if host then defense.reload,defense.approved=tonumber(load),tonumber(rev)
                             else defense.toggle={open=action=="O",load=tonumber(load),revision=tonumber(rev)} end
+                            text=rest
+                        elseif text:sub(1,1)=="J" then
+                            local load,serial,stamp,rest=text:match("^J([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*) (W.+)$")
+                            if host or not load or #load>10 or #serial>10 or #stamp>10 then return nil end
+                            defense.interact={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp)}
                             text=rest
                         elseif text:sub(1,1)=="P" then
                             local load,rest=text:match("^P(%d+) (W.+)$")
@@ -134,7 +145,7 @@ function Menu.read(folder)
                     defense.slots,defense.names,defense.room=slots,names,room
                     note=status
                 end
-                if defense.seed and not defense.slots then return nil end
+                if (defense.seed or defense.freeze) and not defense.slots then return nil end
             end
             active={time=tonumber(time),id=id,ack=tonumber(ack),page=page,role=role,note=note,folder=folder,defense=defense}
         end

@@ -340,11 +340,11 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
 
             if (campaign != null)
             {
-                if (readyForScript && (local.State?.Script!=null || remote?.State?.Script!=null || transitions.Failed))
+                if (readyForScript && (local.State?.Script!=null || remote?.State?.Script!=null || transitions.Pending))
                 {
                     // Existing local entry adapters can finish preparing their
                     // matching key. Never permit pads, repairs or a reload here.
-                    var order=transitions.Step(host,local.State?.Script,remote?.State?.Script,now);
+                    var order=transitions.Step(host,local.State!,remote!.State!,now);
                     synchronized = sampling = repairing = false;
                     input = default;
                     signal = null;

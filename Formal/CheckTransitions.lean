@@ -38,20 +38,57 @@ private def exampleTrace (steps : List (Bool × String)) : Bool :=
 #guard !exampleTrace [(true,"p"),(false,"p"),(false,"d"),(true,"c"),(true,"v"),(false,"v")]
 #guard !exampleTrace [(true,"p"),(false,"p"),(true,"c"),(false,"d"),(true,"v")]
 
+-- Stronger completion criterion for the isolated first-trial fixture.
+-- A verified prefix can still end in a stuck dialogue or mismatched world.
+private def tower := "Level_Side_CleasTower@1"
+
+private def victoryRoute (turn : String) : List String :=
+  [s!"map.{tower}.arrive",s!"tower.{tower}.1.0.25",s!"battle.{tower}.1",
+    s!"verdict.{tower}.1.{turn}.1",s!"rewards.{tower}.1",s!"result.{tower}.1.1",
+    s!"towerexit.{tower}.1.0.25.1"]
+
+private def returned (keys : List String) (host guest : List String) : Bool :=
+  match host with
+  | [world,"W",_,"last","turn",turn,"hits",count] =>
+    world == tower && host == guest && turn.toNat?.isSome && count.toNat?.isSome &&
+      keys == victoryRoute turn
+  | _ => false
+
+private def exampleWorld := [tower,"W","Hero","last","turn","8","hits","14"]
+#guard returned (victoryRoute "8") exampleWorld exampleWorld
+#guard !returned ((victoryRoute "8").take 6) exampleWorld exampleWorld
+#guard !returned (victoryRoute "8") exampleWorld [tower,"M","conflict"]
+#guard !returned (victoryRoute "7") exampleWorld exampleWorld
+
 def main (args : List String) : IO Unit := do
-  let [path] := args | throw (IO.userError "Supply a private DualRuns session log")
+  let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
+  unless flags == [] || flags == ["--tower-victory"] do throw (IO.userError "Unknown option")
   let mut head : Head := {}
+  let mut keys := []
+  let mut host := []
+  let mut guest := []
   for line in (← IO.FS.readFile path).splitOn "\n" do
-    let _ :: who :: fields := (line.replace "\r" "").splitOn " " | continue
+    let words := (line.replace "\r" "").splitOn " "
+    if !flags.isEmpty && (words.contains "conflict" || words.contains "scriptError") then
+      throw (IO.userError "Campaign conflict during trial")
+    let _ :: who :: fields := words | continue
     if who != "Host" && who != "Guest" then continue
-    let "script" :: rest := fields.dropWhile (· != "script") | continue
+    let "script" :: rest := fields.dropWhile (· != "script") | do
+      if head.complete && head.serial == 7 then
+        if who == "Host" then host := fields else guest := fields
+      continue
     let [n,p,k] := rest | throw (IO.userError "Truncated script observation")
     let some serial := n.toNat? | throw (IO.userError "Bad serial")
     match observeHead head (who == "Host") serial k p with
     | .error msg => throw (IO.userError msg)
     | .ok next =>
       if next.complete && (!head.complete || head.serial != serial) then
+        keys := k :: keys
         IO.println s!"Confirmed {serial} {k}"
       head := next
   unless head.complete do throw (IO.userError s!"Incomplete event {head.serial} {head.key}")
+  if !flags.isEmpty then
+    unless returned keys.reverse host guest do
+      throw (IO.userError "Missing first trial victory or matching return to exploration")
+    IO.println "Both bridges returned to exploration after the first trial."
   IO.println s!"Consecutive events verified by both bridges {head.serial}"

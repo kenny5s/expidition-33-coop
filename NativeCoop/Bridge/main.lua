@@ -175,7 +175,7 @@ local function capture()
         pcall(Trace.world,controller)
     end
     if not armed then return nil, "standby " .. label end
-    if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) then
+    if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) and not Tx.holding() and not Tx.turnHeld() then
         return {mode="M", map=map, reason="pause"}
     end
     if name(controller:GetClass()) ~= "BP_jRPG_Controller_World_C" then
@@ -187,7 +187,7 @@ local function capture()
         manager = controller.AC_jRPG_BattleManager
         if not valid(manager) then return nil, "waiting for battle manager" end
         if Campaign.active() then
-            local result=Battle.results(manager)
+            local result=Battle.results(manager,Tx.reportingVictory())
             if result then result.map=map return result end
         end
         return battle(world, map)
@@ -251,12 +251,21 @@ local function update()
         return
     end
     local settings=armed and launcher and launcher.defense
-    local entryHint
+    local entryHint,entryWaiting
     if Campaign.active() then
         Entry=Entry or require("encounter")
         local accepted
         Tx.begin(controller,frame,guest,tick)
-        accepted,entryHint=Entry.step(controller,frame,settings,guest,tick,Tx)
+        if settings and settings.freeze or Tx.failed() or Battle.failed() then
+            Battle.release()
+            Entry.freeze(controller)
+            Tx.freeze()
+            Battle.hint="Campaign stopped. Restart from the host checkpoint."
+            lastApplied=tick
+            publish(mapKey().." M conflict")
+            return
+        end
+        accepted,entryHint,entryWaiting=Entry.step(controller,frame,settings,guest,tick,Tx)
         if not accepted then
             Battle.release()
             lastApplied=tick
@@ -295,6 +304,7 @@ local function update()
     if frame.trial then frame.combat.header=frame.combat.header..frame.trial end
     local packet=Sync.packet(frame)
     if Campaign.active() and not loading then
+        Tx.turn(frame,entryWaiting,tick)
         Tx.step(settings,tick)
         packet=packet..Tx.wire(tick)
     end

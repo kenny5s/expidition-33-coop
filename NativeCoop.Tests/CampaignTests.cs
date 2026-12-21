@@ -386,9 +386,10 @@ internal static class CampaignTests
         hd.Player!.Scene=gd.Player!.Scene=world;
         await SpinUntil(()=>gd.Player.Update?.Text==world.Text);
         State Head(int revision,char phase)=>State.Parse(world.Text.Replace("+30",$"+{revision}")+
-            $"|1:{phase}:{revision}:zone.Level_Side_CleasTower@1.North");
+            $"|1:{phase}:{revision}:interact.Level_Side_CleasTower@1.Trigger_C.North");
         hd.Player.Scene=Head(31,'p');
-        await SpinUntil(()=>g.Status?.Phase=="script" && h.Status?.Phase=="script");
+        await SpinUntil(()=>g.Status?.Phase=="script" && h.Status?.Phase=="script" &&
+            g.WindupSettings.StartsWith("J1.1.30 "));
         check(gd.Player.Output==default && hd.Player.Output==default && gd.Player.Update==null &&
             !h.WindupSettings.StartsWith('X'),"pending script stops navigation, repairs and unilateral dispatch");
         gd.Player.Scene=Head(32,'p');
@@ -487,9 +488,31 @@ internal static class CampaignTests
         hd.Player.Scene=State.Parse(world.Text.Replace("+30","!1:1:- +119"));
         await SpinUntil(()=>g.Status?.Phase=="outcome" && h.Status?.Phase=="outcome");
         check(gd.Player.Output==default && gd.Player.Update==null,"unknown host result keeps the guest held");
+        State Victory(int stamp,char phase,string panel="verdict.1") => State.Parse(
+            $"{world.MapKey} V {stamp} {panel} !1:1:-:1|5:{phase}:{stamp}:verdict.{world.MapKey}.1.1.1");
+        // The host samples the inbound battle until admission. Advance
+        // beyond its final revision even when the simulated link is slow.
+        int win=hostRevision+100;
+        hd.Player.Scene=Victory(win,'p');
+        await SpinUntil(()=>g.Status?.Phase=="script" && h.Status?.Phase=="script");
+        check(!h.WindupSettings.StartsWith('X') && gd.Player.Output==default,
+            "the guest's returned world cannot stand in for a held victory");
+        gd.Player.Scene=Victory(win,'p');
+        await SpinUntil(()=>h.WindupSettings.StartsWith($"X5.{win}.c "));
+        hd.Player.Scene=Victory(win+1,'c',"result.1");
+        await SpinUntil(()=>g.WindupSettings.StartsWith($"X5.{win}.d "));
+        gd.Player.Scene=Victory(win+1,'d');
+        await SpinUntil(()=>h.WindupSettings.StartsWith($"X5.{win+1}.v "));
+        hd.Player.Scene=Victory(win+2,'v',"result.1");
+        await SpinUntil(()=>g.WindupSettings.StartsWith($"X5.{win+1}.v "));
+        gd.Player.Scene=Victory(win+2,'v',"result.1");
+        await SpinUntil(()=>h.WindupSettings.StartsWith($"X5.{win+2}.r "));
+        returned=State.Parse(world.Text.Replace("+30",$"!1:1:-:1 +{win+3}"));
         hd.Player.Scene=returned;
-        await SpinUntil(()=>h.WindupSettings.StartsWith("L1.118 ") && gd.Player.Output==pad && hd.Player.Output==default);
-        check(g.WindupSettings.StartsWith("U118 "),"shared exploration replaces turn approval and allows host reload");
+        await SpinUntil(()=>g.WindupSettings.StartsWith($"X5.{win+2}.r "));
+        gd.Player.Scene=returned;
+        await SpinUntil(()=>h.WindupSettings.StartsWith($"L1.{win+3} ") && gd.Player.Output==pad && hd.Player.Output==default);
+        check(g.WindupSettings.StartsWith($"U{win+3} "),"shared exploration after victory replaces turn approval and allows host reload");
         gd.Player.Scene=State.Parse("Forest@2 W Hero 0 0 0 0 0 0 0 0 +125");
         await SpinUntil(()=>g.Status?.Phase=="transition" && h.Status?.Phase=="transition");
         check(gd.Player.Output==default && gd.Player.Update==null && !g.WindupSettings.StartsWith('U'),
@@ -502,6 +525,11 @@ internal static class CampaignTests
         await Confirm();
         check(CampaignFiles.Read(Path.Combine(guest.UserDir,"Saved","SaveGames",account),0).Encode()
             .SequenceEqual(Sample(29).Encode()), "integrated lobby reloads changed host save with no guest action");
+        hd.Player.Scene=State.Parse("Zone@2 V 135 verdict.1 !1:8:041:1|6:p:135:verdict.Zone@2.1.8.1");
+        gd.Player.Scene=State.Parse("Zone@2 V 135 verdict.1 !1:8:040:1|6:p:135:verdict.Zone@2.1.8.1");
+        await SpinUntil(()=>g.Status?.Phase=="conflict" && h.Status?.Phase=="conflict");
+        check(h.BridgeSettings=="F " && g.BridgeSettings=="F " && hd.Player.Output==default && gd.Player.Output==default,
+            "a contradictory campaign verdict sends both bridges a terminal stop instead of silently withdrawing the seed");
     }
 
     sealed class AsyncServer : IAsyncDisposable

@@ -178,6 +178,21 @@ internal static class LeanDecisions
                 case ("Z", 5):
                     Expect(script.Call(tx.Get("current"),N(1),N(2),N(3)).Boolean,4);
                     break;
+                case ("VR", 7):
+                    Expect(script.Call(tx.Get("canRelease"),N(1),N(2),B(3),B(4),B(5)).Boolean,6);
+                    break;
+                case ("J", 8):
+                    Expect(script.Call(tx.Get("canPrepare"),B(1),B(2),N(3),2,1,N(4),N(5),N(6),10).Boolean,7);
+                    break;
+                case ("VA", 7):
+                    static State Verdict(bool held,int fault)
+                    {
+                        string map=fault==1?"A@2":"A@1";
+                        string panel=fault==5?"result.2":held?"verdict.1":"result.1";
+                        return State.Parse($"{map} V 5 {panel} !{(fault==2?2:1)}:{(fault==3?5:4)}:{(fault==4?"AF0":"AF1")}:{(fault==5?2:1)}");
+                    }
+                    Expect(Transitions.AgreedVictory(B(1),p[5],Verdict(B(2),0),Verdict(B(3),N(4))),6);
+                    break;
                 case ("T", 5):
                     var combat = new CombatInput();
                     var press = new PadState(0x100, 0, 0, 0, 0, 0, 0);
@@ -196,13 +211,15 @@ internal static class LeanDecisions
         }
         if (!end || counts.GetValueOrDefault("G") != 360 || counts.GetValueOrDefault("H") != 98 || counts.GetValueOrDefault("W") != 576 || counts.GetValueOrDefault("Y") != 48 || counts.GetValueOrDefault("L") != 192 ||
             counts.GetValueOrDefault("X") != 50 || counts.GetValueOrDefault("Z") != 160 ||
+            counts.GetValueOrDefault("VA") != 96 || counts.GetValueOrDefault("VR") != 96 ||
+            counts.GetValueOrDefault("J") != 360 ||
             counts.GetValueOrDefault("U") != 1200 || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
             counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
             counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
             throw new InvalidDataException("Incomplete Lean decision set");
         Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
-            $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["U"]} control grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
+            $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["J"]} zone checks, {counts["VA"]+counts["VR"]} victory checks, {counts["U"]} control grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
             $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes, {counts["W"]} windup pairs, {counts["H"]} damage pairs, {counts["G"]} shared rolls).");
     }
 }

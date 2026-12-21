@@ -16,8 +16,8 @@ internal sealed record Transition(int Serial, char Phase, int Tick, string Key)
             phase is not ('p' or 'c' or 'd' or 'v' or 'x') ||
             key.Length is <3 or >384 || !key.Contains('.') || key.EndsWith('.') ||
             key.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-' or '@')) ||
-            key.Split('.')[0] is not ("zone" or "portal" or "exit" or "menu" or "tower" or "enemy" or
-                "battle" or "result" or "travel" or "cinema" or "action" or "dialogue" or "screen" or "map" or "fault"))
+            key.Split('.')[0] is not ("zone" or "interact" or "towerexit" or "portal" or "exit" or "menu" or "tower" or "enemy" or
+                "battle" or "verdict" or "rewards" or "result" or "travel" or "cinema" or "action" or "dialogue" or "screen" or "map" or "fault"))
             throw new InvalidDataException("Invalid scripted transition");
         int serial=Natural(id), tick=Natural(stamp);
         if (serial==0 || tick==0) throw new InvalidDataException("Missing transition identity");
@@ -34,6 +34,7 @@ internal sealed class Transitions
     Transition? here,peer;
     long since;
     public bool Failed { get; private set; }
+    public bool Pending => Failed || here is {Phase:not 'v'} || peer is {Phase:not 'v'};
 
     // A diverged screen alone must not open a guest interaction. Bind
     // preparation to the host queue head as well as the observed state.
@@ -78,9 +79,34 @@ internal sealed class Transitions
             prior.Phase is 'c' or 'd' && next.Phase=='v');
     }
 
-    public string? Step(bool host, Transition? local, Transition? remote, long now)
+    internal static bool AgreedVictory(bool host,string key,State local,State remote) =>
+        local.Screen=="verdict.1" && (!host || remote.Screen=="verdict.1") &&
+        local.Outcome is {Result:1} evidence && evidence==remote.Outcome &&
+        local.MapKey==remote.MapKey && key==$"verdict.{local.MapKey}.{evidence.Encounter}.{evidence.LastTurn}.1";
+
+    public string? Step(bool host,State local,State remote,long now)
+    {
+        // A load marker carries no retirement evidence. An active game
+        // dropping an unverified head is a discontinuity, even on both PCs.
+        if (local is {Paused:true,Script:null} || remote is {Paused:true,Script:null}) return null;
+        var order=Advance(host,local.Script,remote.Script,now,local,remote);
+        if (!host && !Failed && local.Script==null && remote.Script is {Phase:'p'} head && now-since<=250)
+        {
+            bool zone=head.Key.StartsWith($"interact.{local.MapKey}.",StringComparison.Ordinal) &&
+                local.CanPrepareInteraction(remote);
+            bool returning=local.Screen=="dialogue.towerreturn" && remote.Position!=null &&
+                local.MapKey==remote.MapKey && local.Outcome is {Result:>0} last && remote.Outcome==last &&
+                head.Key.StartsWith($"towerexit.{local.MapKey}.{last.Encounter}.",StringComparison.Ordinal);
+            if (zone || returning) return $"J{local.LoadNumber}.{head.Serial}.{local.Sample} ";
+        }
+        return order;
+    }
+
+    internal string? Advance(bool host, Transition? local, Transition? remote, long now,
+        State? sample=null,State? other=null)
     {
         if (Failed) return null;
+        if (here is {Phase:not 'v'} && local==null || peer is {Phase:not 'v'} && remote==null) Failed=true;
         if (!Ordered(here,local,host) || !Ordered(peer,remote,!host)) Failed=true;
         here=local ?? here;
         if (remote!=null && remote!=peer) (peer,since)=(remote,now);
@@ -100,6 +126,26 @@ internal sealed class Transitions
         }
         if (local.Key!=remote.Key) { Failed=true; return null; }
         char next=Decide(host,local.Phase,remote.Phase);
+        if (next is 'c' or 'd' && local.Key.StartsWith("towerexit.",StringComparison.Ordinal) &&
+            (sample?.Outcome is not {Result:>0} final || final!=other?.Outcome ||
+             sample.MapKey!=other.MapKey || (host?sample:other).Position==null ||
+             !local.Key.StartsWith($"towerexit.{sample.MapKey}.{final.Encounter}.",StringComparison.Ordinal) ||
+             !local.Key.EndsWith($".{final.Result}",StringComparison.Ordinal)))
+        {
+            Failed=true;
+            return null;
+        }
+        if (next is 'c' or 'd' && local.Key.StartsWith("verdict.",StringComparison.Ordinal))
+        {
+            // After c the host can be between the camera and the results
+            // screen. Only the host's actual final receipt unlocks the guest.
+            if (!host && other?.Outcome==null) return null;
+            if (sample==null || other==null || !AgreedVictory(host,local.Key,sample,other))
+            {
+                Failed=true;
+                return null;
+            }
+        }
         return next=='-' ? null : $"X{local.Serial}.{local.Tick}.{next} ";
     }
 }

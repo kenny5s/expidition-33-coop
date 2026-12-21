@@ -66,12 +66,12 @@ internal sealed record State(string Text, string Context, double[]? Position)
         {
             bool inventory=screen.Split('.') is ["inventory",var page] &&
                 byte.TryParse(page,NumberStyles.None,CultureInfo.InvariantCulture,out var p) && p.ToString()==page;
-            if (!inventory && screen is not ("savepoint" or "result.1" or "result.2" or "result.3") &&
+            if (!inventory && screen is not ("savepoint" or "verdict.1" or "result.1" or "result.2" or "result.3") &&
                 screen.Split('.') is not ["cinema" or "dialogue",_] ||
                 !Name(screen) || screen.EndsWith('.') || screen.EndsWith(".None",StringComparison.Ordinal))
                 throw new InvalidDataException("Invalid campaign screen");
             var outcome=result=="-" ? null : BattleOutcome.Parse(result);
-            if (screen.StartsWith("result.") && (outcome==null || outcome.Result!=screen[^1]-'0'))
+            if ((screen.StartsWith("result.") || screen=="verdict.1") && (outcome==null || outcome.Result!=screen[^1]-'0'))
                 throw new InvalidDataException("Missing battle result");
             return new(text,$"{f[0]} V {screen}",null) { Screen=screen, Sample=Revision(sample), Outcome=outcome };
         }
@@ -151,9 +151,12 @@ internal sealed record State(string Text, string Context, double[]? Position)
         return new(text, context.ToString(), null) { Action = new(a[0], a[1], a[2], effect), Battle = battle, Vitals = vitals?.ToString() };
     }
 
+    internal bool CanPrepareInteraction(State host) =>
+        Script==null && Position!=null && Sample>0 && Matches(host with {Script=null});
+
     public bool Matches(State? other)
     {
-        if (Script!=null || other?.Script!=null || Paused || Context != other?.Context || Action != other.Action || Action?.Phase == "wait" ||
+        if (Script!=null || other?.Script!=null || Screen=="verdict.1" || Paused || Context != other?.Context || Action != other.Action || Action?.Phase == "wait" ||
             Outcome != other.Outcome) return false;
         if (Battle != null || other.Battle != null)
             return Battle != null && other.Battle != null && Battle.Aligned(other.Battle);

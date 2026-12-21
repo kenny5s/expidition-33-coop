@@ -757,7 +757,8 @@ end
 local resultManager,resultBound
 local function readResult(mgr)
     local value=mgr:GetBattleEndState()
-    if value==1 or value==2 or value==3 then result=value end
+    if value==1 or value==2 or value==3 then result=value
+    elseif value==0 then result=nil end
 end
 
 -- Read the accepted enum after StartBattleEndFlow. The requested value
@@ -771,13 +772,19 @@ local function ended(context)
     if not ok then failed=true end
 end
 
-function Battle.results(mgr)
+function Battle.results(mgr,reportingVictory)
     if not inside or not valid(mgr) or hold then return end
     resultManager=mgr:GetAddress()
     if not resultBound then resultBound=require("combat_trace").watchResult(ended) end
-    if not mgr:IsBattleEnding() then return end
+    if not reportingVictory and not mgr:IsBattleEnding() then
+        if result==2 then readResult(mgr) end
+        return
+    end
     readResult(mgr)
     if not result then return end
+    if reportingVictory and result==1 then
+        return {mode="V",screen="verdict.1",outcome=outcome()}
+    end
     if valid(mgr.BattleEndScreenReference) and mgr.BattleEndScreenReference:IsVisible() then
         return {mode="V",screen="result."..result,outcome=outcome()}
     end

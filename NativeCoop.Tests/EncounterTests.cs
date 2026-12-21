@@ -195,6 +195,22 @@ internal static class EncounterTests
             catch(ScriptRuntimeException e) { throw new Exception(title+": "+e.DecoratedMessage,e); }
         }
         Lua("""
+            lobby="1000 "..string.rep("b",32).." 0 campaignjoin join D1.1.2.0 S00000001 J1.3.7 W0.0.0 R121/Party/Ken/Sam|Waiting\n"
+            local j=menu.read("").defense.interact
+            assert(j.load==1 and j.serial==3 and j.tick==7)
+            lobby=lobby:gsub("campaignjoin join","campaignhost host")
+            return menu.read("")==nil
+            ""","only a campaign guest can receive a zone preparation ticket");
+        Lua("""
+            lobby="1000 "..string.rep("b",32).." 0 campaignjoin join D1.1.2.0 F R121/Party/Ken/Sam|Stopped\n"
+            local settings=menu.read("").defense
+            assert(settings.freeze and not settings.seed and not settings.approved)
+            encounter.freeze(pc) assert(pc.BP_InputManager.Blocked)
+            encounter.reset() assert(not pc.BP_InputManager.Blocked)
+            lobby=lobby:gsub("campaignjoin join","paired join")
+            return menu.read("")==nil
+            ""","terminal conflict explicitly blocks physical controls only for a private campaign");
+        Lua("""
             assert(step(1,w,{},false))
             npc:OnInteractionRequested(pawn,false)
             d:OnNextClicked()
@@ -273,6 +289,41 @@ internal static class EncounterTests
             return clicks==1 and selected==24 and gate.wire(9):find("|2:d:9:",1,true)~=nil
             ""","campaign painting only dispatches once the local serial receives the host commit");
         Lua("""
+            gate={pending=function() return false end, observe=function() end,
+                request=function(kind,key,apply) if kind=="tower" then apply() else exit=apply name=kind.."."..key end end,
+                exitOffered=function(token) return token~=nil end}
+            assert(step(1,w,offer(101)) and step(2,w,offer(102)) and step(3,w,offer(103)) and step(4,b))
+            assert(clicks==1 and opened==1)
+            w.outcome="!1:8:AF1:1"
+            d.IsWaitingForDialogInput=true
+            function d:OnNextClicked() advanced=advanced+1 self.ActiveDialogue=nil end
+            assert(step(5,w) and w.screen=="dialogue.towerreturn" and not exit and not box.enabled)
+            local function returned() return {mode="W",map=w.map,outcome=w.outcome} end
+            assert(step(6,returned(),{interact={}}) and name=="towerexit.1.24.33.1" and advanced==1)
+            exit()
+            assert(step(7,returned()) and box.enabled and clicks==1 and opened==1 and advanced==2)
+            npc:OnInteractionRequested(pawn,false)
+            return not step(8,returned())
+            ""","the original painting may finish one line after a confirmed battle without admitting a new trial");
+        Lua("""
+            gate={pending=function() return false end,observe=function() end,
+                request=function(kind,key,apply) if kind=="tower" then apply() end end}
+            step(1,w,offer(101)) step(2,w,offer(102)) step(3,w,offer(103)) step(4,b)
+            w.outcome="!1:8:AF1:1"
+            box.CurrentChoiceWidgets={object(91,"row")}
+            return not step(5,w) and clicks==1
+            ""","a trial selection is never treated as an end-of-battle line");
+        Lua("""
+            gate={pending=function() return false end,observe=function() end,
+                request=function(kind,key,apply) assert(not apply) exit=kind.."."..key end}
+            step(1,w,{},false) npc:OnInteractionRequested(pawn,false) d:OnNextClicked()
+            step(2,w,{},false) box:OnChoiceClicked(box.CurrentChoiceWidgets[1]) step(3,b,{},false)
+            w.mode="W" w.outcome="!1:8:AF1:1"
+            assert(step(4,w,{},false) and w.mode=="M" and not exit)
+            d.ActiveDialogue=nil w.mode="W"
+            return step(5,w,{},false) and exit=="towerexit.1.0.33.1"
+            ""","the host can finish the native line before proposing exploration");
+        Lua("""
             unlocked=25
             step(1,w,offer(101)) step(2,w,offer(102))
             return not step(3,w,offer(103)) and clicks==0
@@ -306,6 +357,39 @@ internal static class EncounterTests
             step(69,b) encounter.reset()
             return m.Blocked
             ""","guest choice permission expires, cannot cross turns or release a preexisting block");
+        Lua("""
+            local api=require("UEHelpers")
+            local statics=api.GetGameplayStatics()
+            function statics:SetGamePaused(level,on) assert(level==world) paused=on end
+            function require(k) assert(k=="UEHelpers") return {GetGameplayStatics=function() return statics end} end
+            function StaticFindObject() return nil end
+            gate=transitions
+            gate.begin(pc,w,true,1)
+            function drive(t,grant)
+                b.combat.cue=":t1:-"
+                local ok,_,waiting=step(t,b,{approved=grant})
+                assert(ok)
+                gate.turn(b,waiting,t)
+                return gate.wire(t)
+            end
+            function order(s,t,op)
+                gate.step({command={serial=s,tick=t,op=op}},t+1)
+            end
+            drive(2,1)
+            assert(paused and pc.BP_InputManager.Blocked)
+            for id=1,2 do
+                local t=id*4
+                drive(t,t-1) order(id,t,"d") order(id,t+1,"v") order(id,t+2,"r")
+            end
+            drive(12,11)
+            assert(paused and not gate.pending() and not gate.failed())
+            drive(13,12)
+            assert(not paused and not pc.BP_InputManager.Blocked)
+            b.round=2
+            drive(14,12) assert(paused and pc.BP_InputManager.Blocked)
+            drive(15,14)
+            return not paused and not gate.failed() and not pc.BP_InputManager.Blocked
+            ""","turn pause spans map and battle verification and needs an advancing grant for each choice");
         Lua("""
             forest()
             assert(step(1,w,{},false))

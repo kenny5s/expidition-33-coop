@@ -97,4 +97,22 @@ theorem reaction_requires_assignment (s : Option Lease) (r seat : Nat) (seats : 
     routes s r seat (.reaction seats) = true ↔ seat ∈ seats := by
   simp [routes]
 
+/-- At the first sampled choice, a local pause can be released only
+for the same turn, after the relay and the local mailbox both agree.
+This is separate from relaying input on an already admitted turn. -/
+def releaseTurn (h g held : View) (prior : Option Lease) (revision echoed : Nat)
+    (pending paused : Bool) (first now stamp : Nat) : Bool :=
+  authorize (offer h g revision prior) echoed &&
+    decide (g = held ∧ pending = false ∧ paused = true ∧ 0 < first ∧ first ≤ stamp ∧
+      stamp < now ∧ now ≤ stamp + 6 ∧ now ≤ first + 600)
+
+theorem first_turn_release (h g held : View) (prior : Option Lease) (rev echo : Nat)
+    (pending paused : Bool) (first now stamp : Nat)
+    (ok : releaseTurn h g held prior rev echo pending paused first now stamp = true) :
+    h = held ∧ g = held ∧ pending = false ∧ paused = true ∧ first ≤ stamp ∧
+      stamp < now ∧ now ≤ stamp + 6 ∧ now ≤ first + 600 := by
+  simp only [releaseTurn, Bool.and_eq_true, decide_eq_true_eq] at ok
+  obtain ⟨auth,eq,empty,ours,_,age⟩ := ok
+  exact ⟨(requires_host h g rev echo prior auth).trans eq,eq,empty,ours,age⟩
+
 end Coop.SharedControl

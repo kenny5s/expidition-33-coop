@@ -42,6 +42,10 @@ local function restore(r)
     if valid(r.panel) and not r.panel:GetIsEnabled() then r.panel:SetIsEnabled(true) end
 end
 
+function Entry.freeze(pc)
+    if valid(pc) then lock(pc,true) end
+end
+
 function Entry.reset()
     local old=run
     run,control=nil,nil
@@ -70,6 +74,7 @@ end
 local function observe(r,context,choice)
     local d=context:get()
     if d:GetAddress()~=r.component or not valid(d.ActiveDialogue) or class(d.ActiveDialogue)~=dialogue then return end
+    assert(not r.returning,"choice during trial exit")
     local index=choice:get()
     assert(type(index)=="number" and index%1==0 and index>=0 and r.count and index<=r.count)
     if r.guest then assert(r.sent and r.sent.pick==index and r.sent.count==r.count) end
@@ -77,6 +82,7 @@ local function observe(r,context,choice)
         r.count,r.choice=nil,nil -- Leave
     else
         r.choice=index
+        r.dialogue=d.ActiveDialogue:GetAddress()
         log("confirmed row "..index.." of "..r.count)
     end
 end
@@ -148,23 +154,77 @@ local function request(r,kind,detail,apply)
     if r.tx then r.tx.request(kind,detail,apply) else apply() end
 end
 
+-- The same dialogue object survives ActionStartBattle. On return it
+-- displays the outcome line and then ends. This is never another choice.
+local function finishTrial(r,d,frame,settings,tick)
+    local last=r.returning
+    assert(last.outcome==frame.outcome and d:GetAddress()==last.component,"tower return changed")
+    local active=d.ActiveDialogue
+    if not valid(active) then
+        if d:HasActiveDialogue() then
+            frame.mode,frame.reason="M","painting"
+            return true
+        end
+        if not last.queued then request(r,"towerexit",last.key) end
+        r.returning=nil
+        if valid(r.panel) then r.panel:SetIsEnabled(true) end
+        r.panel=nil
+        log("returned from trial "..last.key)
+        return true
+    end
+    assert(class(active)==dialogue and active:GetAddress()==last.dialogue,"unexpected return dialogue")
+    if not r.guest then
+        frame.mode,frame.reason="M","painting"
+        return true,"Finish the tower dialogue"
+    end
+    frame.mode,frame.screen="V","dialogue.towerreturn"
+    if not valid(d.DialogueUI) or not valid(d.DialogueUI.WBP_DialogueContainer) then return true end
+    local box=d.DialogueUI.WBP_DialogueContainer
+    assert(#box.CurrentChoiceWidgets==0,"unexpected trial list on return")
+    if box:GetIsEnabled() then box:SetIsEnabled(false) r.panel=box end
+    if not last.queued and yes(d.IsWaitingForDialogInput) and r.tx and
+        r.tx.exitOffered(settings and settings.interact,tick) then
+        last.queued=true
+        request(r,"towerexit",last.key,function()
+            assert(run==r and not r.failed and r.returning==last and valid(d) and valid(d.ActiveDialogue)
+                and d.ActiveDialogue:GetAddress()==last.dialogue and class(d.ActiveDialogue)==dialogue
+                and valid(box) and valid(d.DialogueUI) and valid(d.DialogueUI.WBP_DialogueContainer)
+                and d.DialogueUI.WBP_DialogueContainer:GetAddress()==box:GetAddress()
+                and #box.CurrentChoiceWidgets==0 and yes(d.IsWaitingForDialogInput),"tower line changed")
+            d:OnNextClicked(box.WBP_GM_PromptGeneric_Confirm)
+            log("finished guest trial dialogue")
+        end)
+    end
+    return true,"Waiting for host to finish trial dialogue"
+end
+
 local function tower(r,pc,frame,settings,tick)
     if frame.mode=="B" then
         if r.sent or r.choice then
             assert(r.choice and r.count and (not r.guest or r.sent and r.sent.battle==frame.combat.encounter))
             frame.trial="^"..r.choice.."."..r.count
         end
-        r.inside=true
+        r.inside=frame.combat.encounter
         return true
     end
     if frame.mode~="W" then return true end
     if r.inside then
+        if r.choice and r.dialogue and r.tx then
+            local battle,ending=(frame.outcome or ""):match("^!(%d+):%d+:[0-9A-F%-]+:([123])$")
+            assert(tonumber(battle)==r.inside,"missing trial outcome")
+            r.returning={outcome=frame.outcome,component=r.component,dialogue=r.dialogue,
+                key=battle.."."..r.choice.."."..r.count.."."..ending}
+        end
         r.inside,r.sent,r.choice,r.count,r.opened,r.advanced=false,nil,nil,nil,nil,nil
-        if valid(r.panel) then r.panel:SetIsEnabled(true) end
-        r.panel=nil
+        r.dialogue=nil
+        if not r.returning then
+            if valid(r.panel) then r.panel:SetIsEnabled(true) end
+            r.panel=nil
+        end
     end
     local d=pc.BP_DialogueSystemComponent
     assert(valid(d))
+    if r.returning then return finishTrial(r,d,frame,settings,tick) end
     r.component=d:GetAddress()
     bind()
     if r.guest then findPainting(r,pc,tick) end
@@ -475,7 +535,7 @@ function Entry.step(pc,frame,settings,guest,tick,tx)
     lock(pc,pending or held or waiting and not following and (frame.mode~="W" or guest))
     cinematic(run,frame,waiting)
     if waiting and frame.mode=="B" then hint="Waiting for host turn agreement" end
-    return result,hint
+    return result,hint,waiting
 end
 
 return Entry

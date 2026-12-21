@@ -242,6 +242,31 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
     for now in [1,2,8,13,14,601,602,608] do
       for stamp in [0,1,2,6,7,8,13,600,601,607] do
         out.putStrLn s!"Z {start} {now} {stamp} {bit (Transitions.current start now stamp)}"
+  for result in [0:4] do
+    for pending in [0,1,3] do
+      for same in [true,false] do
+        for held in [true,false] do
+          for rolled in [true,false] do
+            let ok := Victory.canRelease result pending same held rolled
+            out.putStrLn s!"VR {result} {pending} {bit same} {bit held} {bit rolled} {bit ok}"
+  let win : Victory.Evidence := ⟨"A@1",1,4,"AF1",1⟩
+  let cases := [win, {win with world := "A@2"}, {win with encounter := 2},
+    {win with turn := 5}, {win with damage := "AF0"}, {win with result := 2}]
+  for host in [true,false] do
+    for held in [true,false] do
+      for peer in [true,false] do
+        for (other,i) in cases.zipIdx do
+          for k in [Victory.key win, "verdict.A@1.1.5.1"] do
+            let ok := Victory.agree host held peer k win other
+            out.putStrLn s!"VA {bit host} {bit held} {bit peer} {i} {k} {bit ok}"
+  for guest in [true,false] do
+    for idle in [true,false] do
+      for count in [0,1,2] do
+        for serial in [2,3,4] do
+          for load in [1,2] do
+            for ticket in [0,3,4,9,10] do
+              let ok := Transitions.Interaction.canPrepare guest idle count 2 1 serial load ticket 10
+              out.putStrLn s!"J {bit guest} {bit idle} {count} {serial} {load} {ticket} {bit ok}"
   out.putStrLn "END"
 
 def main (args : List String) : IO Unit := do

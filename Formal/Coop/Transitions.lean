@@ -179,4 +179,53 @@ theorem clean_run :
     [some true,some false,some true,some false].foldl advance (prepared,prepared) =
     (verified,verified) := by rfl
 
+namespace Interaction
+
+/-- The guest receives a local load, serial and sample. It can prepare
+only its own unique overlapping actor. No callable is transmitted. -/
+def canPrepare (guest idle : Bool) (count serial load proposed origin stamp now : Nat) : Bool :=
+  decide (guest = true ∧ idle = true ∧ count = 1 ∧ proposed = serial + 1 ∧ origin = load) &&
+    current stamp now stamp
+
+theorem unique_fresh (g i : Bool) (n s l p o t now : Nat)
+    (ok : canPrepare g i n s l p o t now = true) :
+    g = true ∧ i = true ∧ n = 1 ∧ p = s + 1 ∧ o = l ∧ 0 < t ∧ t < now ∧ now ≤ t + 6 := by
+  simp [canPrepare, current] at ok
+  exact ⟨ok.1.1,ok.1.2.1,ok.1.2.2.1,ok.1.2.2.2.1,ok.1.2.2.2.2,by omega,by omega,by omega⟩
+
+inductive Parent where
+  | register | execute
+
+inductive Effect where
+  | hold | prompt | action
+  deriving DecidableEq
+
+/-- Only a second, still eligible pass can use the engine predicate.
+The registration parent cannot consume an execution permission. -/
+def resume (parent : Parent) (eligible near host : Bool) (a : Report)
+    (serial first now ticket : Nat) (cmd : Command) : Effect :=
+  if eligible && near then
+    match parent with
+    | .register => .prompt
+    | .execute => if (deliver host a serial first now ticket cmd).2 = 1 then .action else .hold
+  else .hold
+
+theorem prompt_cannot_dispatch (e n h : Bool) (a : Report) (s f t u : Nat) (c : Command) :
+    resume .register e n h a s f t u c ≠ .action := by
+  cases e <;> cases n <;> simp [resume]
+
+theorem dispatch_requires_authority (p : Parent) (e n h : Bool) (a : Report)
+    (s f t u : Nat) (c : Command)
+    (ok : resume p e n h a s f t u c = .action) :
+    p = .execute ∧ e = true ∧ n = true ∧ a.phase = .prepared ∧
+      s = a.serial ∧ current f t u = true ∧ c = (if h then .commit else .apply) := by
+  cases p with
+  | register => exact False.elim (prompt_cannot_dispatch _ _ _ _ _ _ _ _ _ ok)
+  | execute =>
+    simp [resume, deliver] at ok
+    split at ok <;> simp_all
+    split at ok <;> simp_all
+    cases hp : a.phase <;> cases c <;> cases h <;> simp_all [consume]
+
+end Interaction
 end Coop.Transitions

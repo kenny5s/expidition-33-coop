@@ -2,6 +2,7 @@ import Coop.Campaign
 import Coop.Admission
 import Coop.SharedControl
 import Coop.Transitions
+import Coop.Victory
 import Coop.Relay
 import Coop.Rolls
 import Coop.Authority
