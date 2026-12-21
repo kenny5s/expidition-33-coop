@@ -7,3 +7,5 @@ obj
 JsonAsAsset
 /.local/
 /dist/
+*.e33trace
+combat-hooks.txt

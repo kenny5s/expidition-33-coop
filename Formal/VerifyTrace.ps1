@@ -1,0 +1,48 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$View,
+    [string]$Recording,
+    [switch]$ShowEvents,
+    [string]$LeanBin
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$viewPath = (Resolve-Path -LiteralPath $View).ProviderPath.TrimEnd('\')
+$meta = Get-Content -LiteralPath "$viewPath\NativeCoop.view.json" -Raw | ConvertFrom-Json
+if ($meta.kind -ne 'NativeCoop-Steam-1' -or $meta.view -ne $viewPath) { throw 'Expected an existing private Play view.' }
+$apps = Split-Path -Parent (Split-Path -Parent $meta.game)
+$build = Get-Content -LiteralPath "$apps\appmanifest_1903340.acf" -Raw
+if ($build -notmatch '"buildid"\s+"23765773"') { throw 'Steam build differs from the reviewed trace model.' }
+$dir = "$viewPath\Sandfall\Binaries\Win64\ue4ss\Mods\NativeCoop"
+if ($Recording) {
+    $file = Get-Item -LiteralPath $Recording
+} else {
+    $file = Get-ChildItem -LiteralPath $dir -Filter 'combat-*.e33trace' -File |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+}
+if (!$file -or $file.Extension -ne '.e33trace') { throw 'No recording found. Press F6 to start and again to finish.' }
+if ((Get-FileHash -LiteralPath "$dir\Scripts\combat_trace.lua").Hash -ne
+    (Get-FileHash -LiteralPath "$root\NativeCoop\Bridge\combat_trace.lua").Hash) {
+    throw 'Trace bridge differs from this checkout. Use the matching version.'
+}
+$previous = $env:PATH
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    if (!$LeanBin) {
+        $pin = (Get-Content -Raw -LiteralPath 'lean-toolchain').Trim().Split(':')[-1].TrimStart('v')
+        $portable = "$root\.local\lean-toolchain\lean-$pin-windows\bin"
+        if (Test-Path -LiteralPath "$portable\lake.exe") { $LeanBin = $portable }
+    }
+    if ($LeanBin) { $env:PATH = "$LeanBin;$previous" }
+    & lake build Coop.Combat.Live
+    if ($LASTEXITCODE) { throw 'Lean build failed' }
+    Write-Output "Checking $($file.Name)"
+    $flags = @()
+    if ($ShowEvents) { $flags += '--verbose' }
+    & lake env lean -DwarningAsError=true --run CheckTrace.lean $file.FullName @flags
+    $result = $LASTEXITCODE
+} finally {
+    $env:PATH = $previous
+    Pop-Location
+}
+exit $result

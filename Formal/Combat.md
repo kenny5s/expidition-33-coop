@@ -45,6 +45,8 @@ Counts describe this scan, which includes variants and test content. A linked as
 
 ### Passive order review
 
+Use [live combat tracing](Tracing.md) to compare the observed order of a real attack with the reviewed script paths. The offline suite also runs the Lua recorder in a simulated fight and checks the resulting trace in Lean.
+
 This review covers 148 IDs. Of these, 84 participate in Arena replay and 44 have a separate replay with observed callbacks. The categories below are disjoint.
 
 | IDs | What Lean checks | What still needs the host |

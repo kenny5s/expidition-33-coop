@@ -1,0 +1,48 @@
+# Check combat order in a live fight
+
+Use the Steam overlay from this checkout on build **23765773**. F6 works in singleplayer or co-op and does not arm sync. Both players need the same bridge for multiplayer. Each PC records locally, with no trace data in the game packets. Use a disposable private checkpoint because gameplay can autosave.
+
+## Capture
+
+1. Prepare a fresh [overlay](../NativeCoop/START-HERE.md). Keep the view outside the Steam installation. Use the same view in both commands below.
+2. For individual passive returns, run [the atlas scan](../Tools/CombatAtlas/README.md) and generate the optional hook list from the repository root. Without the list you can still check the phases of each hit.
+
+   ```powershell
+   $View = 'C:\path\to\Play'
+   python -I -X utf8 .\Formal\TraceHooks.py $View
+   ```
+
+3. Launch the private view. Enter battle and wait for a turn where no attack is running. Press **F6 once** with the game focused. Look for `[NativeCoop] trace recording` in the private `Sandfall\Binaries\Win64\ue4ss\UE4SS.log`. The tracer waits for all 12 required hooks. If the log says it is waiting, check again after the first attack.
+4. Play a full attack. A multi-hit sequence, a shield break or a passive-triggered secondary hit is particularly useful. Wait for the next quiet turn, including delayed effects, and press **F6 again** before leaving the battle or changing maps.
+5. From the repository root with Lean installed, check the latest recording. Add `-ShowEvents` to print each record and `-Recording <path>` to select an older file.
+
+   ```powershell
+   pwsh -NoProfile -File .\Formal\VerifyTrace.ps1 -View $View
+   ```
+
+The private recordings are under `Play\Sandfall\Binaries\Win64\ue4ss\Mods\NativeCoop\combat-*.e33trace`. Keep them out of releases. Close the game normally before unmounting. Remove `combat-hooks.txt` with the game closed to disable passive probes on the next run. No hooks are requested before F6. Once bound, callbacks remain dormant between recordings until game exit.
+
+## Read the result
+
+* **Exit 0** means at least one observed damage path matched. Check the counts. Zero passive returns gives no evidence about individual passive callbacks. Hits outside both modeled blocks are counted separately and supply no positive evidence.
+* **Exit 1** means a record or an ordering constraint was rejected. Inspect the first reported sequence number and damage ID. Capture again starting before the action. A partial recording or a missed hook can look like a script mismatch.
+* **Exit 2** means the recording is inconclusive, for example a truncated file, missing required hooks, no complete modeled hit or a still-open hit. A map change closes an active recording as inconclusive. The tracer stops on unreadable arguments, write failure, 50,000 events or a 2,048-line buffer overflow.
+
+The header pins the model version. The PowerShell wrapper also checks the current Steam manifest and installed tracer. A copied file alone cannot attest which build produced it. Each event has nine space-separated fields.
+
+```text
+sequence tick event damage source target reason critical passiveInstance
+```
+
+Sequence is the order of callback **returns**. Tick is a coarse polling counter, usually about 50 ms per tick. It cannot resolve timing windows. IDs are local to one recording. Zero means unavailable or inapplicable. The recorder writes no addresses, save contents, player names, invite codes or network details.
+
+## What Lean checks
+
+[Live.lean](Coop/Combat/Live.lean) projects [the raw script sites](Coop/Combat/PassiveOrder.lean) and [committed damage routes](Coop/Combat/Order.lean) onto the observable hooks. Nested hits can interleave because each damage object has its own pending record.
+
+* Raw callbacks finish in attacker, defender, active modifiers, final initialization and final callback order. The engine also applies modifiers outside this block. The verifier counts the one within it.
+* The committed path observes optional shield absorption, listener notification, target clamp, public damage and the death check. A returned damage object closes its own path.
+* `D.` and `R.` identify outgoing and incoming passive returns. The optional manifest covers 244 raw methods in 238 classes. Only loaded functions can bind. The checker enforces phase boundaries and uses [Listeners.step](Coop/Combat/Listeners.lean) to check necessary preceding modifier calls for Feint, Soul Eater and the no-AP attack damage weapon effect. A preceding modifier alone cannot establish its author or numeric amount.
+* HP, AP, buffs, shields, death, resurrection and defense callbacks without an unambiguous parent damage ID are chronological context. Their adjacency does not prove causality. The tracer does not infer the order of two callbacks within a phase, a native result, or full gameplay equivalence.
+
+[UE4SS RegisterHook](https://docs.ue4ss.com/dev/lua-api/global-functions/registerhook.html) exposes post callbacks for these Blueprint paths. An unobserved function might be unloaded, bypassed or missing from the hook surface. Treat a mismatch as a reason to investigate before changing the combat rules.

@@ -82,6 +82,13 @@ try {
     $dll = Join-Path $tests 'bin/Release/net10.0/NativeCoop.Tests.dll'
     & dotnet $dll --lean-decisions $vectors
     if ($LASTEXITCODE -ne 0) { throw 'Implementation disagrees with the model.' }
+    $fixture = Join-Path $PSScriptRoot '.lake/bridge.e33trace'
+    & dotnet $dll --trace-fixture $fixture
+    if ($LASTEXITCODE -ne 0) { throw 'Combat trace fixture failed.' }
+    & lake env lean -DwarningAsError=true --run CheckTrace.lean $fixture
+    if ($LASTEXITCODE -ne 0) { throw 'The Lean checker rejected the Lua combat trace.' }
+    & python -I -X utf8 TestTrace.py $fixture
+    if ($LASTEXITCODE -ne 0) { throw 'Combat trace mutation checks failed.' }
     if ($Atlas) {
         & dotnet $dll --shadow-atlas (Join-Path $PSScriptRoot '.lake/Mined.shadow.txt')
         if ($LASTEXITCODE -ne 0) { throw 'Shadow replay disagrees with the verified deadline plans.' }

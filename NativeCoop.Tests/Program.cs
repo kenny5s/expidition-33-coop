@@ -4,6 +4,12 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
+if (args is ["--trace-fixture", var traceFile])
+{
+    File.WriteAllText(traceFile, TraceTests.Capture());
+    return;
+}
+
 if (args is ["--shadow-demo"])
 {
     ShadowTests.Demo();
@@ -296,6 +302,7 @@ foreach (var role in new[] { "host", "join" })
     vm.Globals["campaign"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "campaign.lua")));
     vm.Globals["sync"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "sync.lua")));
     vm.Globals["battle"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "battle.lua")));
+    vm.Globals["combat_trace"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "combat_trace.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "main.lua")));
     vm.DoString("""
@@ -621,6 +628,7 @@ await using (var guestMenu = new Lobby(gd, build))
 await MultiPadTests.Run(Check);
 ShadowTests.Run(Check, Bad);
 await BattleTests.Run(Check, Bad);
+Check(TraceTests.Capture().Contains("D.BP_LU_Feint"), "read-only combat trace, nested hits, late hooks and loss detection");
 await CampaignTests.Run(Check);
 Console.WriteLine($"Passed {count} checks.");
 

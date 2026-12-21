@@ -40,13 +40,16 @@ structure Handler where
   pins : List (Guards × List Nat)
   deriving Lean.FromJson
 
+/-- Shared by static script replay and the per-object live trace check. -/
+def rawSites : List (Nat × String) :=
+  [(10828,"ProcessDealtRawDamages"),(10895,"ProcessReceivedRawDamages"),
+   (10954,"ApplyActiveModifiers"),(10990,"InitFinalDamages"),(11026,"ProcessFinalDamages")]
+
 /-- This portion of ReceiveDamageFromObject is straight-line. Check every
 statement in the interval so an inserted jump or call invalidates the order. -/
 def rawCalls (f : Flow.Script) : Bool := Id.run do
   let some i := f.body.findIdx? (·.pc == 10828) | return false
-  let calls := [(10828,"ProcessDealtRawDamages"),(10895,"ProcessReceivedRawDamages"),
-    (10954,"ApplyActiveModifiers"),(10990,"InitFinalDamages"),(11026,"ProcessFinalDamages")]
-  for (pc,label) in calls, j in [:calls.length] do
+  for (pc,label) in rawSites, j in [:rawSites.length] do
     let some s := f.body[i+j]? | return false
     if s.pc != pc || s.op != .Context || s.calls != #[label] then return false
   return true

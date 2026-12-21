@@ -1,0 +1,25 @@
+"""Exercise the same file reader used for live recordings with a Lua fixture."""
+from pathlib import Path
+import subprocess
+import sys
+
+
+def test(filename, text, code, message):
+    filename.write_text(text, encoding="ascii", newline="\n")
+    result = subprocess.run(["lake", "env", "lean", "--run", "CheckTrace.lean", str(filename)],
+                            capture_output=True, text=True, encoding="utf-8")
+    if result.returncode != code or message not in result.stdout + result.stderr:
+        raise RuntimeError(f"{message}: exit {result.returncode}, {result.stdout} {result.stderr}")
+
+
+good = Path(sys.argv[1]).read_text(encoding="ascii")
+dest = Path(sys.argv[1]).with_suffix(".invalid.e33trace")
+test(dest, good.replace("6 20 received", "6 20 init").replace("8 20 init", "8 20 received"),
+     1, "damage 5 (finish)")
+test(dest, good.replace("2 20 modifier", "2 20 active"),
+     1, "missing preceding AddDamageModifier")
+test(dest, good.replace("4 20 dealt", "3 20 dealt"), 1, "gap")
+test(dest, good.replace("hook deathcheck\n", ""), 2, "Missing core hook")
+test(dest, good.split("end 27")[0], 2, "Not finalized")
+test(dest, good.split("17 20 R.")[0] + "end 16 ok\n", 2, "Unfinished damage 1")
+print("Combat trace mutations rejected, including reversal inside a nested hit.")

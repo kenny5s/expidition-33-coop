@@ -7,6 +7,8 @@ local Campaign = require("campaign")
 local installedRole, launcher, menuError = Config.role, nil, false
 local probe = require("probe")
 local folder, guest = Config.folder, Config.role == "join"
+local Trace = require("combat_trace")
+Trace.install(folder)
 local armed, pending, tick, lastApplied = false, false, 0, 0
 local previous, controller, manager, roster, rosterTick = "", nil, nil, nil, 0
 local loads, loading, worldId, mapName = 0, false, nil, "Unknown"
@@ -247,6 +249,7 @@ end
 -- for the companion to see the transient loading message.
 if RegisterLoadMapPreHook and RegisterLoadMapPostHook then
     RegisterLoadMapPreHook(function()
+        Trace.leave()
         Campaign.before()
         invalidate()
         loading = true
@@ -294,6 +297,7 @@ LoopAsync(50, function()
     if pending then return false end
     pending = true
     ExecuteInGameThread(function()
+        Trace.poll()
         local ok, err = pcall(update)
         if not ok then
             pcall(Battle.release)
