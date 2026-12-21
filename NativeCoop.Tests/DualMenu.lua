@@ -8,8 +8,12 @@ local function launch(Config)
 end
 
 local pending,done=false,false
+-- Let the engine initialize the local player before probing its profile.
+local polls=0
 LoopAsync(200,function()
     if done then return true end
+    polls=polls+1
+    if polls<25 then return false end
     if pending then return false end
     pending=true
     ExecuteInGameThread(function()

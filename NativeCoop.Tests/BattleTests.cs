@@ -18,6 +18,9 @@ internal static class BattleTests
             hooks={}
             function RegisterHook(path,cb) hooks[path:match(":(%w+)$")]=cb return 1,2 end
             function event(name,who) hooks[name]({get=function() return who end}) end
+            function notify(target,reason,critical)
+                event("NotifyListeners",{TargetCharacter=target,DamageReason=reason,IsCriticalHit=critical})
+            end
             function array(value)
                 local list={value}
                 function list:ForEach(cb)
@@ -120,7 +123,11 @@ internal static class BattleTests
             function seq:IsPlaying() return true end
             function seq:GetPlayRate() return self.rate end
             function seq:SetPlayRate(v) self.rate=v end
-            function ExecuteWithDelay(ms,f) assert(ms==91) timer=f end
+            function ExecuteWithDelay(ms,f)
+                if ms==700 then watchdog=f return end
+                assert(ms>=16 and ms<=138)
+                timer=f
+            end
             boss.CurrentComboSequence=object(221,"Combo")
             boss.CurrentComboSequence.LevelSequenceActor=object(222,"Level")
             function boss.CurrentComboSequence.LevelSequenceActor:GetSequencePlayer() return seq end
@@ -227,6 +234,204 @@ internal static class BattleTests
         check(host.DoString("return originalPads() and not battle.hint").Boolean,"map exit restores original assignments after nested overrides");
     }
 
+    static void WindupTests(Action<bool,string> check, Action<Action,string> bad)
+    {
+        static Script Begin(bool host, bool single=false)
+        {
+            var vm=Named(host);
+            vm.DoString("""
+                function signal(s)
+                    lobby="1000 0123456789abcdef0123456789abcdef 1 paired "..role..
+                        " D1.1.3.80 "..s.."R132/Night Run/Ken/Will/Sam|Live  160 ms RTT\n"
+                end
+                signal("W0.0.0 ") tick() tick()
+                if role=="join" then tick() tick() end
+                """);
+            vm.DoString(single ? """
+                hero.IsTurnActive=false boss.IsTurnActive=true
+                pc.AC_jRPG_BattleManager.CurrentTurnCharacter=boss
+                boss.CurrentBattleSkill=object(301,"Single")
+                aim(role=="host" and hero or ally)
+                tick()
+                """ : "hero.CurrentBattleSkill=object(310,'Strike') tick()");
+            return vm;
+        }
+        static State Answer(Script vm,string signal)
+        {
+            vm.Globals["answer"]=signal;
+            vm.DoString("signal(answer) tick()");
+            return Read(vm);
+        }
+        var host=Begin(true);
+        var guest=Begin(false);
+        State h=Read(host), g=Read(guest);
+        int x=h.Battle!.Opening!.Start, y=g.Battle!.Opening!.Start;
+        check(x!=y && !g.Matches(h) && !g.CanInstall(h) &&
+            host.DoString("return seq.rate==0.01").Boolean && guest.DoString("return seq.rate==0.01").Boolean,
+            "both windups wait with different game clocks and no premature correction");
+        var tag=$":w{x}.0";
+        foreach (var invalid in new[] {":w0.0",":w01.0",":a1.0",":w999999.0",":w1.-1",":z1.0"})
+            bad(()=>State.Parse(h.Text.Replace(tag,invalid)), $"reject invalid opening {invalid}");
+        bad(()=>State.Parse(h.Text.Replace("q3:-:", "q3:p1:")), "a waiting QTE cannot already have a result");
+        bad(()=>State.Parse(h.Text.Replace("Strike:0","Strike:1")), "a waiting QTE cannot have crossed an effect");
+        check(h.WindupSignal(g)==$"W{x}.{y}.1 " && g.WindupSignal(h)==$"W{y}.{x}.1 " &&
+            h.WindupSignal(State.Parse(g.Text.Replace("Strike","Other")))==null,
+            "matching skill observations exchange invitations only for this opening");
+        var stale=Answer(host,$"W{x-1}.{y}.1 ");
+        var early=Answer(guest,$"W{y}.{x}.2 ");
+        check(stale.Battle!.Opening!.Peer==0 && early.Battle!.Opening!.Peer==0,
+            "stale local revision and a grant without prior consent cannot start either game");
+        var one=Answer(host,h.WindupSignal(g)!);
+        check(one.WindupSignal(g)==null && !one.Matches(g) && !g.CanInstall(one),
+            "a single receipt never starts combat");
+        var both=Answer(guest,g.WindupSignal(one)!);
+        check(one.WindupSignal(both)==$"W{x}.{y}.2 " && !one.Matches(both),
+            "both receipts authorize release but keep waiting controllers neutral");
+        var wrong=Answer(guest,$"W{y}.{x+1}.2 ");
+        check(wrong.Battle!.Opening!.Phase=='w' && wrong.Battle.Opening.Peer==x,
+            "a later grant cannot substitute another peer opening");
+        var readyGuest=Answer(guest,both.WindupSignal(one)!);
+        check(readyGuest.Battle!.Opening!.Phase=='a' && !readyGuest.Matches(one) &&
+            guest.DoString("return seq.rate==1").Boolean, "QTE owner resumes first without enabling unmatched input");
+        var readyHost=Answer(host,one.WindupSignal(readyGuest)!);
+        check(readyHost.Matches(readyGuest) && readyGuest.CanInstall(readyHost) &&
+            host.DoString("watchdog() return seq.rate==0.125").Boolean,
+            "observer keeps a bounded lead after both receipts and ignores the expired hold timer");
+        host.DoString("timer() hs.CurrentHP=8 tick()");
+        string replay=Read(host).Text.Replace($":a{x}.{y}",$":a{x}.{y+1}");
+        check(!readyGuest.CanInstall(State.Parse(replay)), "old peer ticket blocks a guest stat update");
+        Deliver(guest,replay);
+        check(guest.DoString("return hs.CurrentHP==10").Boolean, "game thread independently rejects wrong opening");
+        Deliver(guest,Read(host).Text);
+        check(guest.DoString("return hs.CurrentHP==8").Boolean, "matching active pair installs host stats");
+        host.DoString("qte(true,0,true) tick()");
+        guest.DoString("qte(true,0,true) qte(true,1,false) tick()");
+        var agreement=new CombatAgreement();
+        check(!agreement.Blocked(Read(host),Read(guest)) && !CombatAgreement.Contradict("p0,s1","p0") &&
+            CombatAgreement.Contradict("p1","p10") && !CombatAgreement.Contradict("-","p1"),
+            "late matching QTE prefixes wait and track numbers compare as whole tokens");
+        host.DoString("qte(false,1,false) tick()");
+        var next=State.Parse("Lumiere W Verso_C 0 0 0 0 0 0 0 0");
+        check(agreement.Blocked(Read(host),next) && agreement.Blocked(next,next) &&
+            agreement.Outgoing(next)?.Conflict==true,
+            "a late contradictory QTE remains blocked even after leaving combat");
+        var mirror = new CombatAgreement();
+        check(mirror.Blocked(next,agreement.Outgoing(next)) && mirror.Blocked(next,next),
+            "a peer that missed the last observation also pauses until a reload");
+        var reloaded=State.Parse(next.Text.Replace("Lumiere","Lumiere@1"));
+        check(!mirror.Blocked(reloaded,agreement.Outgoing(next)) && mirror.Outgoing(reloaded)==reloaded &&
+            !reloaded.Matches(agreement.Outgoing(next)) && !agreement.Blocked(reloaded,reloaded),
+            "later local load clears its own block and still requires a matching peer");
+        var expired=Begin(true);
+        expired.DoString("watchdog() tick()");
+        check(Read(expired).Battle?.Opening?.Phase=='x' && expired.DoString("return seq.rate==1").Boolean &&
+            Read(expired).WindupSignal(g)==null && !Read(expired).Matches(g),
+            "watchdog restores playback without granting permission");
+        var late=Begin(false);
+        late.DoString("qte(true,0,true) tick()");
+        check(Read(late).Battle is { Opening.Phase:'x', Reactions:"p0" } &&
+            late.DoString("return seq.rate==1").Boolean, "early QTE cancels hold and preserves the native result");
+        var changed=Begin(false);
+        changed.DoString("seq.rate=0.7 tick() watchdog()");
+        check(Read(changed).Battle?.Opening?.Phase=='x' && changed.DoString("return seq.rate==0.7").Boolean,
+            "a changed animation rate belongs to the game and is never overwritten");
+        var singleHost=Begin(true,true);
+        var singleGuest=Begin(false,true);
+        singleHost.DoString("hs.CurrentHP=7 tick()");
+        var from=Read(singleHost);
+        var old=Read(singleGuest);
+        check(old.CanInstall(from) && old.WindupSignal(from)==null,
+            "differing targets require correction before consent");
+        Deliver(singleGuest,from.Text);
+        singleGuest.DoString("tick()");
+        var fresh=Read(singleGuest);
+        check(singleGuest.DoString("return hs.CurrentHP==10 and boss.TargetedCharacter==hero").Boolean &&
+            fresh.Battle?.Opening?.Start!=old.Battle?.Opening?.Start && fresh.WindupSignal(from)!=null,
+            "pre-hit repair changes targets only and requires a fresh opening");
+        singleGuest.DoString("receive(hs,false,false,true) tick()");
+        check(Read(singleGuest).Battle is { Opening.Phase:'x', Reactions:"p2" } &&
+            !Read(singleGuest).CanInstall(from), "parry before acknowledgment cannot trigger a late correction");
+        var unloading=Begin(false);
+        check(unloading.DoString("beforeLoad() watchdog() return seq.rate==1 and originalPads()").Boolean,
+            "level transition cancels held opening and restores settings");
+
+        var enemy=Named(true,false);
+        enemy.DoString("""
+            named("132") aim(ally) tick() tick()
+            function boss.CurrentComboSequence.LevelSequenceActor:GetSequence() return object(321,"LS_Gault") end
+            tick()
+            """);
+        check(Read(enemy).Action?.Skill=="Seq.LS_Gault" && Read(enemy).Battle is { Cue:'s', Seat:1 },
+            "a playing named enemy sequence identifies the defender even with no skill object");
+        enemy.DoString("boss.CurrentActionEffectNumber=3 receive(as,true,false,false) tick()");
+        check(Read(enemy).Battle?.Reactions=="h3", "sequence-backed enemy retains its multi-hit defense");
+        enemy.DoString("function seq:IsPlaying() return false end tick()");
+        check(Read(enemy).Action?.Skill=="-" && Read(enemy).Battle?.Cue=='-',
+            "stopped sequences cannot claim a defender");
+    }
+
+    static void DamageTests(Action<bool,string> check, Action<Action,string> bad)
+    {
+        var host=Start(true);
+        var guest=Start(false);
+        guest.DoString("aim(hero) notify(object(677,'other'),4,true) tick()");
+        host.DoString("hs.CurrentHP=5 notify(hs,4,true) tick()");
+        var critical=Read(host);
+        var waiting=Read(guest);
+        check(critical.Battle?.Damage=="041" && waiting.Battle?.Damage=="" &&
+            !waiting.Matches(critical) && !waiting.CanInstall(critical),
+            "skip unrelated damage and suspend early corrections until the peer sees the hit");
+        using var player=new Fake(waiting,default);
+        LinkStatus? status=null;
+        var relay=new Session(false,player,_=>{},s=>status=s);
+        var press=new PadState(0x100,0,0,0,0,0,0);
+        relay.Step(1000,new(10,989,press,critical));
+        check(status?.Phase=="damage" && player.Update==null && player.Output==default,
+            "a shorter damage history waits with neutral controls");
+        guest.DoString("notify(hs,4,1) tick()");
+        player.Scene=Read(guest);
+        relay.Step(1010,new(20,1000,press,critical));
+        check(status?.Phase=="live" && player.Update==critical && player.Output==press,
+            "the same late critical result restores both input and host corrections");
+        foreach (string malformed in new[] {"", "04", "042", "0a1", "041#040", new string('0',1539)})
+            bad(()=>State.Parse(critical.Text.Replace("#041","#"+malformed)), "reject malformed damage history");
+
+        var other=Start(false);
+        other.DoString("aim(hero) notify(hs,4,false) tick()");
+        var ordinary=Read(other);
+        var gate=new CombatAgreement();
+        check(gate.Blocked(ordinary,critical) && !ordinary.CanInstall(critical) && !ordinary.Matches(critical),
+            "a critical versus ordinary hit disagrees even without a windup or KO");
+        Deliver(other,critical.Text);
+        check(other.DoString("return hs.CurrentHP==10").Boolean, "the game thread rejects the same wrong critical result");
+        host.DoString("pc.AC_jRPG_BattleManager.TurnCount=21 tick() pc.fight=false tick()");
+        other.DoString("pc.AC_jRPG_BattleManager.TurnCount=17 tick() pc.fight=false tick()");
+        var a=Read(host);
+        var b=Read(other);
+        check(a.Outcome is {LastTurn:21, Damage:"041"} && b.Outcome is {LastTurn:17, Damage:"040"} &&
+            !a.Matches(b) && gate.Blocked(b,a) && new CombatAgreement().Blocked(b,a),
+            "same map and position cannot hide two different battles even if final combat packets were lost");
+        var equalHits=State.Parse(b.Text.Replace(":040",":041"));
+        var equalTurns=State.Parse(b.Text.Replace(":17:",":21:"));
+        check(new CombatAgreement().Blocked(a,equalHits) && new CombatAgreement().Blocked(a,equalTurns),
+            "different turn totals or different damage flags independently stop the relay");
+        var old=State.Parse(a.Text.Replace("!1:","!2:"));
+        check(!a.Matches(old) && !new CombatAgreement().Blocked(a,old), "different encounter numbers wait for the peer");
+        var moved=State.Parse(a.Text.Replace(" 0.00 0.00 ", " 1.00 0.00 "));
+        var prediction=new Prediction();
+        prediction.Ahead(a,50,60);
+        check(prediction.Ahead(moved,100,60).Matches(a), "movement prediction preserves the last battle outcome");
+        Deliver(other,a.Text.Replace(" 0.00 0.00 "," 200.00 0.00 "));
+        check(other.DoString("return pawn.location==nil").Boolean, "wrong result cannot move a guest after combat");
+        foreach (var tail in new[] {"!0:1:040","!1:01:041","!1:2:04F","!1:2:","1:2:-"})
+            bad(()=>State.Parse(a.Text.Replace("!1:21:041",tail)), "reject invalid world result "+tail);
+        foreach (var vm in new[]{host,other}) vm.DoString("beforeLoad() afterLoad() tick()");
+        check(Read(host).Outcome==null && Read(host).Matches(Read(other)) && !gate.Blocked(Read(other),Read(host)),
+            "shared reload clears the prior battle receipt and conflict");
+        guest.DoString("notify(hs,256,true) tick()");
+        check(Read(guest).Conflict, "unreadable damage observations fail closed");
+    }
+
     static void GroupTests(Action<bool,string> check, Action<Action,string> bad)
     {
         var host = Group(true, 3);
@@ -280,6 +485,8 @@ internal static class BattleTests
 
     public static async Task Run(Action<bool, string> check, Action<Action, string> bad)
     {
+        DamageTests(check,bad);
+        WindupTests(check,bad);
         GroupTests(check,bad);
         await NamedTests(check,bad);
         var host = Start(true);

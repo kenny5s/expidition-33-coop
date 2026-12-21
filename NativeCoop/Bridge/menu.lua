@@ -56,6 +56,12 @@ function Menu.read(folder)
                 defense={seat=tonumber(seat),delay=localSeat and 0 or tonumber(delay),
                     hosts=tonumber(hosts),total=tonumber(total),host=role=="host",lead=tonumber(delay)}
                 note=text
+                if text:sub(1,1)=="W" then
+                    local start,peer,decision,tail=text:match("^W(%d+)%.(%d+)%.([012]) (R.+)$")
+                    if not start or #start>10 or #peer>10 then return nil end
+                    defense.windup={start=tonumber(start),peer=tonumber(peer),decision=tonumber(decision)}
+                    text=tail
+                end
                 if text:sub(1,1)=="R" and text:find("|",1,true) then
                     local slots,room,list,status=text:match("^R([123][123][123])/([%w _%-]+)/([%w _/%-]+)|(.+)$")
                     if not slots or #room>12 or slots:find("3") and defense.total<3 then return nil end

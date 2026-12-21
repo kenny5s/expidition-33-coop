@@ -15,6 +15,25 @@ def test(filename, text, code, message, *flags):
 good = Path(sys.argv[1]).read_text(encoding="ascii")
 dest = Path(sys.argv[1]).with_suffix(".invalid.e33trace")
 session = Path(sys.argv[1]).with_suffix(".session.e33trace").read_text(encoding="ascii")
+
+
+def compare(other, code, message):
+    dest.write_text(other, encoding="ascii", newline="\n")
+    original = Path(sys.argv[1]).with_suffix(".session.e33trace")
+    result = subprocess.run(["lake", "env", "lean", "--run", "CheckTrace.lean", "--compare",
+                             str(original), str(dest)], capture_output=True, text=True, encoding="utf-8")
+    if result.returncode != code or message not in result.stdout + result.stderr:
+        raise RuntimeError(f"{message}: exit {result.returncode}, {result.stdout} {result.stderr}")
+
+
+compare(session.replace(" 3 2 4 1 0 0", " 8 2 4 1 0 0").replace("26 22 battle.stop", "26 23 battle.stop"),
+        0, "Same ordered callback names")
+compare(session.replace(" 3 2 4 1 0 0", " 3 2 4 1 1 0"), 1, "First differing event #9.")
+compare(session.replace("37125000 37125000 1", "90125000 37125000 0"), 1, "First differing event #7.")
+compare(session.replace("37125000 37125000 1", "10125000 37125000 1"), 0, "First differing critical inputs")
+compare(session.replace("37125000 37125000 1", "10125000 37125000 0"), 2, "inconsistent critical sample")
+compare(session.replace("scope 0 auto", "scope 0 manual"), 2, "Different recording scopes")
+compare(session.split("end 26")[0], 2, "Not finalized")
 test(dest, session, 0, "turn.start 2", "--require-battle")
 test(dest, session.replace("battle.stop 0", "battle.ending 0"), 2, "Partial battle coverage", "--require-battle")
 test(dest, session.replace("turn.manager 0", "turn.skip 0", 1), 2, "Partial battle coverage", "--require-battle")

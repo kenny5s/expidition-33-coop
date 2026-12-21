@@ -12,7 +12,18 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public sealed record BattleAction(string Phase, string Owner, string Skill, int Effect);
     public BattleAction? Action { get; private init; }
     public BattleResult? Battle { get; private init; }
+    public BattleOutcome? Outcome { get; private init; }
     public bool Paused { get; private init; }
+    internal bool Conflict => Paused && Text.EndsWith(" M conflict",StringComparison.Ordinal);
+    internal string MapKey => Text[..Text.IndexOf(' ')];
+    internal int LoadNumber
+    {
+        get
+        {
+            int at = MapKey.IndexOf('@');
+            return at < 0 ? 0 : int.Parse(MapKey[(at+1)..],CultureInfo.InvariantCulture);
+        }
+    }
 
     internal static bool Name(string s) => s.Length is > 0 and <= 160 &&
         s.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
@@ -28,12 +39,12 @@ internal sealed record State(string Text, string Context, double[]? Position)
         if (!Name(map[0]) || map.Length > 2 || (map.Length == 2 &&
             (!int.TryParse(map[1], NumberStyles.None, CultureInfo.InvariantCulture, out int epoch)
             || epoch <= 0 || map[1][0] == '0'))) throw new InvalidDataException("Bad map or load number");
-        if (f[1] == "M" && f.Length == 3 && f[2] is "pause" or "loading")
+        if (f[1] == "M" && f.Length == 3 && f[2] is "pause" or "loading" or "conflict")
             return new(text, text, null) { Paused = true };
-        if (f[1] == "W" && f.Length == 11 && Name(f[2]))
+        if (f[1] == "W" && f.Length is 11 or 12 && Name(f[2]))
         {
             var pos = new double[3];
-            for (int i = 3; i < f.Length; i++)
+            for (int i = 3; i < 11; i++)
             {
                 if (!double.TryParse(f[i], NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
                     CultureInfo.InvariantCulture, out var v) || !double.IsFinite(v) ||
@@ -41,7 +52,8 @@ internal sealed record State(string Text, string Context, double[]? Position)
                     throw new InvalidDataException("Bad transform");
                 if (i < 6) pos[i - 3] = v;
             }
-            return new(text, string.Join(' ', f, 0, 3), pos);
+            return new(text, string.Join(' ', f, 0, 3), pos)
+                { Outcome = f.Length==12 ? BattleOutcome.Parse(f[11]) : null };
         }
         if (f[1] != "B" || f.Length is < 5 or > 37 ||
             !int.TryParse(f[2], NumberStyles.None, CultureInfo.InvariantCulture, out var turn))
@@ -56,6 +68,8 @@ internal sealed record State(string Text, string Context, double[]? Position)
         bool hasOwner = false;
         var context = new StringBuilder(f[0]).Append(" B ").Append(turn);
         var battle = first == 5 ? BattleResult.Parse(f[4], f.Length - first) : null;
+        if (battle?.Opening?.Phase == 'w' && effect != 0)
+            throw new InvalidDataException("Windup after first effect");
         string? previous = null;
         for (int i = 0; i < f.Length - first; i++)
         {
@@ -90,7 +104,8 @@ internal sealed record State(string Text, string Context, double[]? Position)
 
     public bool Matches(State? other)
     {
-        if (Paused || Context != other?.Context || Action != other.Action || Action?.Phase == "wait") return false;
+        if (Paused || Context != other?.Context || Action != other.Action || Action?.Phase == "wait" ||
+            Outcome != other.Outcome) return false;
         if (Battle != null || other.Battle != null)
             return Battle != null && other.Battle != null && Battle.Aligned(other.Battle);
         if (Position is not { } a) return true;
@@ -99,14 +114,29 @@ internal sealed record State(string Text, string Context, double[]? Position)
         return dx*dx + dy*dy + dz*dz <= 2500 * 2500;
     }
 
+    // Both game threads have to observe the same action before either
+    // accepts a peer revision. An offer is never sufficient to start.
+    public string? WindupSignal(State other)
+    {
+        if (Battle is not { Opening: { Phase:'w' } here } a || other.Battle is not { Opening: {} there } b ||
+            a.Host == b.Host || Context != other.Context || Action != other.Action ||
+            !a.SameBattle(b) || !a.SameLife(b) || a.Damage!=b.Damage || !a.SameCue(b) || !a.SameTargets(b)) return null;
+        int decision = here.Decision(there);
+        return decision == 0 ? null : $"W{here.Start}.{there.Start}.{decision} ";
+    }
+
     // Corrections and input are independent. An unaligned guest can receive
     // a host result while both virtual controllers remain neutral.
     public bool CanInstall(State update) =>
         Battle is { Host: false } here && update.Battle is { Host: true } there &&
         Context == update.Context && Action is { Phase: not "wait" } && Action == update.Action && here.SameBattle(there) &&
-        here.SameLife(there) && here.Shape == there.Shape &&
-        (here.Cue == 's' && !here.SameTargets(there)
-            ? Action.Effect == 0 && here.CanRetarget(there) : here.SameCue(there));
+        here.SameLife(there) && here.Damage==there.Damage && here.Shape == there.Shape &&
+        (here.Opening != null || there.Opening != null
+            ? here.Aligned(there) ||
+                here.Opening is { Phase:'w', Peer:0 } && there.Opening is { Phase:'w', Peer:0 } &&
+                !here.SameTargets(there) && (here.CanRetarget(there) || here.SameCue(there))
+            : here.Cue == 's' && !here.SameTargets(there)
+                ? Action.Effect == 0 && here.CanRetarget(there) : here.SameCue(there));
 
     public bool WaitingForLife(State other) =>
         Battle is { } a && other.Battle is { } b && a.SameBattle(b) &&
@@ -118,6 +148,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
         var b = other.Context.Split(' ');
         if (Paused || other.Paused)
         {
+            if (Conflict || other.Conflict) return "different combat results. Reload a shared checkpoint";
             if (a[2] == "loading" && Paused || b[2] == "loading" && other.Paused)
                 return "loading a level. Wait for both games";
             if (Paused && other.Paused) return "both games paused. Choose matching checkpoints locally";
@@ -127,9 +158,11 @@ internal sealed record State(string Text, string Context, double[]? Position)
             return $"different loads ({a[0]} / {b[0]}). Load the same checkpoint on both PCs, then re-arm F8 on both";
         if (a[0] != b[0]) return $"different maps ({a[0]} / {b[0]})";
         if (a[1] != b[1]) return "one PC is in battle";
+        if (Outcome != other.Outcome) return "different last battle results";
         if (Position != null) return a[2] != b[2] ? "different exploration leaders" : "players over 25 m apart";
         if (a[2] != b[2]) return $"different turns ({a[2]} / {b[2]})";
         if (Battle?.Encounter != other.Battle?.Encounter) return "different battle instances";
+        if (Battle?.Damage != other.Battle?.Damage) return "different damage observations";
         if (WaitingForLife(other)) return "waiting for natural KO and revival agreement";
         if (a.Length != b.Length) return "different battle rosters";
         for (int i = 3; i < a.Length; ++i)

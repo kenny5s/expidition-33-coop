@@ -1,0 +1,136 @@
+using System.Net;
+using NativeCoop;
+
+// Test-only two-game driver. Both games see the same physical desktop.
+// Never reserve, sample, or submit pads. The guest accepts ordinary world
+// and combat corrections only through the production session and bridge.
+internal static class DualLive
+{
+    sealed class Player(Bridge bridge,bool host) : IPlayer
+    {
+        public PadLayout Layout => PadLayout.Pair;
+        public PadCheck Check => new(true,0);
+        public int NameButtons => 0;
+        public string ActivePads => "Local input";
+        public void Recheck() { }
+        public void Dispose() { }
+        string? last;
+        long next;
+        State? state;
+        public (State?, Pads, PadCheck) Capture(long now)
+        {
+            if (now>=next)
+            {
+                next=now+20;
+                state=bridge.Read(now);
+                var b=state?.Battle;
+                string phase = state==null ? bridge.Status(now) : state.Action is {} action ?
+                    $"{state.Context.Split(' ')[2]} {action.Owner} {action.Skill} {action.Effect} {b?.Cue}{b?.Seat} {b?.Opening?.Phase} {b?.Reactions} {b?.Life} hits {b?.Damage.Length/3}" :
+                    state.Outcome is {} end ? $"{state.Context} last turn {end.LastTurn} hits {end.Damage.Length/3}" : state.Context;
+                if (phase!=last)
+                {
+                    last=phase;
+                    Console.WriteLine($"{DateTime.UtcNow:HH:mm:ss.fff} {(host ? "Host" : "Guest")} {phase}");
+                }
+            }
+            return (state,default,Check);
+        }
+        public void Apply(Pads pads,State? correction)
+        {
+            if (pads!=default) throw new InvalidDataException("Unexpected controller input");
+            if (!host && correction!=null) bridge.Correct(correction);
+        }
+    }
+
+    sealed class Devices(string folder) : ILobbyDevices
+    {
+        public Invite? Ticket;
+        public string Pads => "Local input";
+        public string PasteName() => "Local";
+        public IPlayer Reserve(bool host,PadLayout layout) => new Player(new Bridge(folder),host);
+        public IPEndPoint Bind() => new(IPAddress.Loopback,0);
+        public void Copy(Invite invite) => Ticket=invite;
+        public Invite Paste() => Ticket!=null && IPAddress.IsLoopback(Ticket.Endpoint.Address)
+            ? Ticket : throw new InvalidDataException("Local invitations only.");
+    }
+
+    public static async Task Run(string root,string prior)
+    {
+        root=CampaignFiles.Ordinary(root);
+        prior=CampaignFiles.Ordinary(prior);
+        if (Directory.GetParent(root)?.Name!="DualRuns" || Directory.EnumerateFileSystemEntries(root).Any() ||
+            Directory.GetParent(prior)?.Name!="Campaigns" || !Path.GetFileName(prior).StartsWith("host-") ||
+            !Guid.TryParseExact(Path.GetFileName(prior)[5..],"N",out _))
+            throw new InvalidDataException("Expected new dual test folder and existing private host campaign.");
+        var saves=CampaignFiles.Ordinary(Path.Combine(prior,"Saved","SaveGames"));
+        var profile=Directory.EnumerateDirectories(saves).Where(p=>Path.GetFileName(p).Length==17).Single();
+        var source=CampaignFiles.Ordinary(Path.Combine(profile,Checkpoint.FileName(0)));
+        string file(string name) => Path.Combine(root,name);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        var token=deadline.Token;
+        async Task Pause()
+        {
+            if (File.Exists(file("stop"))) throw new OperationCanceledException("Test stopped");
+            await Task.Delay(75,token);
+        }
+        string hf=Directory.CreateDirectory(file("host-mail")).FullName;
+        string gf=Directory.CreateDirectory(file("join-mail")).FullName;
+        var hm=new MenuMailbox(hf);
+        var gm=new MenuMailbox(gf);
+        var hc=await CampaignGame.Prepare(root,hf,hm.Id,null,"host",source,token);
+        var gc=await CampaignGame.Prepare(root,gf,gm.Id,null,"join",null,token);
+        CampaignFiles.Publish(root,"prepared",System.Text.Encoding.ASCII.GetBytes($"{hm.Id} {gm.Id}"));
+        while (!File.Exists(file("play"))) await Pause();
+        var hd=new Devices(hf);
+        var gd=new Devices(gf);
+        var build=CampaignGame.BuildId(Guid.ParseExact(hm.Id,"N").ToByteArray());
+        await using var h=new Lobby(hd,build,hc);
+        await using var g=new Lobby(gd,build,gc);
+        async Task Choose(Lobby lobby,params string[] actions)
+        {
+            foreach (var action in actions) await lobby.Choose(action);
+        }
+        string previous="";
+        async Task Pump()
+        {
+            await h.Advance();
+            await g.Advance();
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            hm.Publish(now,h);
+            gm.Publish(now,g);
+            var phase=$"{h.Page} {h.Status?.Phase} / {g.Page} {g.Status?.Phase}";
+            if (previous!=phase)
+            {
+                Console.WriteLine($"{DateTime.UtcNow:HH:mm:ss.fff} {phase} {h.Note} / {g.Note}");
+                previous=phase;
+            }
+            await Pause();
+        }
+        // Each game must independently identify the newly created profile.
+        await Choose(h,"multi","host","pair","players","slots","slot2","back","back");
+        while (!hc.Isolated || !gc.Isolated)
+        {
+            var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            hm.Publish(now,h);
+            File.WriteAllText(Path.Combine(gf,"lobby.txt"),$"{now} {gm.Id} 0 p2 join Confirming private guest\n");
+            await Pause();
+        }
+        Console.WriteLine("Both private profiles verified.");
+        await Choose(h,"open","copy");
+        gd.Ticket=hd.Ticket;
+        await Choose(g,"multi","join","paste","connect");
+        while (h.Page!="campaignhost" || g.Page!="campaignjoin")
+        {
+            await Pump();
+            if (h.Page=="p1" || g.Page=="p2") throw new IOException("Loopback handshake failed.");
+        }
+        await h.Choose("load");
+        if (!hc.Started) throw new InvalidDataException("Host rejected the private load.");
+        deadline.CancelAfter(Timeout.Infinite);
+        while (!File.Exists(file("stop")))
+        {
+            await Pump();
+            if (h.Page!="campaignhost" || g.Page!="campaignjoin") throw new IOException("Loopback disconnected.");
+        }
+    }
+}

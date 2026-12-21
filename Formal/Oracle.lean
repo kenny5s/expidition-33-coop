@@ -170,6 +170,23 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
           for done in ns do
             let ok := Campaign.canAdvance ⟨n,completed,heard⟩ next done
             out.putStrLn s!"A {n} {completed} {heard} {next} {done} {bit ok}"
+  let logs : List (String × DamageLog.History) :=
+    [("-",[]), ("040",[(4,false)]), ("041",[(4,true)]), ("060",[(6,false)]),
+     ("041061",[(4,true),(6,true)]), ("041060",[(4,true),(6,false)]), ("040041",[(4,false),(4,true)])]
+  for (u,a) in logs do
+    for (v,b) in logs do
+      for t in [17,21] do
+        out.putStrLn s!"H {u} {v} {t} {bit (DamageLog.conflict a b)} {bit (decide (a = b))} {bit (DamageLog.resumeWorld a b 21 t)}"
+  let stages : List (String × Windup.Phase) := [("w",.waiting), ("a",.active), ("x",.missed)]
+  for (s,u) in stages do
+    for (t,v) in stages do
+      for x in [1,2] do
+        for y in [1,2] do
+          for m in [0:4] do
+            for n in [0:4] do
+              let a : Windup.Ticket := ⟨u,x,m⟩
+              let b : Windup.Ticket := ⟨v,y,n⟩
+              out.putStrLn s!"W {s} {x} {m} {t} {y} {n} {Windup.decision a b} {bit (Windup.live a b)}"
   for layout in [Layout.pair,.twoHost,.twoGuest] do
     for p in [0:4] do
       out.putStrLn s!"P {layout.hosts}+{layout.guests} {p} {bit (owns layout .host p)} {bit (owns layout .guest p)}"

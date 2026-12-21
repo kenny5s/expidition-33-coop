@@ -36,19 +36,48 @@ The test reports the minimum, median, 95th percentile and maximum observed RTT o
 
 To use the same simulation on real PCs, follow the [guest playtest instructions](../NativeCoop/START-HERE.md#optional-latency-test). Use two PCs for live gameplay. The simulation runs inside NativeCoop and leaves other applications and Windows networking alone.
 
+## Combat checks
+
+The paired test exercises the opening handshake with the production mailbox and two simulated game clocks. Both peers must acknowledge the same pair of opening revisions before the relay can go live. The test deliberately reports a parry on one side and a hit on the other. It requires a stop on both sides through the next turn and verifies recovery after a matching simulated load. The excessive-delay case verifies that the watchdog releases the animation without applying controller input.
+
+After reloading, the paired test also gives one game a critical hit and the other an ordinary hit. The relay must remain suspended after both games return to the same position on different final turns.
+
+For a live test, use two PCs on the same build and a disposable private campaign. Start with no added latency. Check the following on both screens.
+
+1. Let the guest choose a skill with several prompts. Confirm the displayed player, timing of the opening and each QTE result.
+2. Try single-target attacks against host and guest characters, then a multi-hit group skill. Check the designated defender and confirm the rhythm stays stable between hits.
+3. Compare shields, HP, AP, counters, passive deaths and revivals at the next turn. If results conflict, stop and have the host reload the shared checkpoint. Verify both games resume from the same state.
+4. Repeat with added latency. Record the move name, assigned player, both RTT readings, first differing result and any sync warning. Exclude private invites and saves.
+
 ## Optional Windows title-screen experiment
 
-This experiment needs a mounted Steam overlay prepared from this checkout, Steam running, the game closed and PowerShell 7. Use a disposable overlay and remove any custom save-directory launch options. Both instances can share the UE4SS diagnostic log. No personal save is imported. Do not load a save, connect controllers or start multiplayer during this test.
+This experiment needs a mounted Steam overlay prepared from this checkout, Steam running, the game closed and PowerShell 7.4 or later. Use a disposable overlay and remove any custom save-directory launch options. Both instances can share the UE4SS diagnostic log. No personal save is imported. Leave both games at their menus during the title test.
 
 ```powershell
 $view = 'C:\path\to\Play'
 .\NativeCoop.Tests\Test-DualSteam.ps1 -View $view -Action Check
-.\NativeCoop.Tests\Test-DualSteam.ps1 -View $view -Action Run
+.\NativeCoop.Tests\Test-DualSteam.ps1 -View $view -Action Run -SecondLaunch Game -Multiprocess
 ```
 
 The harness saves the original bridge files, installs a temporary menu probe and gives each window a fresh `-UserDir`. Bridge routing starts only when Unreal reports the matching private marker. A pass requires distinct game processes with simultaneous fresh private menu and state reports. Starting a second process alone is inconclusive.
 
-On the development PC the Steam launcher opened one menu. The optional `-SecondLaunch Game` experiment started the installed game executable directly for the guest, which showed a fatal error before its menu. The cause is unconfirmed. Use separate PCs for live combat validation.
+On the development PC the Steam launcher opened one menu. The command above reached two simultaneous menus with isolated bridge heartbeats. The first window uses Steam. The second starts the installed game from a fresh working directory with the same game's Steam App ID supplied to that process. The temporary `steam_appid.txt` remains inside the private run directory. Keep Steam signed in. Never include those run directories in a package.
+
+### Optional local campaign
+
+Use only a disposable copy of a previously prepared private host campaign with one Steam profile and `EXPEDITION_0.sav`. Build the test project first. Both games can autosave in their own test directories.
+
+```powershell
+dotnet build NativeCoop.Tests -c Release
+$prior = 'C:\path\to\Campaigns\host-<private run ID>'
+.\NativeCoop.Tests\Test-DualSteam.ps1 -View $view -Action Run -SecondLaunch Game -Multiprocess -PrivateCampaign $prior
+```
+
+The test driver waits for independent title and profile confirmations, then uses the campaign protocol on loopback. It assigns the party to P1 and uses the guest bridge for corrections. It never reserves or submits controller reports. Focus and physical controller behavior on a shared desktop can differ from two PCs. Both games must enter the same fight. Inspect the session log and both mailboxes under `DualRuns` for actual observations. Each game records its own combat traces. Close either test window normally to finish both.
+
+Run the [paired Lean comparison](../Formal/Tracing.md#compare-two-recordings) on the corresponding files in `host-mail` and `join-mail`. The test requests read-only observations of the critical roll threshold, resolved critical flag and parry check. A single successful replay of either recording does not establish agreement between the games.
+
+### Cleanup
 
 The harness requests normal window closure only for matching test processes. It restores and checks the original scripts after both games exit. If interrupted, close the games normally and run the following command if `DualBackup` still exists beside `Play`.
 

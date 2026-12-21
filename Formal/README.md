@@ -203,7 +203,11 @@ The rest of that module proposes a host decision log. A player sends a skill ID 
 
 ## Evidence and limits
 
-The current cross-check has 18,826 generated cases. It compares 6,912 shadow cases, 1,944 combat snapshots, 3,276 counter combinations, 12 pad assignments, 192 party rosters, 48 input routes, 400 scene pairs in both C# and Lua, 3,480 session decisions, 60 combat timings and 2,502 whole-centimetre movement gaps. A disagreement fails the command with its input row. [BattleTests.cs](../NativeCoop.Tests/BattleTests.cs) also exercises separate Lua VMs and simulated target arrays, attacks, queued deaths, passives and revivals.
+The current cross-check has 19,500 generated cases. It compares 6,912 shadow cases, 1,944 combat snapshots, 3,276 counter combinations, 12 pad assignments, 192 party rosters, 48 input routes, 576 windup pairs, 98 damage history pairs, 400 scene pairs in both C# and Lua, 3,480 session decisions, 60 combat timings and 2,502 whole-centimetre movement gaps. A disagreement fails the command with its input row. [BattleTests.cs](../NativeCoop.Tests/BattleTests.cs) also exercises separate Lua VMs and simulated target arrays, attacks, queued deaths, passives and revivals.
+
+`DamageLog` compares append-only lists of damage reasons and critical flags for a shared encounter. Lean proves that a prefix can wait, that appending to two contradictory histories cannot make them equal and that agreement on return to exploration requires equal histories and observed final turns. The proof assumes faithful observations. It does not establish identical random draws, actors, damage amounts or passive effects.
+
+The [windup proofs](Coop/Relay.lean) assume the two action descriptors have already matched. Release requires both opening revisions to be echoed. A missed opening cannot authorize play, and changing a revision invalidates the old pair. The proof covers the relay decision. Actual callback coverage, sequence timing and whether an effect has already run are empirical questions.
 
 For a [two-process lobby test](../NativeCoop.Tests/Testing.md), run the companion tests with `--paired-lobby`. This exercises the actual lobby and Lua bridge with simulated controllers and actors. The separate Steam test requires two simultaneous native menu reports.
 

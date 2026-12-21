@@ -3,6 +3,8 @@
 local Battle = {}
 local encounter,inside,high = 0,false,0
 local history,byActor,known = {},{},{}
+local damage,targetsByAddress,finalTurn={},{},0
+local listening,failed=false,false
 local deaths,revivals=false,false
 local group,slow,solo,roster
 local assignments={"Character1Assignment","Character2Assignment","Character3Assignment"}
@@ -77,7 +79,7 @@ end
 local function resume(ticket)
     if not ticket or ticket~=slow then return end
     local player=ticket.player
-    if valid(player) and math.abs(player:GetPlayRate()-0.125)<0.0001 then
+    if valid(player) and math.abs(player:GetPlayRate()-ticket.rate)<0.0001 then
         player:SetPlayRate(1)
     end
     slow=nil
@@ -88,6 +90,11 @@ local function releaseCue()
     restoreAssignments()
     group,solo=nil,nil
     Battle.hint=nil
+end
+
+function Battle.waiting()
+    local run=group or solo
+    return run and run.windup and run.windup.phase=="w"
 end
 
 function Battle.release()
@@ -128,19 +135,29 @@ end
 -- Only touch a running sequence during the initial windup. Pause() would
 -- violate GetCurrentBattleSequenceTime's IsPlaying check. The timer never
 -- touches a UObject off the game thread or resumes a subsequent sequence.
-local function headStart(actor,delay,tick)
-    if delay<16 or delay>120 or not ExecuteWithDelay or not ExecuteInGameThread
-        or actor.CurrentActionEffectNumber~=0 then return end
+local function sequence(actor)
     local combo=actor.CurrentComboSequence
     if not valid(combo) or not valid(combo.LevelSequenceActor) then return end
-    local player=combo.LevelSequenceActor:GetSequencePlayer()
+    return combo.LevelSequenceActor:GetSequencePlayer()
+end
+
+local function slowOpening(actor,ms,tick,rate,limit)
+    if not ExecuteWithDelay or not ExecuteInGameThread
+        or actor.CurrentActionEffectNumber~=0 then return end
+    local player=sequence(actor)
     if not valid(player) or not player:IsPlaying() or player:GetPlayRate()~=1 then return end
-    local ticket={player=player,expires=tick+4}
-    ExecuteWithDelay(math.floor(delay*8/7+0.5),function()
+    local ticket={player=player,rate=rate,expires=tick+limit}
+    ExecuteWithDelay(ms,function()
         ExecuteInGameThread(function() resume(ticket) end)
     end)
     slow=ticket
-    player:SetPlayRate(0.125)
+    player:SetPlayRate(rate)
+    return ticket
+end
+
+local function headStart(actor,delay,tick)
+    if delay<16 or delay>120 then return end
+    slowOpening(actor,math.floor(delay*8/7+0.5),tick,0.125,4)
 end
 
 local function coopConfig(controller)
@@ -200,7 +217,54 @@ local function assigned(row,controller,instance,total)
     if type(n)=="number" and n%1==0 and n>=0 and n<total then return n+1,hero end
 end
 
-local function timing(run,actor,delay,tick)
+-- The first offer echoes a peer's opening. Only a subsequent mutual echo
+-- releases the two games. Keep the sequence playing at a positive rate so
+-- Unreal can still query it. Never change the rate between hits.
+local function windup(run,actor,delay,tick,frame,signal)
+    local c=frame.combat
+    local w=run.windup
+    local early=actor.CurrentActionEffectNumber==0 and #run.hits==0
+    if not w and signal and not run.started and tick-run.first<=2 and early then
+        local ok,ticket=pcall(slowOpening,actor,700,tick,0.01,14)
+        if not ok then resume(slow) run.started=true return end
+        if ticket then
+            w={start=tick,peer=0,phase="w",ticket=ticket}
+            run.windup=w
+            run.started=true
+        end
+    end
+    if not w then return false end
+    if w.phase=="w" then
+        local key=table.concat({frame.map,frame.round,frame.action,c.targets,c.heroes,c.single,
+            table.concat(c.life),c.events,c.cue}," ")
+        w.key=w.key or key
+        local t=w.ticket
+        local current=sequence(actor)
+        if not signal or not early or key~=w.key or slow~=t or tick>=t.expires or
+            not valid(current) or not valid(t.player) or current:GetAddress()~=t.player:GetAddress() or
+            not t.player:IsPlaying() or math.abs(t.player:GetPlayRate()-t.rate)>0.0001 then
+            w.phase="x"
+            resume(t)
+        elseif signal.start==w.start and signal.peer>0 then
+            if signal.decision==1 and w.peer==0 then
+                w.peer=signal.peer
+            elseif signal.decision==2 and w.peer==signal.peer then
+                w.phase="a"
+                resume(t)
+                if not pcall(headStart,actor,delay,tick) then resume(slow) end
+            end
+        end
+    end
+    if w.phase=="w" then Battle.hint=Battle.hint.."  /  Syncing"
+    elseif w.phase=="x" then Battle.hint="Missed attack sync  /  Check both games"
+    elseif slow and (not early or tick>=slow.expires) then resume(slow) end
+    c.opening=w
+    c.header=c.header..":"..w.phase..w.start.."."..w.peer
+    return true
+end
+
+local function timing(run,actor,delay,tick,frame,settings)
+    if windup(run,actor,delay,tick,frame,settings.windup) then return end
     if slow and (tick>=slow.expires or actor.CurrentActionEffectNumber~=0 or #run.hits>0) then resume(slow) end
     if run.started or tick-run.first>2 or #run.hits>0 then return end
     local ok,err=pcall(headStart,actor,delay,tick)
@@ -262,7 +326,7 @@ local function personal(frame,settings,controller,tick,instance,actor,skill,enem
     c.cue=":"..kind..seat..":"..(#solo.hits==0 and "-" or table.concat(solo.hits,","))
     c.header=c.header..c.cue
     local localSeat=(seat<=settings.hosts)==settings.host
-    timing(solo,actor,localSeat and 0 or settings.lead,tick)
+    timing(solo,actor,localSeat and 0 or settings.lead,tick,frame,settings)
 end
 
 function Battle.controls(frame,settings,controller,tick,instance)
@@ -274,7 +338,7 @@ function Battle.controls(frame,settings,controller,tick,instance)
         return false
     end
     local actor=c and c.source and c.source.object
-    local skill=actor and actor.CurrentBattleSkill
+    local skill=actor and frame.skill
     if not actor or not valid(skill) then
         releaseCue()
         if c.active and c.active.index>=0 and frame.action:sub(1,7)=="choose:" and not truth(c.active.object["Enemy?"]) then
@@ -342,7 +406,7 @@ function Battle.controls(frame,settings,controller,tick,instance)
     end
     c.cue=":g"..settings.seat..":"..(#group.hits==0 and "-" or table.concat(group.hits,","))
     c.header=c.header..c.cue
-    timing(group,actor,settings.delay,tick)
+    timing(group,actor,settings.delay,tick,frame,settings)
 end
 
 -- Passive effects can run even when a death and a revive both fit between
@@ -361,20 +425,45 @@ local function observe(path,dead)
     if type(pre)~="number" and type(post)~="number" then error("hook unavailable") end
 end
 
+-- Observe only the notification of a real roster target. The object's
+-- address never leaves this process. Do not replay modifiers or reroll.
+local function recordDamage(context)
+    local obj=context:get()
+    if not valid(obj.TargetCharacter) or not targetsByAddress[obj.TargetCharacter:GetAddress()] then return end
+    local reason=obj.DamageReason
+    assert(#damage<512 and type(reason)=="number" and reason%1==0 and reason>=0 and reason<=255)
+    damage[#damage+1]=string.format("%02X%d",reason,truth(obj.IsCriticalHit) and 1 or 0)
+end
+
+local function observeDamage(context)
+    if inside and not failed and not pcall(recordDamage,context) then failed=true end
+end
+
 local function listen()
-    if deaths and revivals then return true end
+    if deaths and revivals and listening then return true end
     if not RegisterHook then return false end
     local path="/Game/jRPGTemplate/Blueprints/Basics/BP_jRPG_Character_Battle_Base.BP_jRPG_Character_Battle_Base_C:"
     if not deaths then deaths=pcall(observe,path.."OnDeath",true) end
     if not revivals then revivals=pcall(observe,path.."OnResurrected",false) end
-    return deaths and revivals
+    if not listening then
+        local ok,bound=pcall(function() return require("combat_trace").watchDamage(observeDamage) end)
+        listening=ok and bound
+    end
+    return deaths and revivals and listening
 end
 
 function Battle.leave()
     Battle.release()
-    if inside then history,byActor,known={},{},{} end
+    if inside then
+        -- Persist evidence even if the companion missed the final battle tick.
+        Battle.outcome="!"..encounter..":"..finalTurn..":"..(#damage==0 and "-" or table.concat(damage))
+        history,byActor,known={},{},{}
+        damage,targetsByAddress,finalTurn={},{},0
+    end
     inside=false
 end
+
+function Battle.failed() return failed end
 
 function Battle.enter()
     if not inside then encounter=encounter+1 end
@@ -384,6 +473,7 @@ end
 function Battle.reset()
     Battle.leave()
     encounter,high=0,0
+    Battle.outcome,failed=nil,false
 end
 
 local function describe(row)
@@ -420,18 +510,20 @@ local function collect(c,array,heroes)
 end
 
 function Battle.capture(frame,owner,tick,guest)
-    if not listen() then return nil,"waiting for death and resurrection hooks" end
+    if not listen() then return nil,"waiting for battle result hooks" end
+    finalTurn=math.max(finalTurn,frame.round)
     local c={ids={},byAddress={},kinds={},life={},defense={},guest=guest,active=owner and frame.actors[owner]}
     for id in pairs(frame.actors) do c.ids[#c.ids+1]=id end
     table.sort(c.ids)
     if #c.ids>32 then return nil,"too many battle actors" end
-    local slots,actors={},{}
+    local slots,actors,receivers={},{},{}
     for i,id in ipairs(c.ids) do
         local row=frame.actors[id]
         c.byAddress[row.object:GetAddress()]=i
         c.kinds[i],c.life[i],c.defense[i]=describe(row)
         if c.kinds[i]~="x" then
             actors[row.object:GetAddress()]=id
+            receivers[row.stats:GetAddress()]=true
             slots[id]=i
             if c.life[i]~="q" then
                 local dead=c.life[i]=="d"
@@ -441,6 +533,7 @@ function Battle.capture(frame,owner,tick,guest)
         end
     end
     byActor=actors
+    targetsByAddress=receivers
     if #history>128 then return nil,"battle event limit reached" end
     local events={}
     for i,event in ipairs(history) do
@@ -449,6 +542,8 @@ function Battle.capture(frame,owner,tick,guest)
         events[i]=(event.dead and "d" or "r")..(slots[event.id] or "."..event.id)
     end
     c.events=#events==0 and "-" or table.concat(events,",")
+    c.damageCount=#damage
+    if #damage>0 then c.events=c.events.."#"..table.concat(damage) end
     c.eventCount=#history
     local targets,heroes,single="-","-","-"
     -- A choice cursor belongs to the player. Only synchronize a committed action.
@@ -500,7 +595,18 @@ end
 
 function Battle.install(frame,header,changes)
     local c=frame.combat
-    if not inside or not c.guest then return false end
+    if not inside or not c.guest or failed or c.damageCount~=#damage then return false end
+    local targetOnly=false
+    if c.opening then
+        local base,phase,start,peer=header:match("^(.+):([wa])(%d+)%.(%d+)$")
+        local w=c.opening
+        if not base or phase~=w.phase or tonumber(start)==0 then return false end
+        if phase=="w" then
+            if peer~="0" or w.peer~=0 or c.source.object.CurrentActionEffectNumber~=0 then return false end
+            targetOnly=true
+        elseif tonumber(start)~=w.peer or tonumber(peer)~=w.start then return false end
+        header=base
+    end
     local crossSeat=false
     if c.cue then
         if header:sub(-#c.cue)~=c.cue then
@@ -511,7 +617,7 @@ function Battle.install(frame,header,changes)
         header=header:sub(1,-#c.cue-1)
     end
     local battle,seq,kinds,life,defense,targets,heroes,single,events=
-        header:match("^!H:(%d+):(%d+):([pex]+):([adqx]+):([0-3]+):([%d,%-]+):([%d,%-]+):([%d%-]+):([%w_.,%-]+)$")
+        header:match("^!H:(%d+):(%d+):([pex]+):([adqx]+):([0-3]+):([%d,%-]+):([%d,%-]+):([%d%-]+):([%w_.,#%-]+)$")
     seq=tonumber(seq)
     if tonumber(battle)~=encounter or not seq or seq<=high or seq>2147483647
         or kinds~=table.concat(c.kinds) or #life~=#c.ids or #defense~=#c.ids then return false end
@@ -519,9 +625,11 @@ function Battle.install(frame,header,changes)
     local h=replacement(c,c.heroes,heroes,true)
     local one=replacement(c,c.single,single,false)
     if not t or not h or not one then return false,"waiting for matching target groups" end
-    local retarget=c.cue and c.cue:sub(2,2)=="s" and (targets~=c.targets or heroes~=c.heroes or single~=c.single)
+    local different=targets~=c.targets or heroes~=c.heroes or single~=c.single
+    if c.opening and different~=targetOnly then return false end
+    local retarget=targetOnly or c.cue and c.cue:sub(2,2)=="s" and different
     if crossSeat and not retarget then return false,"waiting for combat controls" end
-    if retarget and (#solo.hits>0 or c.source.object.CurrentActionEffectNumber~=0) then return false end
+    if retarget and (#(group or solo).hits>0 or c.source.object.CurrentActionEffectNumber~=0) then return false end
     for i,id in ipairs(c.ids) do
         local value,goal=changes[id],life:sub(i,i)
         if (goal=="x")~=(c.kinds[i]=="x") or goal=="a" and value.hp==0

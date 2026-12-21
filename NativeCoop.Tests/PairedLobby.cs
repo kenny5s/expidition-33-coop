@@ -38,6 +38,19 @@ internal static class PairedLobby
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         var token = timeout.Token;
         var vm = BattleTests.Named(host, false);
+        // Dispatch UE-style timers on the simulated game thread. A timeout
+        // must release playback even if no further packets get through.
+        vm.DoString("""
+            delayed={}
+            function ExecuteWithDelay(ms,callback)
+                delayed[#delayed+1]={due=clockMs+ms,run=callback}
+            end
+            function timers()
+                for i=#delayed,1,-1 do
+                    if delayed[i].due<=clockMs then table.remove(delayed,i).run() end
+                end
+            end
+            """);
         var first = new PadState(0x100,0,0,0,0,0,0);
         var second = new PadState(0x200,0,0,0,0,0,0);
         var devices = new TestDevices(first);
@@ -89,6 +102,18 @@ internal static class PairedLobby
             LinkStatus? prior = null;
             bool expectStall = simulation?.MinimumRtt > 500;
             var player = devices.Player!;
+            long nextMail=0,nextFrame=0;
+            void Timers()
+            {
+                vm.Globals["clockMs"]=(double)NetworkSimulation.Now;
+                vm.DoString("timers()");
+            }
+            void Publish()
+            {
+                mail.Publish(1000,lobby);
+                vm.Globals["lobby"] = File.ReadAllText(Path.Combine(folder.FullName,"lobby.txt"));
+                nextMail=NetworkSimulation.Now+75;
+            }
             async Task Tick()
             {
                 try { await Task.Delay(10,token); }
@@ -98,8 +123,16 @@ internal static class PairedLobby
                 }
                 await lobby.Advance();
                 if (lobby.Page != "paired") throw new IOException($"Disconnected. {lobby.Note}");
-                vm.DoString("tick()");
-                player.Scene=BattleTests.Read(vm);
+                Timers();
+                if (NetworkSimulation.Now>=nextMail) Publish();
+                if (NetworkSimulation.Now>=nextFrame)
+                {
+                    vm.DoString("tick()");
+                    player.Scene=BattleTests.Read(vm);
+                    nextFrame=NetworkSimulation.Now+50;
+                    if (!expectStall && player.Scene.Battle?.Opening?.Phase=='x')
+                        throw new InvalidDataException($"Windup expired in {lobby.Note}");
+                }
                 var sample = lobby.Status;
                 if (sample?.RoundTripMs is long rtt && !ReferenceEquals(prior,sample)) times.Add(rtt);
                 prior = sample;
@@ -118,21 +151,27 @@ internal static class PairedLobby
                 ('g',"groupAim()","Ken (P1) defends all")
             })
             {
-                mail.Publish(1000,lobby);
-                vm.Globals["lobby"] = File.ReadAllText(Path.Combine(folder.FullName,"lobby.txt"));
+                Publish();
+                Timers();
                 vm.DoString(script + " tick() tick()");
                 var observed = BattleTests.Read(vm);
                 if (observed.Battle?.Cue!=kind || !vm.DoString("return battle.hint").String.Contains(hint))
                     throw new InvalidDataException($"No matching {kind} HUD");
                 player.Scene=observed;
+                nextFrame=NetworkSimulation.Now+50;
+                if (kind!='t' && observed.Battle?.Opening is not { Phase:'w', Peer:0 })
+                    throw new InvalidDataException($"No opening handshake for {kind}");
                 if (expectStall)
                 {
                     while (lobby.Status?.Phase != "stalled") await Tick();
-                    for (int i=0; i<20; i++) await Tick();
+                    if (kind=='t') continue;
+                    while (player.Scene.Battle?.Opening?.Phase!='x') await Tick();
+                    if (!vm.DoString("return seq.rate==1").Boolean)
+                        throw new InvalidDataException("Stall left an animation slowed");
                     if (lobby.Status?.Phase != "stalled") throw new InvalidDataException("Unstable stall");
                     await Send("stalled");
                     if (await Receive()!="stalled") throw new InvalidDataException("Peer did not stall");
-                    if (host) Console.WriteLine("Both peers stalled as expected. No remote inputs or corrections.");
+                    if (host) Console.WriteLine("Both peers stalled and restored animation speed. No remote inputs or corrections.");
                     break;
                 }
                 var expected = kind is 't' or 'q' ? (host ? new Pads(default,second) : default)
@@ -141,13 +180,15 @@ internal static class PairedLobby
                 // running clocks and wait for fresh samples before advancing.
                 int start = times.Count;
                 while (times.Count - start < 12 || player.Outputs != expected ||
+                    kind!='t' && player.Scene.Battle?.Opening?.Phase!='a' ||
                     lobby.Status?.Phase != "live" || !host && player.Update?.Battle?.Cue!=kind)
                 {
                     await Tick();
                 }
                 await Send(kind.ToString());
                 if (await Receive()!=kind.ToString()) throw new InvalidDataException("Unmatched phase");
-                if (host) Console.WriteLine($"Paired {kind}: {hint}, {lobby.Note}");
+                if (host) Console.WriteLine($"Paired {kind}: {hint}, {lobby.Note}" +
+                    (kind=='t' ? "" : " (opening confirmed)"));
             }
             if (!expectStall)
             {
@@ -178,6 +219,43 @@ internal static class PairedLobby
                     if (await Receive() != "recovered") throw new InvalidDataException("Peer failed to recover");
                     if (host) Console.WriteLine($"Both peers released controls during the {pause} ms interruption and resumed without reconnecting.");
                 }
+                // Contradict one completed defense on purpose. A subsequent
+                // normal-looking turn must not silently re-enable the relay.
+                vm.DoString(host ? "receive(hs,false,false,true)" : "receive(hs,true,false,false)");
+                while (lobby.Status?.Phase!="conflict" || player.Outputs!=default || player.Update!=null)
+                    await Tick();
+                await Send("conflict");
+                if (await Receive()!="conflict") throw new InvalidDataException("Peer missed conflict");
+                vm.DoString("boss.CurrentBattleSkill=nil turn() tick()");
+                player.Scene=BattleTests.Read(vm);
+                for (int i=0;i<8;i++) await Tick();
+                if (lobby.Status?.Phase!="conflict" || player.Outputs!=default || player.Update!=null)
+                    throw new InvalidDataException("A new turn cleared conflicting results");
+                vm.DoString("beforeLoad() afterLoad() tick() tick()");
+                player.Scene=BattleTests.Read(vm);
+                if (player.Scene.LoadNumber!=1) throw new InvalidDataException("Missing reload marker");
+                while (lobby.Status?.Phase!="live" || player.Outputs!=(host ? new Pads(default,second) : default) ||
+                    !host && player.Update?.LoadNumber!=1) await Tick();
+                await Send("reloaded");
+                if (await Receive()!="reloaded") throw new InvalidDataException("Peer missed reload");
+                if (host) Console.WriteLine("Parry versus hit suspended both peers through the next turn. Matching reload restored play.");
+                // Reproduce the live split with no active opening. One game
+                // can finish while the other is still resolving its turns.
+                vm.DoString(host ? "notify(bs,4,true)" : "notify(bs,4,false)");
+                while (lobby.Status?.Phase!="conflict" || player.Outputs!=default || player.Update!=null)
+                    await Tick();
+                await Send("critical");
+                if (await Receive()!="critical") throw new InvalidDataException("Peer missed critical split");
+                vm.DoString(host ? "pc.AC_jRPG_BattleManager.TurnCount=21" : "pc.AC_jRPG_BattleManager.TurnCount=17");
+                vm.DoString("tick() pc.fight=false tick()");
+                player.Scene=BattleTests.Read(vm);
+                if (player.Scene.Outcome?.LastTurn!=(host ? 21 : 17)) throw new InvalidDataException("Lost combat outcome");
+                for (int i=0;i<8;i++) await Tick();
+                if (lobby.Status?.Phase!="conflict" || player.Outputs!=default || player.Update!=null || lobby.WindupSettings!="")
+                    throw new InvalidDataException("Exploration cleared a critical mismatch");
+                await Send("world");
+                if (await Receive()!="world") throw new InvalidDataException("Peer missed post-battle check");
+                if (host) Console.WriteLine("Critical versus ordinary hit stayed blocked after 21 versus 17 turns.");
             }
             if (host)
             {

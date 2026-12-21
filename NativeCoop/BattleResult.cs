@@ -2,11 +2,65 @@ using System.Globalization;
 
 namespace NativeCoop;
 
+// Each game names an opening by the first local bridge revision that held
+// the windup. Clocks and revision numbers need not match across machines.
+internal sealed record Windup(char Phase, int Start, int Peer)
+{
+    internal static Windup Parse(string text, int revision)
+    {
+        static bool Index(string value, out int number) =>
+            int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number) &&
+            (number == 0 ? value == "0" : value[0] != '0');
+        if (text.Length < 4 || text[0] is not ('w' or 'a' or 'x') ||
+            text[1..].Split('.') is not [var local, var remote] ||
+            !Index(local,out int start) || start == 0 || start > revision ||
+            !Index(remote,out int peer) || text[0] == 'a' && peer == 0)
+            throw new InvalidDataException("Invalid combat opening");
+        return new(text[0],start,peer);
+    }
+
+    public bool Bound(Windup other) => Peer == other.Start && other.Peer == Start;
+    public bool Live(Windup other) => Phase == 'a' && other.Phase == 'a' && Bound(other);
+
+    // 0 = wait, 1 = echo this peer once, 2 = both games echoed the pair.
+    public int Decision(Windup other)
+    {
+        if (Phase != 'w' || other.Phase == 'x') return 0;
+        if (Bound(other)) return 2;
+        return Peer == 0 && other.Phase == 'w' && (other.Peer == 0 || other.Peer == Start) ? 1 : 0;
+    }
+}
+
+// Every NotifyListeners post-callback contributes one reason byte (hex)
+// and one critical flag. This is evidence of agreement, never a damage command.
+internal sealed record BattleOutcome(int Encounter, int LastTurn, string Damage)
+{
+    internal static string ReadDamage(string value)
+    {
+        if (value.Length is 0 or > 1536 || value.Length % 3 != 0)
+            throw new InvalidDataException("Bad damage history length");
+        for (int i=0; i<value.Length; i+=3)
+            if (!char.IsAsciiHexDigitUpper(value[i]) || !char.IsAsciiHexDigitUpper(value[i+1]) ||
+                value[i+2] is not ('0' or '1'))
+                throw new InvalidDataException("Bad damage observation");
+        return value;
+    }
+
+    public static BattleOutcome Parse(string field)
+    {
+        if (!field.StartsWith('!') || field[1..].Split(':') is not [var encounter,var turn,var hits] ||
+            !int.TryParse(encounter,NumberStyles.None,CultureInfo.InvariantCulture,out int n) || encounter[0]=='0' ||
+            !int.TryParse(turn,NumberStyles.None,CultureInfo.InvariantCulture,out int t) || turn.Length>1 && turn[0]=='0')
+            throw new InvalidDataException("Bad encounter result");
+        return new(n,t,hits=="-" ? "" : ReadDamage(hits));
+    }
+}
+
 // Compact metadata for the complete, sorted roster which follows it. References
 // are one-based indices in that roster. They never identify arbitrary UObjects.
 internal sealed record BattleResult(bool Host, int Encounter, int Revision,
     string Kinds, string Life, string Defense, string Targets, string Acquired, string Single,
-    string Events, string Shape, char Cue, int Seat, string Reactions)
+    string Events, string Shape, char Cue, int Seat, string Reactions, Windup? Opening = null, string Damage = "")
 {
     public int Defender => Cue == 'g' ? Seat : 0;
     public static BattleResult Parse(string word, int count)
@@ -15,7 +69,7 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
         static bool Number(string value, out int n) =>
             int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) &&
             n > 0 && value[0] != '0';
-        if (f.Length is not (10 or 12) || f[0] is not ("!H" or "!G") ||
+        if (f.Length is not (10 or 12 or 13) || f[0] is not ("!H" or "!G") ||
             !Number(f[1], out int battle) || !Number(f[2], out int seq) ||
             f[3].Length != count || f[3].Any(c => c is not ('p' or 'e' or 'x')) ||
             f[4].Length != count || f[4].Any(c => c is not ('a' or 'd' or 'q' or 'x')) ||
@@ -40,9 +94,11 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
                 if (f[4][n - 1] != 'a') shape.Append(n);
             }
         }
-        if (f[9] != "-")
+        var history = f[9].Split('#',2);
+        var damage = history.Length == 2 ? BattleOutcome.ReadDamage(history[1]) : "";
+        if (history[0] != "-")
         {
-            var events = f[9].Split(',');
+            var events = history[0].Split(',');
             if (events.Length > 128 || events.Any(e => e.Length < 2 || e[0] is not ('d' or 'r') ||
                 (e[1] == '.' ? !State.Name(e[2..]) :
                     !Number(e[1..], out int n) || n > count || f[3][n - 1] == 'x')))
@@ -51,7 +107,7 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
         int seat = 0;
         char cue = '-';
         string reactions = "-";
-        if (f.Length == 12)
+        if (f.Length >= 12)
         {
             if (f[10] is not [('g' or 's' or 'q' or 't'), >= '1' and <= '3'])
                 throw new InvalidDataException("Bad combat controller");
@@ -94,7 +150,10 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
                 }
             }
         }
-        return new(f[0] == "!H", battle, seq, f[3], f[4], f[5], f[6], f[7], f[8], f[9], shape.ToString(), cue, seat, reactions);
+        var opening = f.Length == 13 ? Windup.Parse(f[12],seq) : null;
+        if (opening != null && (cue == 't' || opening.Phase == 'w' && reactions != "-"))
+            throw new InvalidDataException("Invalid windup phase");
+        return new(f[0] == "!H", battle, seq, f[3], f[4], f[5], f[6], f[7], f[8], history[0], shape.ToString(), cue, seat, reactions, opening, damage);
     }
 
     public bool SameBattle(BattleResult other) =>
@@ -113,5 +172,9 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
     public bool CanRetarget(BattleResult other) => Cue == 's' && other.Cue == 's' &&
         Reactions == "-" && other.Reactions == "-" && !SameTargets(other);
 
-    public bool Aligned(BattleResult other) => SameBattle(other) && SameLife(other) && SameCue(other) && SameTargets(other);
+    public bool SameOpening(BattleResult other) => Opening == null ? other.Opening == null :
+        other.Opening != null && Opening.Live(other.Opening);
+
+    public bool Aligned(BattleResult other) => SameBattle(other) && SameLife(other) && SameCue(other) &&
+        Damage == other.Damage && SameTargets(other) && SameOpening(other);
 }

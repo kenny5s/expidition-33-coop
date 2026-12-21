@@ -4,6 +4,18 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
+if (args is ["--dual-live",var rootDirectory,var privateSource])
+{
+    try { await DualLive.Run(rootDirectory,privateSource); }
+    catch (OperationCanceledException) when (File.Exists(Path.Combine(rootDirectory,"stop"))) { }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Dual game test failed. {ex.Message}");
+        Environment.ExitCode=1;
+    }
+    return;
+}
+
 if (args is ["--paired-lobby" or "--paired-guest", ..])
 {
     try { await PairedLobby.Run(args[0] == "--paired-lobby", args[1..]); }

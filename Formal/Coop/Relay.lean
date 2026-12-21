@@ -50,6 +50,83 @@ theorem assigned_is_reachable (l : Layout) (seat : Nat) (h : seat < l.hosts + l.
   · exact ⟨.host,seat,by simp [route,owns,own]⟩
   · exact ⟨.guest,seat-l.hosts,by simp [route,owns]; omega⟩
 
+/- Once the session has checked both action descriptors, both games must
+   echo the other game's opening revision. Revision zero means no echo.
+   These decisions authorize relay input, not a native damage callback. -/
+namespace Windup
+
+inductive Phase | waiting | active | missed deriving DecidableEq, Repr
+
+structure Ticket where
+  phase : Phase
+  start : Nat
+  peer : Nat
+  deriving DecidableEq, Repr
+
+def pairedOpening (a b : Ticket) : Prop := a.peer = b.start ∧ b.peer = a.start
+instance (a b) : Decidable (pairedOpening a b) := by unfold pairedOpening; infer_instance
+
+def decision (a b : Ticket) : Nat :=
+  if a.phase ≠ .waiting ∨ b.phase = .missed then 0
+  else if pairedOpening a b then 2
+  else if a.peer = 0 ∧ b.phase = .waiting ∧ (b.peer = 0 ∨ b.peer = a.start) then 1
+  else 0
+
+def live (a b : Ticket) : Bool :=
+  decide (a.phase = .active ∧ b.phase = .active ∧ pairedOpening a b)
+
+theorem grant_requires_both (a b : Ticket) (grant : decision a b = 2) :
+    a.phase = .waiting ∧ b.phase ≠ .missed ∧ a.peer = b.start ∧ b.peer = a.start := by
+  unfold decision at grant
+  split at grant <;> simp_all [pairedOpening]
+  grind
+
+theorem cannot_rebind (a b : Ticket) (h : a.peer ≠ 0) (stale : a.peer ≠ b.start) :
+    decision a b = 0 := by simp [decision, pairedOpening, h, stale]
+
+theorem expired (a b : Ticket) (miss : b.phase = .missed) :
+    decision a b = 0 ∧ decision b a = 0 ∧ live a b = false ∧ live b a = false := by
+  simp [decision, live, miss]
+
+theorem live_symmetric (a b : Ticket) : live a b = live b a := by
+  simp [live, pairedOpening, and_comm, and_left_comm, and_assoc]
+
+theorem no_reuse (a b : Ticket) (ok : live a b = true) (next : Nat) (fresh : next ≠ a.start) :
+    live { a with start := next } b = false := by
+  simp [live, pairedOpening] at ok
+  simp [live, pairedOpening, ok.2.2.2, Ne.symm fresh]
+
+end Windup
+
+/- Same map, load and encounter. Observe the reason and critical flag at
+   NotifyListeners. Neither game may edit evidence already published. -/
+namespace DamageLog
+
+abbrev History := List (Nat × Bool)
+
+def conflict (a b : History) : Bool := decide (¬ (a <+: b ∨ b <+: a))
+
+def resumeWorld (a b : History) (x y : Nat) : Bool := decide (a = b ∧ x = y)
+
+theorem delayed (a extra : History) : conflict a (a ++ extra) = false := by
+  simp [conflict]
+
+theorem irreversible (a b tailA tailB : History) (h : conflict a b = true) :
+    a ++ tailA ≠ b ++ tailB := by
+  have no : ¬ (a <+: b ∨ b <+: a) := of_decide_eq_true h
+  intro same
+  exact no (List.prefix_or_prefix_of_prefix (List.prefix_append a tailA)
+    (same.symm ▸ List.prefix_append b tailB : b <+: a ++ tailA))
+
+theorem critical_split (r : Nat) (a b : History) :
+    conflict ((r,true)::a) ((r,false)::b) = true := by
+  simp [conflict, List.IsPrefix]
+
+theorem return_requires_both (a b : History) (x y : Nat) :
+    resumeWorld a b x y = true ↔ a = b ∧ x = y := by simp [resumeWorld]
+
+end DamageLog
+
 structure Point where
   x : Int
   y : Int

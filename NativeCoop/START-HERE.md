@@ -53,11 +53,21 @@ If the connection drops after loading, restart both launchers and use **1** on t
 
 Both players should extract the same new ZIP into separate fresh folders. Keep the previous host folder for its private campaign. The combat update activates automatically. Play your assigned characters as usual. The host game supplies attack targets, living characters' HP, AP, initiative and hit and parry flags. The guest still runs its own animations and ability logic. This is an experimental build. Start with a disposable checkpoint.
 
+### Attack synchronization
+
+In a menu lobby or private campaign, a supported attack can briefly slow on both PCs while **Synchronizing attack** appears. Wait for the normal cue. For a player attack, the selected player handles the quick-time events. For a defense, follow the player name on the HUD. When the two games confirm the opening, the controller owner can get a short head start. The mod makes no deliberate timing adjustments between hits.
+
+- **Missed attack sync** means the opening could not be confirmed in time or an effect already started. The animation resumes locally. Remote controls and stat corrections stay suspended for that opening. Compare the outcome before continuing.
+- **Waiting for damage results** means one game has seen more hits than the other. Give the other game time to catch up.
+- **Different combat results** means the games disagreed on an attack, damage history or final turn, or the bridge lost reliable damage observations. Independent critical rolls can trigger this even on a fast connection. Stop entering commands. A new turn or a return to exploration cannot clear this warning. In a private campaign, have the host press **F7** to reload the latest primary checkpoint on both PCs. This discards unsaved progress. With independent saves, reload matching checkpoints on both PCs.
+
+This is an experimental timing aid. Some skills have no controllable sequence at the first observation. Physical controllers and native effects can still run locally. Check both screens when testing parries, counters, knockouts and revivals.
+
 ### Group Defense
 
 **P1 defends the party by default in new menu lobbies.** In **Multiplayer → Host**, pick the controller layout. Before **Open Lobby**, select **Group Defense → One Defender** and choose P1, P2 or P3 from the available controllers. Choose **Group Defense → Individual** to keep normal character assignments for all attacks. The new selection appears in the lobby text and travels in the private invitation. The guest uses **Multiplayer → Join → Paste Invite**. Start a new lobby to change the setting.
 
-When **GROUP ATTACK / P2 defends all** appears, only P2 should dodge, parry, jump or trigger a jump counter. Wait for your normal cue to counter. If P2 is on the guest PC, that PC plays the original windup. The other PC can briefly slow the opening of the enemy sequence to allow the controller report to arrive. Controllers on the same PC share one animation clock. Single-target attacks still use your regular assignments.
+When **GROUP ATTACK / P2 defends all** appears, only P2 should dodge, parry, jump or trigger a jump counter. Wait for your normal cue to counter. After opening synchronization, the other PC can briefly slow the enemy sequence to allow P2's controller report to arrive. Controllers on the same PC share one animation clock. Single-target attacks still use your regular assignments.
 
 The warning uses the in-game latency display and needs a compatible HUD. It appears when the game declares an area counter or identifies multiple living hero targets. Attacks that reveal targets one at a time can be missed. If the display reports individual defense, follow the normal assignments. Avoid opening the original mod's assignment settings during a group attack.
 

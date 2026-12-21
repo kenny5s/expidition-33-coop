@@ -53,7 +53,7 @@ internal sealed class MenuMailbox(string folder)
 
     internal void Publish(long now, Lobby lobby)
     {
-        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.RosterSettings}{lobby.Note}\n";
+        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.WindupSettings}{lobby.RosterSettings}{lobby.Note}\n";
         File.WriteAllText(Path.Combine(folder, "lobby.txt"), text, Encoding.ASCII);
     }
 }
@@ -107,6 +107,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     Task? play;
     volatile LinkStatus? link;
     internal LinkStatus? Status => link;
+    internal string WindupSettings => (Page is "paired" or "campaignhost" or "campaignjoin") && link?.Phase!="conflict"
+        ? link?.Windup ?? "W0.0.0 " : "";
     CampaignLink? campaignLink;
     long testing, until;
     string? message;
@@ -176,6 +178,10 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             "cue" => "Waiting for matching combat controls",
             "qte" => "Waiting for attack QTE",
             "single" => "Waiting for defense",
+            "windup" => "Synchronizing attack",
+            "damage" => "Waiting for damage results",
+            "missed" => "Missed attack sync  /  Check both games",
+            "conflict" => "Different combat results  /  Reload checkpoint",
             "paused" => "Paused or loading",
             "peer" => "Waiting for peer",
             "controllers" => "Waiting for peer controllers",

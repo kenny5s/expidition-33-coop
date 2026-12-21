@@ -98,11 +98,11 @@ internal sealed class Prediction
         var next = new[] { p[0]+vx*lead, p[1]+vy*lead, p[2]+vz*lead };
         if (next.Any(x => Math.Abs(x) > 100_000_000)) return current;
         for (int i = 0; i < 3; i++) fields[3+i] = next[i].ToString("F2", CultureInfo.InvariantCulture);
-        return new(string.Join(' ', fields), current.Context, next);
+        return current with { Text=string.Join(' ', fields), Position=next };
     }
 }
 
-internal sealed record LinkStatus(string Phase, long? RoundTripMs, int LeadMs = 0);
+internal sealed record LinkStatus(string Phase, long? RoundTripMs, int LeadMs = 0, string? Windup = null);
 
 // A short, bounded head start for the designated pad. Count each acknowledgement
 // once. Echo includes the sender's poll interval, so this is only an estimate.
@@ -138,6 +138,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     readonly Lock gate = new();
     readonly PadLayout layout = (game as IPlayer)?.Layout ?? PadLayout.Pair;
     readonly CombatInput first = new(), second = new();
+    readonly CombatAgreement agreement = new();
     PadCheck check = new(true, 0);
     uint seen;
     long hostStartUntil;
@@ -151,6 +152,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     long received, lastCapture, lastStatus;
     (State? State, Pads Pads) local;
     string? status;
+    string? lastSignal;
 
     internal void Step(long now, Packet? incoming = null)
     {
@@ -207,13 +209,16 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 lastCapture = now;
             }
             string reason;
+            string? signal = null;
             bool synchronized = false, sampling = false, repairing = false;
             Pads input = default;
+            bool conflict = !compare && agreement.Blocked(local.State, remote?.State);
             if (remote == null || remote.Echo == 0) reason = "Waiting for peer";
             else if (now - received > 250 || now - remote.Echo > 500) reason = "Link stalled";
             else if (!check.Ready) reason = check.Prompt;
             else if (layout.Multi && (!remote.Ready || remote.Seen != check.Revision)) reason = "Waiting for peer controllers";
             else if (!campaignReady) reason = "Waiting for host checkpoint";
+            else if (conflict) reason = "Different combat results. Reload a shared checkpoint";
             else if (local.State == null) reason = game is ComparisonGame check
                 ? check.Status(now) : "Local standby. Check F8, game focus, pad and UE4SS.log";
             else if (remote.State == null) reason = "Peer in standby";
@@ -226,6 +231,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 reason = "Waiting for fresh combat result";
             else
             {
+                if (!compare) signal = local.State.WindupSignal(remote.State);
                 sampling = !compare && !local.State.Paused && !remote.State.Paused;
                 if (sampling)
                 {
@@ -247,7 +253,13 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 repairing = !compare && !synchronized &&
                     (host ? remote.State.CanInstall(local.State) : local.State.CanInstall(remote.State));
                 reason = synchronized ? "Live" : repairing ? "Reconciling host combat result" :
+                    local.State.Battle is {} a && remote.State.Battle is {} b && a.SameBattle(b) &&
+                    a.Damage!=b.Damage ? "Waiting for damage observations" :
                     local.State.WaitingForLife(remote.State) ? "Waiting for KO or revive effects" :
+                    local.State.Battle?.Opening?.Phase == 'x' || remote.State.Battle?.Opening?.Phase == 'x'
+                        ? "Missed combat opening" :
+                    local.State.Battle?.Opening?.Phase == 'w' || remote.State.Battle?.Opening?.Phase == 'w'
+                        ? "Synchronizing combat opening" :
                     local.State.Battle is { } here && remote.State.Battle is { } there && here.SameBattle(there) &&
                     !here.SameCue(there) ? (here.Cue != there.Cue || here.Seat != there.Seat ?
                         "Waiting for matching combat controls" : here.Cue switch
@@ -259,17 +271,22 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     "Paused. " + local.State.Difference(remote.State);
             }
 
-            if (monitor != null && (incoming != null || reason != status))
+            if (monitor != null && (incoming != null || reason != status || signal != lastSignal))
             {
+                lastSignal = signal;
                 var phase = reason switch
                 {
                     "Live" => "live",
                     "Reconciling host combat result" => "combat",
                     "Waiting for KO or revive effects" => "life",
+                    "Waiting for damage observations" => "damage",
                     "Waiting for group defense" => "defense",
                     "Waiting for matching combat controls" => "cue",
                     "Waiting for attack QTE" => "qte",
                     "Waiting for defense" => "single",
+                    "Synchronizing combat opening" => "windup",
+                    "Missed combat opening" => "missed",
+                    "Different combat results. Reload a shared checkpoint" => "conflict",
                     "Link stalled" => "stalled",
                     "Waiting for peer" => "waiting",
                     "Waiting for peer controllers" => "controllers",
@@ -280,7 +297,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     _ => "mismatch"
                 };
                 monitor(new(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null,
-                    phase is "live" or "combat" or "mismatch" ? defenseTiming.LeadMs : 0));
+                    phase is "live" or "combat" or "mismatch" or "windup" ? defenseTiming.LeadMs : 0, signal));
             }
             if (synchronized && !compare)
             {
@@ -358,8 +375,9 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     }
                     if (now - (received == 0 ? start : received) > 8000) throw new TimeoutException("Peer timed out");
                     Step(now);
-                    frame = new(now, remote?.Tick ?? 0, local.State is { Paused: false } ? local.Pads : default,
-                        local.State, check.Revision, seen, check.Ready);
+                    var advertised = agreement.Outgoing(local.State);
+                    frame = new(now, remote?.Tick ?? 0, advertised is { Paused: false } ? local.Pads : default,
+                        advertised, check.Revision, seen, check.Ready);
                 }
                 if (last != null && (frame.Tick == last.Tick || (campaign?.Sending != true && frame.Tick - last.Tick < 40 &&
                     frame.Pads == last.Pads && frame.Revision == last.Revision && frame.Seen == last.Seen &&

@@ -89,6 +89,8 @@ internal static class TraceTests
             missing=false
             for i=1,20 do tracer.poll() end
             assert(file(1):find("ready") and scans==1)
+            local observed=0
+            assert(tracer.watchDamage(function() observed=observed+1 end))
             assert(paths.ProcessDealtRawDamages:find("BP_BattleBuffComponent_C:"))
             event("ApplyActiveModifiers",a)
             event("AddDamageModifier",a)
@@ -111,6 +113,7 @@ internal static class TraceTests
             assert(scans==1 and not hooks.BP_LU_Unloaded)
             keys[6]()
             local good=file(1)
+            assert(observed==2)
             assert(good:find("end 35 ok") and not good:find("100003"),good)
             assert(good:find("30 21 cancel 6 2 3 0 0 0") and good:find("35 22 ResurrectInternal 0 0 2"),good)
             event("InitFinalDamages",a)
@@ -134,7 +137,7 @@ internal static class TraceTests
             end
             actor.AC_jRPG_CharacterStats=hero
             local manager=pc.AC_jRPG_BattleManager
-            command("a","auto effects\nstats.SetHP")
+            command("a","auto effects\nstats.SetHP\ndamage.GetCriticalRollToBeat\ndamage.RollCriticalHit")
             assert(hooks.SetHP and not file(5))
             event("StartBattle",manager)
             event("StartBattleNEW",manager)
@@ -145,6 +148,9 @@ internal static class TraceTests
             tracer.poll()
             event("SetHP",hero)
             event("OnBattleSequenceStarts",actor)
+            a.CriticalRoll=37.125
+            event("GetCriticalRollToBeat",a,37.125)
+            event("RollCriticalHit",a)
             event("ProcessDealtRawDamages",stats,a)
             closeHit(a,false)
             event("OnBattleSequenceFinished",actor)
@@ -159,6 +165,8 @@ internal static class TraceTests
             event("StopBattleSystems",manager)
             tracer.world(pc) -- stale true must not reopen the battle
             assert(file(5):find(" ok\n$") and not file(6),file(5))
+            assert(file(5):find("GetCriticalRollToBeat 0 0 3 0 0 0 37125000 37125000 1"))
+            assert(file(5):find("RollCriticalHit 0 0 3 0 0 0 0"))
             local _,count=file(5):gsub("probe.stats.SetHP","")
             assert(count==2 and file(5):find("probe.manager.RegisterPendingResurrect"),file(5))
             automatic=file(5)

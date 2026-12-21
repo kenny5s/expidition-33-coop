@@ -7,14 +7,34 @@ def number (s : String) : Except String Nat := do
   let some n := s.toNat? | throw "expected a natural number"
   return n
 
-def parseRow (fields : List String) : Except String Row := do
-  let [n,t,tag,k,src,dst,r,c,i] := fields | throw "expected nine fields"
+structure Observation extends Row where
+  sample : Option (Nat × Int) := none
+  outcome : Option Bool := none
+
+def parseRow (fields : List String) : Except String Observation := do
+  let [n,t,tag,k,src,dst,r,c,i] := fields.take 9 | throw "expected nine fields"
   let reason ← number r
   let crit ← number c
   if reason > 255 || crit > 1 then throw "invalid damage metadata"
-  return ⟨← number n,← number t,tag,← number k,← number src,← number dst,reason,crit == 1,← number i⟩
+  let row : Row := ⟨← number n,← number t,tag,← number k,← number src,← number dst,reason,crit == 1,← number i⟩
+  match tag, fields.drop 9 with
+  | _, [] => return ⟨row,none,none⟩
+  | "probe.damage.RollCriticalHit", [flag] =>
+    unless flag == "0" || flag == "1" do throw "invalid critical result"
+    return ⟨row,none,some (flag == "1")⟩
+  | "probe.damage.GetCriticalRollToBeat", [n,t,flag] =>
+    let draw ← number n
+    let some goal := t.toInt? | throw "invalid critical threshold"
+    if draw > 100000000 || goal.natAbs > 10000000000 || !(flag == "0" || flag == "1") then
+      throw "invalid critical sample"
+    -- The original double comparison resolves ties in the rounded values.
+    if ((draw : Int) < goal && flag != "1") || ((draw : Int) > goal && flag != "0") then
+      throw "inconsistent critical sample"
+    return ⟨row,some (draw,goal),some (flag == "1")⟩
+  | _, _ => throw "unexpected extra fields"
 
-def checkTrace (text : String) (verbose requireRevival requireBattle : Bool) : IO UInt32 := do
+def checkTrace (text : String) (verbose requireRevival requireBattle : Bool)
+    (capture : Option (IO.Ref (Array Observation)) := none) : IO UInt32 := do
   if !text.endsWith "\n" then throw <| IO.userError "Truncated record"
   let header :: lines := ((text.replace "\r\n" "\n").splitOn "\n").dropLast
     | throw <| IO.userError "Wrong trace format or model build"
@@ -29,6 +49,7 @@ def checkTrace (text : String) (verbose requireRevival requireBattle : Bool) : I
   let mut last := ""
   let mut totals : Std.HashMap String Nat := {}
   let mut audit : Audit := {}
+  let mut rows := #[]
   let mut ready := false
   let mut sealed := false
   for line in lines do
@@ -63,6 +84,7 @@ def checkTrace (text : String) (verbose requireRevival requireBattle : Bool) : I
     | fields =>
       if !ready || audit.count ≥ 50000 then throw <| IO.userError "Outside recording window"
       let r ← IO.ofExcept (parseRow fields)
+      if capture.isSome then rows := rows.push r
       unless hooks.contains r.tag do throw <| IO.userError s!"Unregistered hook at #{r.seq}"
       if r.seq == 1 then
         starts := ["battle.start","battle.new","battle.trigger"].contains r.tag
@@ -74,7 +96,7 @@ def checkTrace (text : String) (verbose requireRevival requireBattle : Bool) : I
       if boundaries.contains r.tag || extraProbe r.tag then
         totals := totals.insert r.tag (totals.getD r.tag 0 + 1)
       if verbose then IO.println line
-      match observe audit r with
+      match observe audit r.toRow with
       | .ok next => audit := next
       | .error problem =>
         IO.eprintln s!"Trace rejected at #{r.seq} tick {r.tick} damage {r.key} ({r.tag}) / {problem}"
@@ -108,16 +130,77 @@ def checkTrace (text : String) (verbose requireRevival requireBattle : Bool) : I
     IO.eprintln "Inconclusive. No same-actor request, death, Cancel(0) exit and internal completion in order."
     return (2 : UInt32)
   IO.println "Matched the observable order for completed paths. Passive coverage depends on the classes loaded during capture."
+  if let some dest := capture then dest.set rows
+  return 0
+
+def readTrace (path : String) : IO String := do
+  if (← (System.FilePath.mk path).metadata).byteSize > 16777216 then
+    throw <| IO.userError "Trace exceeds 16 MiB"
+  IO.FS.readFile path
+
+-- Process-local IDs and polling ticks cannot identify the same object or
+-- instant on two PCs. Compare only the ordered callback and damage fields.
+def comparePair (first second : String) : IO UInt32 := do
+  let a ← IO.mkRef #[]
+  let b ← IO.mkRef #[]
+  IO.println "Host"
+  let host ← readTrace first
+  let hostCode ← checkTrace host false false true (some a)
+  unless hostCode == 0 do return hostCode
+  IO.println "Guest"
+  let guest ← readTrace second
+  let guestCode ← checkTrace guest false false true (some b)
+  unless guestCode == 0 do return guestCode
+  let profile := fun (s : String) => ((s.replace "\r\n" "\n").splitOn "\n").filter
+    (fun line => line.startsWith "scope " || line.startsWith "hook ")
+  if profile host != profile guest then
+    IO.eprintln "Inconclusive. Different recording scopes or hook sets."
+    return 2
+  let x ← a.get
+  let y ← b.get
+  let showRow := fun (r : Observation) => match r.sample, r.outcome with
+    | some (draw,goal), some pass => s!"{r.tag} draw {draw} threshold {goal} passed {pass} (millionths)"
+    | _, some critical => s!"{r.tag} critical {critical}"
+    | _, _ => s!"{r.tag} reason {r.reason} critical {r.crit}"
+  let evidence := fun (r : Observation) => (r.tag,r.reason,r.crit,r.outcome)
+  IO.println s!"Event counts {x.size} / {y.size}"
+  let hits := fun (r : Observation) => r.tag == "notify"
+  let samples := fun (r : Observation) => r.sample.isSome
+  let draws := x.filter samples
+  let other := y.filter samples
+  IO.println s!"Critical comparisons sampled {draws.size} / {other.size}"
+  for l in draws, r in other, i in [:draws.size] do
+    if l.sample != r.sample then
+      IO.println s!"First differing critical inputs at sample {i+1}. Host #{l.seq} {showRow l}. Guest #{r.seq} {showRow r}."
+      break
+  let u := x.filter hits
+  let v := y.filter hits
+  IO.println s!"Damage notifications {u.size} / {v.size}"
+  for l in u, r in v, i in [:u.size] do
+    if evidence l != evidence r then
+      IO.println s!"First differing damage notification {i+1}. Host #{l.seq} {showRow l}. Guest #{r.seq} {showRow r}."
+      break
+  for l in x, r in y, i in [:x.size] do
+    if evidence l != evidence r then
+      IO.println s!"First differing event #{i+1}. Host {showRow l}. Guest {showRow r}."
+      return 1
+  if x.size != y.size then
+    IO.println s!"One recording ended before event #{min x.size y.size + 1}."
+    return 1
+  IO.println "Same ordered callback names, reasons and critical flags. Actor identities and damage amounts are outside this comparison."
   return 0
 
 def main (args : List String) : IO UInt32 := do
+  if let ["--compare",first,second] := args then
+    try return ← comparePair first second
+    catch err =>
+      IO.eprintln s!"Inconclusive / {err}"
+      return 2
   let path :: flags := args | throw <| IO.userError "CheckTrace.lean FILE [--verbose] [--require-queued-revival] [--require-battle]"
   unless flags.all (["--verbose","--require-queued-revival","--require-battle"].contains ·) && flags.eraseDups == flags do
     throw <| IO.userError "Unexpected argument"
   try
-    if (← (System.FilePath.mk path).metadata).byteSize > 16777216 then
-      throw <| IO.userError "Trace exceeds 16 MiB"
-    return ← checkTrace (← IO.FS.readFile path) (flags.contains "--verbose") (flags.contains "--require-queued-revival") (flags.contains "--require-battle")
+    return ← checkTrace (← readTrace path) (flags.contains "--verbose") (flags.contains "--require-queued-revival") (flags.contains "--require-battle")
   catch err =>
     IO.eprintln s!"Inconclusive / {err}"
     return (2 : UInt32)

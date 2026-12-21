@@ -1,6 +1,6 @@
 # Check combat order in a live fight
 
-Use the Steam overlay from this checkout on build **23765773**. F6 works in singleplayer or co-op and does not arm sync. Both players need the same bridge for multiplayer. Each PC records locally, with no trace data in the game packets.
+Use the Steam overlay from this checkout on build **23765773**. F6 works in singleplayer or co-op and does not arm sync. Both players need the same bridge for multiplayer. Trace files and sampled random values stay local. The multiplayer relay separately exchanges damage reasons and critical flags.
 
 Use a disposable private checkpoint for experiments. For farming on your usual Steam profile, close the game and use [Singleplayer.cmd](../NativeCoop/START-HERE.md#singleplayer-with-a-backup) with the same prepared `Play` folder. The launcher backs up the slot and index first. Load that slot from the original menu. Autosaves go to your normal game profile. A previous Auto configuration stays active across launches. To enable Auto for a new view, run the command below once. The watcher is optional.
 
@@ -71,13 +71,31 @@ The private recordings are under `Play\Sandfall\Binaries\Win64\ue4ss\Mods\Native
 * **Exit 1** means a record or an ordering constraint was rejected. Inspect the first reported sequence number and damage ID. Capture again starting before the action. A partial recording or a missed hook can look like a script mismatch.
 * **Exit 2** means the recording is inconclusive, for example a truncated file, missing required hooks, no complete modeled hit or a still-open hit. A map change closes an active recording as inconclusive. The tracer stops on unreadable arguments, write failure, 50,000 events or a 2,048-line buffer overflow.
 
-The header pins the model version. The PowerShell wrapper also checks the current Steam manifest and installed tracer. A copied file alone cannot attest which build produced it. Each event has nine space-separated fields.
+The header pins the model version. The PowerShell wrapper also checks the current Steam manifest and installed tracer. A copied file alone cannot attest which build produced it. Each event starts with nine space-separated fields.
 
 ```text
 sequence tick event damage source target reason critical passiveInstance
 ```
 
 Sequence is the order of callback **returns**. Tick is a coarse polling counter, usually about 50 ms per tick. It cannot resolve timing windows. IDs are local to one recording. Zero in an ID field means unavailable or inapplicable. The reason field contains the miss reason on `cancel`, the damage reason on other damage events and zero on actor observations. A miss reason of zero is meaningful. The recorder writes no addresses, save contents, player names, invite codes or network details.
+
+## Compare two recordings
+
+Use the same probes on both games. The [local two-instance harness](../NativeCoop.Tests/Testing.md#optional-local-campaign) selects them automatically. For separate PCs, include `damage.GetCriticalRollToBeat,damage.RollCriticalHit` in each Auto probe selection. Run from the repository root with a matching pair of complete fights.
+
+```powershell
+Set-Location Formal
+lake build
+lake env lean --run CheckTrace.lean --compare 'C:\path\to\host.e33trace' 'C:\path\to\guest.e33trace'
+```
+
+Both recordings must independently pass the whole-battle check and use matching recording scopes and hooks. Exit 0 means the ordered event names, reasons, critical flags and observed comparison outcomes matched. Exit 1 reports a rejected trace or the first differing event. Exit 2 means the comparison was inconclusive. The report ignores process-local IDs and ticks. Equal observations cannot establish equal participants, damage amounts, passive effects or rewards.
+
+In build 23765773, `ReceiveDamageFromObject` calls `ProcessDealtDamageCriticalHitChance` at offset 6962 and `RollCriticalHit` at 7029. The latter samples 0–100 at 406 and can override that value. Its ordinary comparison reads the threshold at 570, tests less than or equal at 593 and calls `SetIsCriticalHit` at 631. These precede the damage modifier block.
+
+When readable, the threshold probe appends the effective draw and threshold in millionths of a percentage point and the result of comparing the original values. The roll probe appends the resulting critical flag. A nine-field probe marker alone means the value is unavailable. The comparator reports different inputs separately because two draws can still give the same outcome. No probe calls the getter, rerolls damage or edits a value.
+
+The first paired Clea’s Tower capture had 713 host events and 564 guest events. The first 94 callback names, reasons and critical flags agreed. At event 95, `ApplyActiveModifiers` saw a critical on the host and an ordinary hit on the guest. The first damage notification still disagreed at host event 122 and guest event 120. The fights ended after 21 and 17 manager turns with 18 and 13 completed damage paths. Neither recording included the new roll probes or passive callbacks. The origin of the split remains unconfirmed.
 
 ## What Lean checks
 

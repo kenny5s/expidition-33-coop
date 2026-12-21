@@ -160,6 +160,24 @@ end
 local function param(p)
     return p and p:get()
 end
+
+-- Optional diagnostics for paired tests. These are post-callback values,
+-- never calls to the RNG or the threshold getter. Missing parameters leave
+-- the old nine-column marker intact. No float is used as a network decision.
+local function criticalSample(tag,obj,out)
+    if tag=="probe.damage.GetCriticalRollToBeat" then
+        local draw,goal=obj.CriticalRoll,param(out)
+        assert(type(draw)=="number" and draw>=0 and draw<=100)
+        assert(type(goal)=="number" and math.abs(goal)<=10000)
+        -- Compare before rounding for display. Forced rolls can be 0 or 100.
+        return string.format(" %d %d %d",math.floor(draw*1000000+0.5),
+            math.floor(goal*1000000+0.5),draw<=goal and 1 or 0)
+    end
+    local v=obj.IsCriticalHit
+    assert(v==true or v==false or v==1 or v==0)
+    return (v==true or v==1) and " 1" or " 0"
+end
+
 local function record(s,h,ctx,...)
     if s.count>=50000 then s.failure="limit" return end
     local self=param(ctx)
@@ -192,12 +210,17 @@ local function record(s,h,ctx,...)
         end
         if h.tag=="finish" then s.ids[a]=nil end
     end
+    local extra=""
+    if h.tag=="probe.damage.GetCriticalRollToBeat" or h.tag=="probe.damage.RollCriticalHit" then
+        local ok,value=pcall(criticalSample,h.tag,self,...)
+        if ok then extra=value end
+    end
     s.count=s.count+1
     emit(s,string.format("%d %d %s %d %d %d %d %d %d",s.count,tick-s.start,h.tag,
-        key,src,dst,reason,critical,instance))
+        key,src,dst,reason,critical,instance)..extra)
 end
 
-local onHook
+local onHook,damageObserver
 local function bind(h)
     local path=h.path:lower()
     if installed[path] then return installed[path]==h.tag end
@@ -208,6 +231,7 @@ local function bind(h)
         if not fn or not fn:IsValid() then return false end
     end
     local pre,post=RegisterHook(h.path,function(...)
+        if h.tag=="notify" and damageObserver then damageObserver(...) end
         if (current or profile.mode=="auto") and not pcall(onHook,h,...) then
             if current then current.failure="unreadable-"..h.tag end
         end
@@ -217,6 +241,19 @@ local function bind(h)
     if extra then dynamicCount=dynamicCount+1 end
     return true
 end
+
+-- Share one post-hook with the live relay. It runs even with tracing off,
+-- without opening a recording or binding the rest of the trace profile.
+function Trace.watchDamage(callback)
+    for _,h in ipairs(hooks) do
+        if h.tag=="notify" and bind(h) then
+            damageObserver=callback
+            return true
+        end
+    end
+    return false
+end
+
 -- Discover equipped classes at a boundary, never every few seconds.
 local function loadedPassives()
     local active={}

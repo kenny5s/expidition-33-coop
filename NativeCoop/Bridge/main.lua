@@ -44,6 +44,20 @@ local function flag(value)
     if value == false or value == 0 then return false end
 end
 
+-- Some enemies advance their hit counter without exposing CurrentBattleSkill.
+-- Only an actively playing sequence with a named asset is usable as a cue.
+local function enemySequence(active)
+    local combo=active.CurrentComboSequence
+    if not valid(combo) or not valid(combo.LevelSequenceActor) then return end
+    local level=combo.LevelSequenceActor
+    local player=level:GetSequencePlayer()
+    if not valid(player) or not player:IsPlaying() then return end
+    local asset=level:GetSequence()
+    if not valid(asset) then return end
+    local id=token(name(asset))
+    if id~="" and id~="None" and #id<=156 then return "Seq."..id,level end
+end
+
 -- Compare stable class/asset names, never transient UObject addresses across PCs.
 local function actionKey(active, owner)
     if not active then return "wait:-:-:0" end
@@ -53,10 +67,14 @@ local function actionKey(active, owner)
     -- An actual skill on the actor is stronger evidence than the manager flag.
     if valid(skill) then
         label = token((name(skill):gsub("_C_%d+$", "_C")))
-    elseif flag(manager.CurrentTurn_CanChooseAction) then
+    elseif flag(active["Enemy?"]) then
+        local ok,key,level=pcall(enemySequence,active)
+        if ok and key then label,skill=key,level end
+    end
+    if label=="-" and flag(manager.CurrentTurn_CanChooseAction) then
         return "choose:" .. owner .. ":-:0"
     end
-    return "act:" .. owner .. ":" .. label .. ":" .. active.CurrentActionEffectNumber
+    return "act:" .. owner .. ":" .. label .. ":" .. active.CurrentActionEffectNumber,skill
 end
 
 local function battle(world, map)
@@ -101,7 +119,8 @@ local function battle(world, map)
         roster = nil
         return nil, "waiting for battle actors"
     end
-    local frame={mode="B", map=map, actors=actors, round=manager.TurnCount, action=actionKey(active, owner)}
+    local action,skill=actionKey(active,owner)
+    local frame={mode="B", map=map, actors=actors, round=manager.TurnCount, action=action,skill=skill}
     return Battle.capture(frame, owner, tick, guest)
 end
 
@@ -156,7 +175,7 @@ local function capture()
     local pawn = controller.Pawn
     if not valid(pawn) then return nil, "waiting for pawn" end
     local leader = token(name(pawn:GetClass())) .. "." .. token(gi.CurrentCharacterWorld:ToString())
-    return {mode="W", map=map, actor=pawn, pawn=leader, pc=controller,
+    return {mode="W", map=map, actor=pawn, pawn=leader, pc=controller,outcome=Battle.outcome,
         pos=pawn:K2_GetActorLocation(), rot=pawn:K2_GetActorRotation(), aim=controller:GetControlRotation()}
 end
 
@@ -176,7 +195,7 @@ end
 
 local function update()
     tick = tick + 1
-    if tick==1 or tick%2==0 then
+    if tick==1 or tick%2==0 or Battle.waiting() then
         local current=Menu.read(folder)
         if current or launcher then
             local connected=current and (current.page=="paired" or current.page=="campaignhost" or current.page=="campaignjoin") or false
@@ -198,6 +217,7 @@ local function update()
         end
     end
     local frame, message = capture()
+    if armed and Battle.failed() then frame={mode="M",map=mapKey(),reason="conflict"} end
     Campaign.observe(frame)
     if Campaign.active() and not Campaign.ready() then
         Battle.release()

@@ -1,10 +1,12 @@
-# Explicit local title-screen test only. Requires an already mounted view.
-# No save import, network session, controller reservation or change to Steam settings.
+# Local title-screen test unless an explicitly selected private campaign
+# is supplied. Never reserve controllers or change Steam settings.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$View,
     [ValidateSet('Check','Run','Restore')][string]$Action='Check',
     [ValidateSet('Launcher','Game')][string]$SecondLaunch='Launcher',
+    [switch]$Multiprocess,
+    [string]$PrivateCampaign,
     [ValidateRange(30,180)][int]$TimeoutSeconds=90
 )
 $ErrorActionPreference='Stop'
@@ -47,6 +49,9 @@ function Restore-TestScripts {
 Assert-TestDirectory $scripts
 Assert-TestClosed
 if ($Action -eq 'Restore') {Restore-TestScripts; return}
+if ($SecondLaunch -eq 'Game' -and !(Get-Command Start-Process).Parameters.ContainsKey('Environment')) {
+    throw 'Use PowerShell 7.4 or later for the direct second launch.'
+}
 if (Test-Path -LiteralPath $backup) {throw 'Restore previous test first'}
 if (!(Test-Path -LiteralPath "$game\$bin\ue4ss\NativeCoop-$($meta.id).view") -or
     !(Test-Path -LiteralPath "$game\Sandfall\Content\Paks\~mods\NativeCoop-$($meta.id).view")) {throw 'Mount this Play view first'}
@@ -64,10 +69,39 @@ $code=$code.Replace($config,'').Replace($call,$call+"`n"+@'
 '@)
 $wrapper=[IO.File]::ReadAllText("$PSScriptRoot\DualMenu.lua").Replace('-- BRIDGE_BODY',$code)
 $profiles=@()
+$driver=$null
+if ($PrivateCampaign -and $Action -eq 'Run') {
+    if (!$Multiprocess -or $SecondLaunch -ne 'Game') { throw 'Use -SecondLaunch Game -Multiprocess for live tests.' }
+    $previous=(Resolve-Path -LiteralPath $PrivateCampaign).ProviderPath
+    Assert-TestDirectory $previous
+    if ((Split-Path -Leaf $previous) -cnotmatch '^host-[a-f0-9]{32}$' -or
+        (Split-Path -Leaf (Split-Path -Parent $previous)) -cne 'Campaigns') {throw 'Expected a private host campaign'}
+    $dll=(Resolve-Path -LiteralPath "$PSScriptRoot\bin\Release\net10.0\NativeCoop.Tests.dll").ProviderPath
+    $session="$base\DualRuns\session-$([guid]::NewGuid().ToString('N'))"
+    [IO.Directory]::CreateDirectory($session) | Out-Null
+    Assert-TestDirectory $session
+    $driver=Start-Process -FilePath (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source -WindowStyle Hidden -PassThru `
+        -ArgumentList ('"'+$dll+'" --dual-live "'+$session+'" "'+$previous+'"') `
+        -RedirectStandardOutput "$base\DualRuns\$([IO.Path]::GetFileName($session)).log" `
+        -RedirectStandardError "$base\DualRuns\$([IO.Path]::GetFileName($session)).err"
+    for($attempt=0;$attempt -lt 120 -and !$driver.HasExited -and !(Test-Path "$session\prepared");$attempt++) { Start-Sleep -Milliseconds 100 }
+    if (!(Test-Path "$session\prepared")) {throw "Dual session setup failed. See $session.err"}
+    $pair=[IO.File]::ReadAllText("$session\prepared")
+    if ($pair -cnotmatch '^[a-f0-9]{32} [a-f0-9]{32}$') {throw 'Bad test IDs'}
+    "Two private copies under $session"
+}
 foreach ($role in 'host','join') {
     $key=[guid]::NewGuid().ToString('N')
     $dir="$base\DualRuns\$role-$key"
     $mail="$dir\Bridge"
+    if ($driver) {
+        $key=$pair.Split(' ')[$profiles.Count]
+        $dir="$session\$role-$key"
+        $mail="$session\$role-mail"
+        Assert-TestDirectory $dir
+        Assert-TestDirectory $mail
+        [IO.File]::WriteAllText("$mail\combat-control.txt","$key auto passives`nstats.TryParryHitFromCharacter`ndamage.GetCriticalRollToBeat`ndamage.RollCriticalHit`n")
+    }
     $tag=if ($role -eq 'host') {'HOST'} else {'GUEST'}
     $wrapper=$wrapper.Replace($tag+'_ID',$key).Replace($tag+'_MAIL',$mail)
     $profiles+=[pscustomobject]@{Id=$key; Role=$role; Dir=$dir; Mail=$mail; Pid=0}
@@ -108,6 +142,7 @@ function Wait-TestTitle($p) {
 [IO.Directory]::CreateDirectory("$base\DualRuns") | Out-Null
 Assert-TestDirectory "$base\DualRuns"
 foreach ($p in $profiles) {
+    if ($driver) {continue}
     if (Test-Path -LiteralPath $p.Dir) {throw 'Private directory already exists'}
     [IO.Directory]::CreateDirectory("$($p.Dir)\Saved") | Out-Null
     [IO.Directory]::CreateDirectory($p.Mail) | Out-Null
@@ -124,12 +159,22 @@ try {
     }
     Publish-TestMenu
     $flags='-windowed -ResX=800 -ResY=600 -nosplash -nosound -WinY=50'
+    if ($Multiprocess) { $flags += ' -multiprocess' }
     $args1='-applaunch 1903340 -UserDir="'+$profiles[0].Dir+'" -WinX=20 '+$flags
     Start-Process -FilePath $steam -ArgumentList $args1 -WindowStyle Hidden
     Wait-TestTitle $profiles[0]
     $args2='-UserDir="'+$profiles[1].Dir+'" -WinX=850 '+$flags
     $second=if ($SecondLaunch -eq 'Game') {"$game\$bin\SandFall-Win64-Shipping.exe"} else {"$game\Expedition33_Steam.exe"}
-    $child=Start-Process -FilePath $second -WorkingDirectory (Split-Path -Parent $second) -ArgumentList $args2 -WindowStyle Normal -PassThru
+    $guestOptions=@{WorkingDirectory=(Split-Path -Parent $second)}
+    if ($SecondLaunch -eq 'Game') {
+        # Local Steamworks development context, using this installed game's
+        # actual ID. Never write to the Steam installation or change the
+        # parent environment. Both processes use the signed-in Steam client.
+        $guestOptions.WorkingDirectory=$profiles[1].Dir
+        $guestOptions.Environment=@{SteamAppId='1903340'; SteamGameId='1903340'}
+        [IO.File]::WriteAllText("$($profiles[1].Dir)\steam_appid.txt",'1903340',[Text.Encoding]::ASCII)
+    }
+    $child=Start-Process -FilePath $second @guestOptions -ArgumentList $args2 -WindowStyle Normal -PassThru
     if ($child.WaitForExit(3000)) { "Second $SecondLaunch process exited with code $($child.ExitCode)." }
     Wait-TestTitle $profiles[1]
     if ($profiles[0].Pid -eq $profiles[1].Pid) {throw 'Reused process'}
@@ -141,7 +186,20 @@ try {
             [IO.File]::GetLastWriteTimeUtc("$($p.Mail)\state.txt") -le $both) {throw 'No simultaneous heartbeat'}
     }
     'PASS Two live title screens with independent profiles and bridge heartbeats.'
+    if ($driver) {
+        [IO.File]::WriteAllText("$session\play","start")
+        while (!$driver.HasExited -and !(Test-Path -LiteralPath "$session\stop")) {
+            Start-Sleep -Seconds 2
+            $pairProcesses=@(Get-Process -Id $profiles.Pid -ErrorAction SilentlyContinue)
+            if ($pairProcesses.Count -ne 2 -or 'Fatal Error!' -in $pairProcesses.MainWindowTitle) {break}
+        }
+        if ($driver.HasExited -and $driver.ExitCode -ne 0) {throw "Dual session ended. See $session.err"}
+    }
 } finally {
+    if ($driver) {
+        [IO.File]::WriteAllText("$session\stop","stop")
+        if (!$driver.WaitForExit(6000)) {Write-Warning 'Waiting for the local companion to finish.'}
+    }
     foreach ($p in $profiles[1,0]) {
         $proc=Get-TestProcess $p
         if ($proc) {
