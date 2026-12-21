@@ -44,11 +44,15 @@ end
 function Sync.packet(frame)
     local head = frame.map .. " " .. frame.mode
     if frame.mode == "M" then return head .. " " .. frame.reason end
+    if frame.mode == "V" then
+        return head.." "..frame.sample.." "..frame.screen.." "..(frame.outcome or "-")
+    end
     if frame.mode == "W" then
         local pos, rot, aim = frame.pos, frame.rot, frame.aim
         return string.format("%s %s %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f",
             head, frame.pawn, pos.X, pos.Y, pos.Z, rot.Pitch, rot.Yaw, rot.Roll, aim.Pitch, aim.Yaw)
             .. (frame.outcome and " "..frame.outcome or "")
+            .. (frame.sample and " +"..frame.sample or "")
     end
     if frame.mode == "B" then
         local entries = {}
@@ -74,6 +78,7 @@ function Sync.correct(frame, data)
     local f = fields(data)
     if f[1] ~= frame.map or f[2] ~= frame.mode then return false end
     if frame.mode == "W" then
+        if frame.sample and f[#f]:match("^%+%d+$") then table.remove(f) end
         if #f ~= (frame.outcome and 12 or 11) or f[3] ~= frame.pawn or f[12] ~= frame.outcome then return false end
         for i = 4, 11 do
             f[i] = tonumber(f[i])

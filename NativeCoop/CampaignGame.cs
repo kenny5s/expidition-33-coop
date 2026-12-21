@@ -23,7 +23,7 @@ internal sealed class CampaignGame : ICampaignGame
     public bool Started => started;
 
     // Keep legacy clients and save sessions separate even with identical script builds.
-    public static byte[] BuildId(byte[] build) => SHA256.HashData((byte[])[.. "campaign-1"u8, .. build]);
+    public static byte[] BuildId(byte[] build) => SHA256.HashData((byte[])[.. "campaign-2"u8, .. build]);
 
     public static async Task<CampaignGame> Create(string folder, string id, string role, string? source,
         CancellationToken ct)

@@ -259,6 +259,44 @@ internal static class BattleTests
 
     static async Task NamedTests(Action<bool,string> check, Action<Action,string> bad)
     {
+        var campaign=Named(true);
+        campaign.DoString("""
+            local settings={campaign=true,slots="132",total=3,hosts=1,host=true,seat=1,names={"H","G","P"}}
+            local function control(action,skill,n)
+                local row={object=hero,index=1,stats=hs}
+                local c={header="",active=row,ids={"Hero"},source=skill and row}
+                battle.controls({action=action,round=3,combat=c,skill=skill},settings,getPad,n,require("UEHelpers").GetGameInstance)
+                return c.cue
+            end
+            assert(control("choose:Hero:-:0",nil,6)==":t1:-" and assigned(0))
+            assert(control("act:Hero:Strike:0",object(333,"Strike"),7)==":q3:-" and config.Character2Assignment==2)
+            """);
+        check(campaign.DoString("return config.Character2Assignment==2").Boolean,
+            "campaign P1 chooses for a guest hero and the named guest receives the attack prompt");
+        campaign.DoString("""
+            local m=pc.AC_jRPG_BattleManager
+            function m:IsBattleEnding() return true end
+            function m:GetBattleEndState() return 1 end
+            m.BattleEndScreenReference=object(505,"panel")
+            function m.BattleEndScreenReference:IsVisible() return true end
+            local result=battle.results(m)
+            assert(result.screen=="result.1")
+            battle.leave()
+            assert(result.outcome==battle.outcome)
+            """);
+        check(campaign.DoString("return battle.outcome:sub(-2)==':1'").Boolean,
+            "the victory receipt persists when the panel closes");
+        campaign.DoString("""
+            battle.enter()
+            local m=pc.AC_jRPG_BattleManager
+            function m:IsBattleEnding() return false end
+            function m:GetBattleEndState() return 2 end
+            assert(not battle.results(m))
+            event("StartBattleEndFlow",m)
+            battle.leave()
+            """);
+        check(campaign.DoString("return battle.outcome:sub(-2)==':2'").Boolean,
+            "a defeat between polls is recorded from the accepted game state");
         var host=Named(true);
         var guest=Named(false);
         check(host.DoString("return battle.hint=='Hero  /  Sam (P3) chooses' and config.Character2Assignment==2").Boolean,
@@ -273,6 +311,8 @@ internal static class BattleTests
         State attack=Read(guest);
         var pad1=new PadState(0x100,0,0,0,0,0,0);
         var pad2=new PadState(0x200,0,0,0,0,0,0);
+        check(CampaignControls.Filter(PadLayout.TwoGuest,false,attack,new(pad1,pad2),false)==new Pads(default,pad2),
+            "only the assigned guest's reaction crosses during an attack QTE");
         using var receiver=new Fake(Read(host),default){Layout=PadLayout.TwoGuest};
         LinkStatus? link=null;
         var session=new Session(true, receiver, _=>{}, s=>link=s, defender:1);
@@ -305,6 +345,8 @@ internal static class BattleTests
         guest.DoString("tick()");
         check(Read(guest).Matches(Read(host)) && Read(host).Battle is { Cue:'s', Seat:3 } &&
             guest.DoString("return battle.hint=='Hero  /  Sam (P3) defends'").Boolean, "new target's owner is resolved locally");
+        check(CampaignControls.Filter(PadLayout.TwoGuest,false,Read(guest),new(pad1,pad2),false)==new Pads(default,pad2),
+            "guest retains personal defense with campaign navigation restricted");
         guest.DoString("receive(hs,false,false,true) tick()");
         check(!Read(guest).CanInstall(Read(host)), "a late parry prevents guest writes");
         host.DoString("receive(hs,false,false,true) tick()");
@@ -607,6 +649,19 @@ internal static class BattleTests
         var live=Signal(g,HitReceipt.Signal(ack,commit)!);
         check(live.Matches(commit) && live.CanInstall(commit) && g.DoString("return seq.rate==1").Boolean,
             "matched host commit releases the guest sequence and controls");
+        var audit=new DualMonitor(_=>{});
+        audit.Observe(true,commit);
+        audit.Observe(false,live);
+        check(audit.Confirmed==0,"dual observer never counts release markers without the proposals");
+        audit.Observe(false,b);
+        audit.Observe(true,a);
+        audit.Observe(false,ack);
+        audit.Observe(true,commit);
+        check(audit.Confirmed==0,"dual observer waits for the actual guest release");
+        audit.Observe(false,live);
+        audit.Observe(false,live);
+        audit.Observe(true,commit);
+        check(audit.Confirmed==1,"dual observer counts a complete reciprocal hit exchange once");
         string proposal=a.Text.Split('~')[1].Split(' ')[0];
         bad(()=>State.Parse(a.Text.Replace(proposal,proposal+",1")),"reject trailing receipt fields");
         bad(()=>State.Parse(a.Text.Replace("~p,1,", "~a,1,")),"reject host-sent guest echo");
@@ -630,6 +685,13 @@ internal static class BattleTests
         }
         var low=Chance(a,"47000000");
         var high=Chance(b,"72000000");
+        var rejected=new DualMonitor(_=>{});
+        rejected.Observe(true,low);
+        rejected.Observe(false,high);
+        rejected.Observe(false,ack);
+        rejected.Observe(true,commit);
+        rejected.Observe(false,live);
+        check(rejected.Confirmed==0,"dual observer never credits a contradictory proposal pair");
         check(low.Battle!.Damage==high.Battle!.Damage && new CombatAgreement().Blocked(low,high) &&
               HitReceipt.Signal(high,low)==null && HitReceipt.Signal(Chance(b,"47000000"),low)!=null,
             "matching critical results cannot hide 47 versus 72 percent thresholds on a checked hit");

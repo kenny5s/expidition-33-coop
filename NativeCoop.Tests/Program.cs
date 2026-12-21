@@ -4,9 +4,9 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
-if (args is ["--dual-live",var rootDirectory,var privateSource])
+if (args is ["--dual-live",var rootDirectory,var privateSource,.. var profile])
 {
-    try { await DualLive.Run(rootDirectory,privateSource); }
+    try { await DualLive.Run(rootDirectory,privateSource,NetworkSimulation.Parse(profile)); }
     catch (OperationCanceledException) when (File.Exists(Path.Combine(rootDirectory,"stop"))) { }
     catch (Exception ex)
     {
@@ -73,6 +73,18 @@ Check(leftWindow.Left==screen.Left && leftWindow.Top==screen.Top && leftWindow.W
       "dual windows tile an odd-width work area without gaps or overlap");
 var padFlags=DualWindows.Options(leftWindow,true);
 var keyboardFlags=DualWindows.Options(rightWindow,false);
+var large=new DualWindows.Bounds { Right=3840, Bottom=2160 };
+var smallLeft=DualWindows.Compact(DualWindows.Half(large,true),true);
+var smallRight=DualWindows.Compact(DualWindows.Half(large,false),false);
+Check(smallLeft is { Width:1280, Height:720, Left:640, Top:720 } &&
+    smallRight is { Width:1280, Height:720, Right:3200, Top:720 } && smallLeft.Right==smallRight.Left,
+    "compact test requests two adjacent 720p windows centered on a 4K desktop");
+Check(DualWindows.Inside(DualWindows.Compact(leftWindow,true),leftWindow) &&
+    DualWindows.Inside(DualWindows.Compact(rightWindow,false),rightWindow),
+    "compact test respects smaller work areas and negative monitor origins");
+Check(DualWindows.NeedsRepair(large,smallRight,false) && !DualWindows.NeedsRepair(large,smallRight,true) &&
+    !DualWindows.NeedsRepair(smallLeft,smallLeft,false) && DualWindows.NeedsRepair(smallLeft,smallRight,false),
+    "repair fullscreen loads and wrong screen halves without disturbing minimized or correctly placed windows");
 Check(padFlags.Contains("-WinX=-63 -WinY=40") && !padFlags.Contains("-NoGamepad") &&
       padFlags.Contains("Slate.RequireFocusForGamepadInput=0") && keyboardFlags.Contains("-NoGamepad") &&
       keyboardFlags.Contains("-ResX=960 -ResY=1040 -WinX=896 -WinY=40") && !keyboardFlags.Contains("Slate.") &&
@@ -192,6 +204,25 @@ Check(loadingGame.Output == default && loadingGame.Update == null && loadLog.Las
 loadingGame.Scene = secondLoad;
 loadSession.Step(2150, new(250, 2110, p1, secondLoad));
 Check(loadingGame.Output == p1 && loadingGame.Update == secondLoad, "live play resumes after both PCs catch up");
+var choosing=State.Parse("Lumiere@1 B 1 choose:Verso_C:-:0 !H:1:12:p:a:0:-:-:-:-:t1:- Verso_C:12:3:1:1000");
+var enteringGame=new Fake(firstLoad,default);
+LinkStatus? entry=null;
+var enteringSession=new Session(false,enteringGame,_=>{},s=>entry=s);
+enteringSession.Step(1000,new(100,970,p1,choosing));
+Check(entry?.Phase=="enter" && Lobby.ConnectionNote(entry).Contains("Enter the same encounter") &&
+    enteringGame.Output==default && enteringGame.Update==null,
+    "the world player gets the encounter prompt with input and corrections paused");
+var awaitingGame=new Fake(choosing,default);
+var awaitingSession=new Session(true,awaitingGame,_=>{},s=>entry=s);
+awaitingSession.Step(1000,new(100,970,p1,firstLoad));
+Check(entry?.Phase=="entering" && awaitingGame.Output==default,
+    "the player already choosing an attack waits for the other game");
+enteringGame.Scene=State.Parse(firstLoad.Text+" !1:1:-");
+enteringSession.Step(1050,new(150,1020,p1,choosing));
+Check(entry?.Phase=="finishing","the first player back in the world never gets a second entry prompt");
+enteringGame.Scene=secondLoad;
+enteringSession.Step(1100,new(200,1070,p1,choosing));
+Check(entry?.Phase=="mismatch","different loads cannot trigger battle entry instructions");
 var travel = new MovementTiming();
 travel.Record(4960, new(90000, 4870, default, World(0)));
 travel.Record(5190, new(90050, 4880, default, World(25)));
@@ -731,6 +762,7 @@ await using (var guestMenu = new Lobby(gd, build))
 await MultiPadTests.Run(Check);
 await RosterTests.Run(Check, Bad);
 ShadowTests.Run(Check, Bad);
+EncounterTests.Run(Check, Bad);
 await BattleTests.Run(Check, Bad);
 Check(TraceTests.Capture().Contains("D.BP_LU_Feint"), "read-only combat trace, nested hits, late hooks and loss detection");
 await CampaignTests.Run(Check);

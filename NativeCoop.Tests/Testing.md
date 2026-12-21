@@ -71,6 +71,8 @@ On the development PC the Steam launcher opened one menu. The command above reac
 
 The host occupies the left half of the primary monitor's work area. The guest occupies the right half. The launcher checks the actual outer rectangles after both titles load. The game can letterbox its own picture inside each window. Only the two verified test processes are repositioned.
 
+Pass `-Compact` to center two adjacent windows up to 1280 × 720 each. This reduces the requested render area when testing on a large monitor. Loading a checkpoint can reapply fullscreen settings. The campaign launcher periodically restores the two original window positions without taking focus. Minimized windows stay minimized.
+
 For an interactive test with two empty profiles, run the following command from the repository root.
 
 ```powershell
@@ -97,6 +99,20 @@ $prior = 'C:\path\to\Campaigns\host-<private run ID>'
 ```
 
 The test driver waits for independent title and profile confirmations, then uses the campaign protocol on loopback. It assigns the party to P1 and uses the guest bridge for corrections. It never reserves or submits controller reports. Focus and physical controller behavior on a shared desktop can differ from two PCs. Both games must enter the same fight. Inspect the session log and both mailboxes under `DualRuns` for actual observations. Each game records its own combat traces. Close either test window normally to finish both.
+
+For an entry test add `-GamepadSide Host -Compact`. Keep the right keyboard window focused and use only the left controller. Wait for **Live**. Open the game menu on the host, confirm the guest opens the same page and close it on the host. At Clea's Tower, select one trial on the left only. Check the same one-based trial number, unlocked count, opponent roster and `Matched choice` on both sides. On other maps look for identical enemy keys. Stop if either game needs a separate selection. Close normally after collecting both recordings. Avoid F7 during combat.
+
+This driver does not relay controller reports. It can test automatic menu entry and encounter selection but cannot prove shared cursor movement, combat choices or timing on two PCs. For that test use the actual controller relay. Verify host P1 chooses a guest's action and the named guest responds to its QTE. Check one single-target defense and both result screens before repeating under simulated delay. A `Matched choice` line records the same turn owner and compatible battle state at selection time. Check the confirmed move separately.
+
+The driver prints `Verified hit` only after seeing matching proposals, the guest echo, the host release and the reciprocal guest release for one hit. A release marker by itself is insufficient. Missing any stage makes the result inconclusive. Even a verified hit only covers that contact. Compare both recordings for earlier and later differences.
+
+Once this works at baseline, repeat with simulated latency. The following adds 40 ms toward the guest and 80 ms toward the host, with up to 15 ms of jitter each way.
+
+```powershell
+.\NativeCoop.Tests\Test-DualSteam.ps1 -View $view -Action Run -SecondLaunch Game -Multiprocess -PrivateCampaign $prior -GamepadSide Host -Latency 40/80 -Jitter 15 -Seed 42
+```
+
+A single value such as `-Latency 120` splits the round trip evenly. Each direction allows up to 1000 ms. Jitter must fit within the smaller delay. Only the guest's loopback transport adds delay. The local input devices still reach their respective games directly.
 
 Run the [strict shared roll comparison](../Formal/Tracing.md#verify-shared-critical-rolls) on the corresponding files in `host-mail` and `join-mail`. The test requests read-only observations of the critical roll threshold, resolved critical flag and parry check. The multiplayer bridge independently controls eligible critical rolls. A single successful replay of either recording does not establish agreement between the games.
 

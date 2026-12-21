@@ -28,11 +28,12 @@ internal sealed class CombatAgreement
         // Never treat a buffered world sample from BEFORE this encounter
         // as the peer's final result. Only compare like encounter numbers.
         if (local.Outcome is {} x && peer.Outcome is {} y)
-            return x.Encounter == y.Encounter && x != y;
+            return x.Encounter == y.Encounter && (x.Damage!=y.Damage || x.LastTurn!=y.LastTurn ||
+                x.Result!=0 && y.Result!=0 && x.Result!=y.Result);
         if (local.Battle is not {} a || peer.Battle is not {} b ||
             a.Host == b.Host || a.Encounter != b.Encounter) return false;
         int shared = Math.Min(a.Damage.Length,b.Damage.Length);
-        return HitReceipt.Conflict(local,peer) ||
+        return a.Trial != b.Trial || a.Enemy != b.Enemy || HitReceipt.Conflict(local,peer) ||
             !a.Damage.AsSpan(0,shared).SequenceEqual(b.Damage.AsSpan(0,shared));
     }
 

@@ -4,6 +4,7 @@ local Battle = require("battle")
 local Config = require("bridge_config")
 local Menu = require("menu")
 local Campaign = require("campaign")
+local Entry
 local installedRole, launcher, menuError = Config.role, nil, false
 local probe = require("probe")
 local folder, guest = Config.folder, Config.role == "join"
@@ -14,6 +15,7 @@ local previous, controller, manager, roster, rosterTick = "", nil, nil, nil, 0
 local loads, loading, worldId, mapName = 0, false, nil, "Unknown"
 
 local function invalidate()
+    if Entry then Entry.reset() end
     Battle.reset()
     controller, manager, roster, worldId = nil, nil, nil, nil
     Menu.reset()
@@ -182,6 +184,10 @@ local function capture()
         Battle.enter()
         manager = controller.AC_jRPG_BattleManager
         if not valid(manager) then return nil, "waiting for battle manager" end
+        if Campaign.active() then
+            local result=Battle.results(manager)
+            if result then result.map=map return result end
+        end
         return battle(world, map)
     end
     if inBattle ~= false then return nil, "unknown battle phase" end
@@ -215,6 +221,7 @@ local function update()
         if current or launcher then
             local connected=current and (current.page=="paired" or current.page=="campaignhost" or current.page=="campaignjoin") or false
             if armed~=connected or (current and launcher and current.id~=launcher.id) then
+                if Entry then Entry.reset() end
                 Battle.reset()
                 armed, loads, lastApplied = connected, 0, tick
                 publish("idle")
@@ -241,6 +248,18 @@ local function update()
         return
     end
     local settings=armed and launcher and launcher.defense
+    local entryHint
+    if Campaign.active() then
+        Entry=Entry or require("encounter")
+        local accepted
+        accepted,entryHint=Entry.step(controller,frame,settings,guest,tick)
+        if not accepted then
+            Battle.release()
+            lastApplied=tick
+            publish(mapKey().." M conflict")
+            return
+        end
+    end
     if not Battle.armRolls(frame,settings and settings.seed) then
         Battle.release()
         lastApplied=tick
@@ -250,6 +269,7 @@ local function update()
     local defense=Battle.controls(frame,settings,function()
         return Helpers.GetGameplayStatics():GetPlayerController(controller:GetWorld(),1)
     end,tick,Helpers.GetGameInstance)
+    if entryHint then Battle.hint=entryHint end
     if defense==false then
         lastApplied=tick
         publish("idle waiting for valid combat observations")
@@ -268,6 +288,7 @@ local function update()
         publish(Battle.failed() and mapKey().." M conflict" or "idle waiting for hit callbacks")
         return
     end
+    if frame.trial then frame.combat.header=frame.combat.header..frame.trial end
     local packet=Sync.packet(frame)
     if #packet>4096 and frame.mode=="B" then
         Battle.release()
@@ -326,7 +347,17 @@ end
 
 if Key.F7 then RegisterKeyBind(Key.F7, function()
     ExecuteInGameThread(function()
-        if armed and launcher and launcher.page=="campaignhost" then Campaign.reload() end
+        if armed and launcher and launcher.page=="campaignhost" and not loading and valid(controller)
+            and name(controller:GetClass())=="BP_jRPG_Controller_World_C" then
+            if launcher.defense and launcher.defense.reload==loads and launcher.defense.approved and
+                launcher.defense.approved<=tick and tick-launcher.defense.approved<=6 and
+                not controller:IsAnyMenuVisible() and not controller.BP_DialogueSystemComponent:HasActiveDialogue() and
+                controller:IsInBattle()==false and not controller:IsInBattleBeginTransition() then
+                Campaign.reload()
+            else
+                print("[NativeCoop] F7 needs both players in synchronized exploration.\n")
+            end
+        end
     end)
 end) end
 

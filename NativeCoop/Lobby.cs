@@ -110,7 +110,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     volatile LinkStatus? link;
     internal LinkStatus? Status => link;
     internal string WindupSettings => (Page is "paired" or "campaignhost" or "campaignjoin") && link?.Phase!="conflict"
-        ? link?.Windup ?? "W0.0.0 " : "";
+        ? (Page is "campaignjoin" or "campaignhost" ? link?.Permission : "") + (link?.Windup ?? "W0.0.0 ") : "";
     CampaignLink? campaignLink;
     long testing, until;
     string? message;
@@ -189,6 +189,19 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             "peer" => "Waiting for peer",
             "controllers" => "Waiting for peer controllers",
             "verify" => "Verifying controllers",
+            "enter" => "Other player in battle  /  Enter the same encounter",
+            "entering" => "Wait for the other player to enter battle",
+            "tower" => "Joining the host's tower trial",
+            "enemy" => "Joining the host's encounter",
+            "approval" => "Waiting for host turn agreement",
+            "shared" => "Host navigating shared screen",
+            "opening" => "Following host game menu",
+            "transition" => "Waiting for host transition",
+            "outcome" => "Waiting for confirmed battle outcome",
+            "painting" => "Host is choosing a tower trial",
+            "dialogue" => "Host is in dialogue",
+            "menu" => "Host is in a menu",
+            "finishing" => "Waiting for both games to finish battle",
             "mismatch" => "Paused  /  Check both games",
             "standby" => "Connected  /  Match test checkpoints",
             _ => "Connected"

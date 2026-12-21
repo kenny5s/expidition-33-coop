@@ -44,14 +44,27 @@ If Steam does not report the active account, the launcher waits for the game to 
 2. At the title choose **Multiplayer**. The host selects **Host**, picks the [controller layout](#controller-layouts), confirms any LB prompts, then chooses **Open Lobby → Copy Invite**. Share the invite privately. The host needs TCP 3334 allowed for this copy of NativeCoop on Tailscale.
 3. The guest selects **Join → Paste Invite**, connects the local controllers in order, confirms any LB prompts and selects **Connect**. A missing private profile confirmation blocks the connection. Close the game and check the Steam launch arguments before retrying.
 4. Once connected, the host chooses **Load and Share**. This sends the selected checkpoint and its index over the authenticated connection. The index can contain metadata about other slots. Other save files, backups, input settings and Steam profile files stay local. The guest loads automatically. Neither player needs F8 or Continue. Wait for both games to finish loading before moving.
-5. The host can press **F7** in gameplay to reload the latest primary checkpoint on both PCs. This discards unsaved progress. The bridge also watches the host's native load request for the same primary slot. Ordinary autosaves and map travel do not trigger a transfer. Avoid switching slots, restoring backups or loading from the guest PC mid-session. To change campaigns, quit and start again.
+5. **F7** is available to the host only while both games are in synchronized exploration. It reloads the latest primary checkpoint on both PCs and discards unsaved progress. The bridge also watches the host's native load request for that primary slot. Ordinary autosaves and map travel do not trigger a transfer. Avoid switching slots, restoring backups or loading from the guest PC mid-session. To change campaigns, quit and start again.
 6. Quit normally on both PCs and allow the overlay to unmount. Leave the host's `Campaigns` folder intact. Each run has a separate directory under `Campaigns\host-…` or `Campaigns\join-…`. Only the host copy is used for continuation. Guest autosaves remain in the guest run directory and never go back to the host. Keep those local folders private. Send only the distribution ZIP.
 
 If the connection drops after loading, restart both launchers and use **1** on the host and **3** on the guest. If the game cannot confirm a load, the relay stays paused. A campaign load can take up to two minutes before the companion disconnects.
 
+### Who controls a private campaign
+
+**P1 on the host** leads exploration, opens the game menu, picks encounters and selects actions and targets for the party. Use a controller. Wait for **Live** or **Host navigating shared screen** before making the next selection. Avoid START handoffs, independent keyboard input and mouse clicks on the guest.
+
+**Other players** handle the attack timing prompts and defenses for their assigned characters. The group defense setting still applies. When a guest character acts, P1 selects the skill and the named guest performs its timing prompts.
+
+- **Game menu** — Open it on the host. The guest follows through the game's menu toggle. Controller input waits for agreement on the page. Check both highlights before confirming a choice. The mod cannot check every submenu or cursor. Pause and system settings stay local.
+- **Clea's Tower** — Approach the same painting and pick a trial on the host only. Leave the guest untouched. It waits for the host to enter combat, checks the number of unlocked trials and selects the matching row. For ordinary enemies the guest needs the same nearby enemy and encounter data.
+- **Waiting for host transition** — Stop pressing buttons. Check the map, dialogue, cutscene, menu page or battle result on both screens. The mod cannot force a missing map load, scripted encounter or cutscene. Some scenes can start locally before the bridge sees them.
+- **Waiting for host turn agreement** — Wait for the same turn and actor on both PCs. If progress stops or combat results differ, quit both games normally. Restart the host with **1** and the guest with **3**. Avoid a mid-battle reload. A previous reload during a mismatched encounter crashed both test games.
+
+These controls are experimental. Use the same new build on both PCs. The earlier private campaign protocol is incompatible. The independent-save and manual F8 modes retain their existing controller rules.
+
 ## Combat on two PCs
 
-Both players should extract the same new ZIP into separate fresh folders. Keep the previous host folder for its private campaign. The combat update activates automatically. Play your assigned characters as usual. The host game supplies attack targets, living characters' HP, AP, initiative and hit and parry flags. The guest still runs its own animations and ability logic. This is an experimental build. Start with a disposable checkpoint.
+Both players should extract the same new ZIP into separate fresh folders. Keep the previous host folder for its private campaign. The combat update activates automatically. The host game supplies attack targets, living characters' HP, AP, initiative and hit and parry flags. The guest still runs its own animations and ability logic. This is an experimental build. Start with a disposable checkpoint.
 
 **Shared critical rolls are experimental.** Use the same new build on both PCs. An in-game lobby shares one seed automatically. No extra button or code is needed. Supported critical hits use matching rolls when both games identify the same attack and target. Different stats, passive effects and other random decisions can still change the outcome. Singleplayer and the manual F8 connection keep the game's original rolls.
 
@@ -63,7 +76,7 @@ In a menu lobby or private campaign, a supported attack can briefly slow on both
 
 - **Missed attack sync** means the opening could not be confirmed in time or an effect already started. The animation resumes locally. Remote controls and stat corrections stay suspended for that opening. Compare the outcome before continuing.
 - **Waiting for damage results** means one game has seen more hits than the other. Give the other game time to catch up.
-- **Different combat results** means the games disagreed on an attack, damage history or final turn, or the bridge could not confirm a roll or damage observation. Stop entering commands. A new turn or a return to exploration cannot clear this warning. In a private campaign, have the host press **F7** to reload the latest primary checkpoint on both PCs. This discards unsaved progress. With independent saves, reload matching checkpoints on both PCs.
+- **Different combat results** means the games disagreed on the encounter, an attack, damage history or outcome, or the bridge could not confirm a roll or damage observation. Stop entering commands. A new turn or a return to exploration cannot clear this warning. In a private campaign, quit normally and restart both games. With independent saves, reload matching checkpoints on both PCs.
 
 This is an experimental timing aid. Some skills have no controllable sequence at the first observation. Physical controllers and native effects can still run locally. Check both screens when testing parries, counters, knockouts and revivals.
 
@@ -78,7 +91,7 @@ The warning uses the in-game latency display and needs a compatible HUD. It appe
 - **Syncing host combat** means the guest has a different target. Wait for the two screens to agree before pressing another button.
 - **Waiting for group defense** means the two games have different observations. Remote input and corrections wait for agreement. The animations can continue locally. If you see different outcomes, follow the recovery steps below.
 - **Paused / KO or revival effects** means the games have different life states or event histories, or a death is pending. Wait for both games to finish the animation and any triggered abilities. The mod leaves those events to the game. Physical controllers can still affect each local game while remote input is paused.
-- If the mismatch persists, stop entering commands. In a private campaign the host can press **F7** to reload the latest shared checkpoint, discarding unsaved progress. In independent-save mode both players need to reload matching disposable checkpoints. Avoid forcing a revive to clear the message.
+- If the mismatch persists, stop entering commands. In a private campaign, quit normally and restart both games. In independent-save mode both players need to reload matching disposable checkpoints. Avoid forcing a revive to clear the message.
 
 The equivalent command lines are `.\NativeCoop.exe campaign host "path\to\EXPEDITION_0.sav"` for an import, `.\NativeCoop.exe campaign host` to continue and `.\NativeCoop.exe campaign join` for a fresh guest.
 
@@ -108,7 +121,7 @@ The [original co-op mod](https://www.nexusmods.com/clairobscurexpedition33/mods/
 
 Use the in-game menu for v4 invitations. Manual CLI hosting still uses v2 or v3 and individual defense. Both PCs need matching builds.
 
-**Players → Check Pads** shows active player numbers for six seconds. Move one stick at a time. If the order is wrong, go back and reconnect in the intended order. Leave unused controllers and extra virtual devices disconnected. Press **START** one player at a time to pass exploration control.
+**Players → Check Pads** shows active player numbers for six seconds. Move one stick at a time. If the order is wrong, go back and reconnect in the intended order. Leave unused controllers and extra virtual devices disconnected. In independent-save mode, press **START** one player at a time to pass exploration control. In a private campaign keep P1 in charge.
 
 **If a controller drops**, pause both games. The companion releases remote inputs and keeps the slot assignments. Reconnect the missing controller. In a three-player session everyone on both PCs must press and release **LB** again before the relay resumes. A missing virtual device requires restarting setup. The game still receives local physical input directly.
 

@@ -14,6 +14,9 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public BattleResult? Battle { get; private init; }
     internal string? Vitals { get; private init; }
     public BattleOutcome? Outcome { get; private init; }
+    internal string? Screen { get; private init; }
+    internal int Sample { get; private init; }
+    internal int ControlRevision => Battle is { Cue:'t', Seat:1 } turn ? turn.Revision : Sample;
     public bool Paused { get; private init; }
     internal bool Conflict => Paused && Text.EndsWith(" M conflict",StringComparison.Ordinal);
     internal string MapKey => Text[..Text.IndexOf(' ')];
@@ -40,10 +43,31 @@ internal sealed record State(string Text, string Context, double[]? Position)
         if (!Name(map[0]) || map.Length > 2 || (map.Length == 2 &&
             (!int.TryParse(map[1], NumberStyles.None, CultureInfo.InvariantCulture, out int epoch)
             || epoch <= 0 || map[1][0] == '0'))) throw new InvalidDataException("Bad map or load number");
-        if (f[1] == "M" && f.Length == 3 && f[2] is "pause" or "loading" or "conflict")
-            return new(text, text, null) { Paused = true };
-        if (f[1] == "W" && f.Length is 11 or 12 && Name(f[2]))
+        if (f[1] == "M" && f.Length == 3 && f[2] is "pause" or "loading" or "conflict" or "menu" or "painting" or "dialogue")
         {
+            if (f[2]=="painting" && map[0]!=TowerTrial.Map) throw new InvalidDataException("Bad painting map");
+            return new(text, text, null) { Paused = true };
+        }
+        static int Revision(string s) =>
+            int.TryParse(s,NumberStyles.None,CultureInfo.InvariantCulture,out int n) && n>0 && s[0]!='0'
+                ? n : throw new InvalidDataException("Invalid campaign sample");
+        if (map.Length==2 && f is [_, "V", var sample, var screen, var result])
+        {
+            bool inventory=screen.Split('.') is ["inventory",var page] &&
+                byte.TryParse(page,NumberStyles.None,CultureInfo.InvariantCulture,out var p) && p.ToString()==page;
+            if (!inventory && screen is not ("savepoint" or "result.1" or "result.2" or "result.3") &&
+                screen.Split('.') is not ["cinema" or "dialogue",_] ||
+                !Name(screen) || screen.EndsWith('.') || screen.EndsWith(".None",StringComparison.Ordinal))
+                throw new InvalidDataException("Invalid campaign screen");
+            var outcome=result=="-" ? null : BattleOutcome.Parse(result);
+            if (screen.StartsWith("result.") && (outcome==null || outcome.Result!=screen[^1]-'0'))
+                throw new InvalidDataException("Missing battle result");
+            return new(text,$"{f[0]} V {screen}",null) { Screen=screen, Sample=Revision(sample), Outcome=outcome };
+        }
+        if (f[1] == "W" && f.Length is >=11 and <=13 && Name(f[2]))
+        {
+            bool numbered=map.Length==2 && f.Length>11 && f[^1].StartsWith('+');
+            if (f.Length==13 && !numbered) throw new InvalidDataException("Bad world revision");
             var pos = new double[3];
             for (int i = 3; i < 11; i++)
             {
@@ -54,7 +78,8 @@ internal sealed record State(string Text, string Context, double[]? Position)
                 if (i < 6) pos[i - 3] = v;
             }
             return new(text, string.Join(' ', f, 0, 3), pos)
-                { Outcome = f.Length==12 ? BattleOutcome.Parse(f[11]) : null };
+                { Outcome = f.Length==(numbered?13:12) ? BattleOutcome.Parse(f[11]) : null,
+                  Sample = numbered ? Revision(f[^1][1..]) : 0 };
         }
         if (f[1] != "B" || f.Length is < 5 or > 37 ||
             !int.TryParse(f[2], NumberStyles.None, CultureInfo.InvariantCulture, out var turn))
@@ -68,8 +93,13 @@ internal sealed record State(string Text, string Context, double[]? Position)
             throw new InvalidDataException("Bad battle action");
         bool hasOwner = false;
         var context = new StringBuilder(f[0]).Append(" B ").Append(turn);
-        var header = first == 5 ? f[4].Split('~',2) : null;
+        var marked = first == 5 ? f[4].Split('^',2) : null;
+        var header = marked?[0].Split('~',2);
         var battle = header != null ? BattleResult.Parse(header[0], f.Length - first) : null;
+        if (marked is [_,var selection])
+            battle = selection.StartsWith('E')
+                ? battle! with { Enemy = WorldEnemy.Parse(selection[1..],f[0]) }
+                : battle! with { Trial = TowerTrial.Parse(selection,f[0]) };
         var vitals = header?.Length == 2 ? new StringBuilder() : null;
         int owner = 0;
         if (battle?.Opening?.Phase == 'w' && effect != 0)
@@ -91,7 +121,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
             hasOwner |= p[0] == a[1];
             if (p[0] == a[1]) owner = i+1;
             vitals?.Append(p[1]).Append(':').Append(p[2]).Append(' ');
-            if (p[0] == a[1] && battle is { Seat: > 0 })
+            if (p[0] == a[1] && (battle is { Seat: > 0 } or { Cue:'i' }))
             {
                 bool choosing = battle.Cue == 't';
                 bool correctAction = choosing ? a[0] == "choose" : a[0] == "act" && a[2] != "-";
@@ -104,7 +134,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
             context.Append(' ').Append(p[0]).Append(hp == 0 ? ":dead:" : ":alive:").Append(p[3]);
         }
         if (a[0] != "wait" && !hasOwner) throw new InvalidDataException("Turn owner missing from roster");
-        if (battle is { Seat: > 0 } && !hasOwner) throw new InvalidDataException("Combat cue without acting character");
+        if (battle is { Seat: > 0 } or { Cue:'i' } && !hasOwner) throw new InvalidDataException("Combat cue without acting character");
         if (battle != null && header is [_,var hit])
             battle = battle with { Hit = HitReceipt.Parse(hit,battle,owner) };
         return new(text, context.ToString(), null) { Action = new(a[0], a[1], a[2], effect), Battle = battle, Vitals = vitals?.ToString() };
@@ -165,6 +195,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
         if (a[0].Split('@').ElementAtOrDefault(1) != b[0].Split('@').ElementAtOrDefault(1))
             return $"different loads ({a[0]} / {b[0]}). Load the same checkpoint on both PCs, then re-arm F8 on both";
         if (a[0] != b[0]) return $"different maps ({a[0]} / {b[0]})";
+        if (Screen!=null || other.Screen!=null) return "waiting for matching host screen";
         if (a[1] != b[1]) return "one PC is in battle";
         if (Outcome != other.Outcome) return "different last battle results";
         if (Position != null) return a[2] != b[2] ? "different exploration leaders" : "players over 25 m apart";
@@ -209,6 +240,7 @@ internal sealed class Bridge(string directory)
         if (idle) return "Standby. Load a checkpoint and press F8. Check UE4SS.log if already armed.";
         if (latest == null) return "Waiting for the next game frame.";
         if (latest.Paused) return $"Input suspended. {latest.Context}";
+        if (latest.Screen != null) return $"Shared screen  {latest.Context}";
         if (latest.Action is not { } a) return "Exploration  " + latest.Context;
         return $"Battle  {latest.Context.Split(' ')[0]}  turn {latest.Context.Split(' ')[2]}  {a.Phase}  {a.Owner}  {a.Skill}  hit {a.Effect}";
     }
@@ -251,6 +283,7 @@ internal sealed class Bridge(string directory)
             Path.Combine(dir, "Scripts", "probe.lua"), Path.Combine(dir, "Scripts", "menu.lua"),
             Path.Combine(dir, "Scripts", "campaign.lua"), Path.Combine(dir, "Scripts", "battle.lua"),
             Path.Combine(dir, "Scripts", "rolls.lua"), Path.Combine(dir, "Scripts", "combat_trace.lua"),
+            Path.Combine(dir, "Scripts", "encounter.lua"),
             Path.Combine(bin, "ue4ss", "UE4SS.dll") };
         foreach (var stem in new[] { "expedition33_coop_P", "expedition33_coop_rebinduibuttons_P" })
         {

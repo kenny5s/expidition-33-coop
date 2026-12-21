@@ -15,6 +15,16 @@ Choose a [controller layout](START-HERE.md#controller-layouts) for two or three 
 
 The original local co-op mod handles character assignments, parries and **START** to hand off exploration. NativeCoop connects the two copies over a private network. Each PC renders the game locally. The menu now defaults to P1 defending multi-target attacks. See [Group Defense](START-HERE.md#group-defense) to change the player or switch to individual defense. Leave the separate browser Remote Play server closed.
 
+## Private campaign authority
+
+Use [Campaign.cmd and the private campaign guide](START-HERE.md#who-controls-a-private-campaign) on both PCs. Campaign protocol 2 requires a matching update. The host's first controller navigates for everyone. Both sides filter remote input. A guest can send attack QTEs and defenses for assigned seats. Individual group defense uses the living party's assignment mask. The original local controller assignments return on exit.
+
+For movement, supported menus, cutscenes, victory screens and turn selection, the host sends the revision of a matching guest observation and the guest echoes it. The guest checks the observation against its current screen and the host requires the echo for shared controls. A grant expires after six bridge ticks. Different load numbers, pages, scene IDs, turn owners or observed battle results suspend the relay. Interpolation never grants a transition. Exploration uses bounded position and camera corrections. There is no replay of past game logic.
+
+The [campaign bridge](Bridge/encounter.lua) requests a local menu toggle or a nearby encounter through fixed game functions. Clea's Tower uses the host's confirmed zero-based trial row and unlocked count. Standard world enemies use class, local actor name, encounter table, row and opening flags. A guest hook rejects ordinary contact and first strikes while the bridge checks the host's request. Matching never loads an asset by a remote path.
+
+The bridge can hold recognized guest cinematic sequences at their initial observation. It does not intercept all native travel, script triggers, cutscene starts, rewards or automatic battle exits. Checks cover the observed screen identity and result, with no guarantee of identical cursor positions or complete inventories. Physical keyboard, mouse and controller input can bypass the relay. The [Lean model](../Formal/Coop/SharedControl.lean) checks the agreement and routing rules under matching observations. The native hooks and the two-PC experience require a live test.
+
 ## Before you start
 
 Complete these steps once on each PC. Upgrade both companions and bridges together. If you already have this build, go straight to your role guide and run the build check.

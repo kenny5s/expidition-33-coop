@@ -167,21 +167,24 @@ internal sealed class Server : IDisposable
 // length, report count, readiness and both device revisions on every frame.
 // Zero expected reports selects v2. In v3 only the negotiated count is valid.
 internal sealed record Packet(long Tick, long Echo, Pads Pads, State? State,
-    uint Revision = 0, uint Seen = 0, bool Ready = true)
+    uint Revision = 0, uint Seen = 0, bool Ready = true, int Grant = 0)
 {
     const int Base = 18, V3 = Base + 10;
 
-    public byte[] Encode(int count = 0)
+    public byte[] Encode(int count = 0, bool campaign = false)
     {
         if (count is < 0 or > 2 || count < 2 && Pads.Second != default)
             throw new InvalidDataException("Wrong report count");
-        int offset = count == 0 ? Base : V3;
+        int offset = (count == 0 ? Base : V3) + (campaign ? 4 : 0);
         int bytes = Math.Max(1, count) * PadState.Size;
         int size = State?.Text.Length ?? 0;
         var buf = new byte[offset + bytes + size];
         BinaryPrimitives.WriteUInt16LittleEndian(buf, (ushort)(count == 0 ? size : bytes + size));
         BinaryPrimitives.WriteInt64LittleEndian(buf.AsSpan(2), Tick);
         BinaryPrimitives.WriteInt64LittleEndian(buf.AsSpan(10), Echo);
+        if (Grant < 0 || Grant != 0 && (!campaign || !Ready || State is not {ControlRevision:>0}))
+            throw new InvalidDataException("Invalid campaign turn approval");
+        if (campaign) BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(offset-4), Grant);
         if (count > 0)
         {
             buf[18] = (byte)count;
@@ -205,10 +208,10 @@ internal sealed record Packet(long Tick, long Echo, Pads Pads, State? State,
         return buf;
     }
 
-    public static async Task<Packet> Read(Stream stream, CancellationToken ct, int count = 0)
+    public static async Task<Packet> Read(Stream stream, CancellationToken ct, int count = 0, bool campaign = false)
     {
         if (count is < 0 or > 2) throw new InvalidDataException("Invalid pad count");
-        int offset = count == 0 ? Base : V3;
+        int offset = (count == 0 ? Base : V3) + (campaign ? 4 : 0);
         int bytes = Math.Max(count, 1) * PadState.Size;
         byte[] buf = new byte[offset + bytes];
         await stream.ReadExactlyAsync(buf.AsMemory(0, offset), ct);
@@ -230,8 +233,11 @@ internal sealed record Packet(long Tick, long Echo, Pads Pads, State? State,
         if (!ready && (size != 0 || pads != default)) throw new InvalidDataException("Unconfirmed controller input");
         byte[] data = new byte[size];
         if (size != 0) await stream.ReadExactlyAsync(data, ct);
+        var state = size == 0 ? null : NativeCoop.State.Parse(Encoding.ASCII.GetString(data));
+        int grant = campaign ? BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(offset-4)) : 0;
+        if (grant < 0 || grant != 0 && state is not {ControlRevision:>0})
+            throw new InvalidDataException("Invalid campaign turn approval");
         return new(BinaryPrimitives.ReadInt64LittleEndian(buf.AsSpan(2)),
-            BinaryPrimitives.ReadInt64LittleEndian(buf.AsSpan(10)), pads,
-            size == 0 ? null : NativeCoop.State.Parse(Encoding.ASCII.GetString(data)), revision, seen, ready);
+            BinaryPrimitives.ReadInt64LittleEndian(buf.AsSpan(10)), pads, state, revision, seen, ready, grant);
     }
 }

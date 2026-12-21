@@ -1,0 +1,410 @@
+-- Private campaigns only. Reproduce the local painting dialogue, never
+-- construct a battle, opponent, reward or function name from remote data.
+local Entry={}
+local painting="BP_jRPG_NPC_Dialog_CleaTowerFrame_C"
+local dialogue="BP_Dialog_Frame_CleasTower_C"
+local hook="/Game/Gameplay/DialogueSystem/BP_DialogueSystemComponent.BP_DialogueSystemComponent_C:OnChoiceMade"
+local linked,enemyLinked,gateLinked,menuLinked=false,false,false,false
+local run,block,control
+local function valid(o) return o and o:IsValid() end
+local function class(o) return o:GetClass():GetFName():ToString() end
+local function yes(v) return v==true or v==1 end
+local function log(s) print("[NativeCoop] encounter "..s.."\n") end
+
+-- Own only the blocks we installed. Never clear a preexisting game block.
+local function lock(pc,wanted)
+    local mgr=pc and pc.BP_InputManager
+    if block and (not wanted or not valid(block) or not valid(mgr) or block:GetAddress()~=mgr:GetAddress()) then
+        if valid(block) and yes(block.Blocked) then block:SetAllInputBlocked(false) end
+        block=nil
+    end
+    if wanted and valid(mgr) and not yes(mgr.Blocked) then
+        mgr:SetAllInputBlocked(true)
+        block=mgr
+    end
+end
+
+local function resume(r)
+    local held=r.held
+    r.held=nil
+    if held and valid(held.player) and held.player:GetPlayRate()==0 then
+        held.player:SetPlayRate(held.rate)
+    end
+end
+
+local function restore(r)
+    if not r then return end
+    resume(r)
+    local npc=r.npc
+    if r.disabled and valid(npc) and not yes(npc.CanBeInteractedWith) then npc.CanBeInteractedWith=true end
+    if valid(r.panel) and not r.panel:GetIsEnabled() then r.panel:SetIsEnabled(true) end
+end
+
+function Entry.reset()
+    local old=run
+    run,control=nil,nil
+    pcall(restore,old)
+    pcall(lock,nil,false)
+end
+
+-- An authorization belongs to a locally sampled choice, never a later turn.
+local function approved(frame,settings,tick)
+    if frame.mode=="M" or frame.mode=="B" and (frame.action:sub(1,7)~="choose:" or
+        (frame.combat.active and yes(frame.combat.active.object["Enemy?"]))) then
+        control=nil
+        return true
+    end
+    local battle=frame.combat and frame.combat.encounter
+    if not control or control.round~=frame.round or control.action~=frame.action or
+        control.battle~=battle or control.map~=frame.map or control.mode~=frame.mode or
+        control.screen~=frame.screen or control.outcome~=frame.outcome then
+        control={round=frame.round,action=frame.action,battle=battle,map=frame.map,first=tick,
+            mode=frame.mode,screen=frame.screen,outcome=frame.outcome}
+    end
+    local revision=settings and settings.approved
+    return revision and revision>=control.first and revision<tick and tick-revision<=6
+end
+
+local function observe(r,context,choice)
+    local d=context:get()
+    if d:GetAddress()~=r.component or not valid(d.ActiveDialogue) or class(d.ActiveDialogue)~=dialogue then return end
+    local index=choice:get()
+    assert(type(index)=="number" and index%1==0 and index>=0 and r.count and index<=r.count)
+    if r.guest then assert(r.sent and r.sent.pick==index and r.sent.count==r.count) end
+    if index==r.count then
+        r.count,r.choice=nil,nil -- Leave
+    else
+        r.choice=index
+        log("confirmed row "..index.." of "..r.count)
+    end
+end
+
+local function bind()
+    if linked then return end
+    local a,b=RegisterHook(hook,function(ctx,index)
+        local r=run
+        if r and not r.inside and not r.failed and not pcall(observe,r,ctx,index) then
+            r.failed=true
+            log("unapproved or unknown menu choice")
+        end
+    end)
+    assert(type(a)=="number" or type(b)=="number")
+    linked=true
+end
+
+local function findPainting(r,pc,tick)
+    if valid(r.npc) or tick<(r.next or 0) then return end
+    r.next=tick+20
+    local found
+    for _,obj in ipairs(FindAllOf(painting) or {}) do
+        if valid(obj) and class(obj)==painting and valid(obj:GetWorld()) and
+            obj:GetWorld():GetAddress()==pc:GetWorld():GetAddress() then
+            assert(not found,"ambiguous tower painting")
+            found=obj
+        end
+    end
+    if found and yes(found.CanBeInteractedWith) then
+        r.npc=found
+        r.disabled=true
+        found.CanBeInteractedWith=false
+        pc.BP_InteractionSystem:UpdateActiveInteraction()
+        log("guest painting reserved for host")
+    end
+end
+
+local function tower(r,pc,frame,settings,tick)
+    if frame.mode=="B" then
+        if r.sent or r.choice then
+            assert(r.choice and r.count and (not r.guest or r.sent and r.sent.battle==frame.combat.encounter))
+            frame.trial="^"..r.choice.."."..r.count
+        end
+        r.inside=true
+        return true
+    end
+    if frame.mode~="W" then return true end
+    if r.inside then
+        r.inside,r.sent,r.choice,r.count,r.opened,r.advanced=false,nil,nil,nil,nil,nil
+        if valid(r.panel) then r.panel:SetIsEnabled(true) end
+        r.panel=nil
+    end
+    local d=pc.BP_DialogueSystemComponent
+    assert(valid(d))
+    r.component=d:GetAddress()
+    bind()
+    if r.guest then findPainting(r,pc,tick) end
+    local offer=settings and settings.trial
+    local prior=frame.outcome and tonumber(frame.outcome:match("^!(%d+):")) or 0
+    if offer and (frame.map~="Level_Side_CleasTower@"..offer.load or offer.battle~=prior+1) then offer=nil end
+    if r.guest and offer then
+        if r.opened then
+            assert(r.opened.pick==offer.pick and r.opened.count==offer.count and r.opened.battle==offer.battle)
+        else
+            if not valid(r.npc) or not valid(pc.Pawn) or d:HasActiveDialogue() or
+                not pc:CanStartBattle() or not pc.BP_InteractionSystem:CanPlayerProcessInteraction() or
+                r.npc:GetDistanceTo(pc.Pawn)>800 then return true,"Waiting near the tower painting" end
+            r.opened=offer
+            r.started=tick
+            log("opening private painting for host row "..offer.pick)
+            r.npc:OnInteractionRequested(pc.Pawn,false)
+            return true,"Entering tower dialogue"
+        end
+    end
+    if r.opened and tick-r.started>300 then error("tower entry timeout") end
+    if not valid(d.ActiveDialogue) or class(d.ActiveDialogue)~=dialogue then return true end
+    if r.guest and not r.opened then error("unexpected guest painting dialogue") end
+    if not valid(d.DialogueUI) or not valid(d.DialogueUI.WBP_DialogueContainer) then return true end
+    local box=d.DialogueUI.WBP_DialogueContainer
+    local count=#box.CurrentChoiceWidgets
+    if count>0 and not r.choice then
+        assert(count>=2 and count<=34)
+        r.count=count-1
+    end
+    if not r.guest then
+        frame.mode,frame.reason="M","painting"
+        return true,"Host selects tower trial"
+    end
+    if not r.panel and box:GetIsEnabled() then
+        box:SetIsEnabled(false)
+        r.panel=box
+    end
+    if not offer or r.sent then return true,"Waiting for host trial" end
+    -- Require a second advancing report from the same live encounter.
+    if offer.revision<=r.opened.revision then return true end
+    if count==0 and not r.advanced and yes(d.IsWaitingForDialogInput) then
+        r.advanced=true
+        d:OnNextClicked(box.WBP_GM_PromptGeneric_Confirm)
+        log("advanced guest introduction")
+    elseif count>0 then
+        assert(r.count==offer.count and offer.pick>=0 and offer.pick<r.count,"different unlocked trials")
+        r.sent=offer
+        -- WBP_DialogueContainer.MakeChoice disables choices and broadcasts
+        -- the zero-based index. Use its local option and native dispatch.
+        local option
+        box.CurrentChoiceWidgets:ForEach(function(i,item)
+            if i==offer.pick+1 then option=item:get() end
+        end)
+        assert(valid(option))
+        box:OnChoiceClicked(option)
+        log("submitted guest row "..offer.pick)
+    end
+    return true,"Following host trial"
+end
+
+local enemyBase="BP_jRPG_Enemy_World_Base_Seamless"
+local enemyPath="/Game/jRPGTemplate/Blueprints/Basics/"..enemyBase.."."..enemyBase.."_C:"
+local function bindGuards(r,pc,tick)
+    r.controller=pc:GetAddress()
+    r.world=pc:GetWorld():GetAddress()
+    if not r.guest or tick<(r.checkGuards or 0) then return end
+    r.checkGuards=tick+20
+    if not menuLinked then
+        local a,b=RegisterHook("/Game/jRPGTemplate/Blueprints/Basics/BP_jRPG_Controller_World.BP_jRPG_Controller_World_C:CanOpenGameMenu",
+            function(ctx)
+                local state=run
+                if state and state.guest and not state.toggling and ctx:get():GetAddress()==state.controller then return false end
+            end)
+        menuLinked=type(a)=="number" or type(b)=="number"
+    end
+    if not gateLinked then
+        -- The enemy base may not be loaded yet. This pure query gates
+        -- both contact and first strikes on the reviewed game build.
+        local ok,a,b=pcall(RegisterHook,enemyPath.."CanStartBattleWithCharacter",function(ctx)
+            local state=run
+            if not state or not state.guest then return end
+            local obj=ctx:get()
+            if obj:GetWorld():GetAddress()==state.world and obj:GetAddress()~=state.checking then
+                return false
+            end
+            -- A matching probe still has to pass Unreal's original check.
+        end)
+        gateLinked=ok and (type(a)=="number" or type(b)=="number")
+    end
+end
+
+local function eligible(r,obj,pawn)
+    r.checking=obj:GetAddress()
+    local ok,can=pcall(function() return obj:CanStartBattleWithCharacter(pawn) end)
+    r.checking=nil
+    return ok and yes(can)
+end
+
+local function identity(obj,struck)
+    local handle=obj.SelectedEncounter
+    if not valid(handle.DataTable) then return end
+    local parts={class(obj),obj:GetFName():ToString(),handle.DataTable:GetFName():ToString(),handle.RowName:ToString()}
+    for _,part in ipairs(parts) do
+        if part=="None" or #part>96 or not part:match("^[%w_]+$") then return end
+    end
+    local key=(struck and "1" or "0")..(yes(obj.CanBeAttacked) and "1." or "0.")..table.concat(parts,".")
+    if #key<=260 then return key end
+end
+
+local function bindEnemy()
+    if enemyLinked then return end
+    local a,b=RegisterHook(enemyPath.."PlayBattleBeginTransition",function(ctx)
+        local r=run
+        if not r or not r.world or r.failed or r.inside then return end
+        local ok,err=pcall(function()
+            local obj=ctx:get()
+            if obj:GetWorld():GetAddress()~=r.world then return end
+            local key=identity(obj,yes(obj.HasBeenAttacked))
+            if r.guest then
+                assert(r.triggered and r.request and r.request.key==key,"unapproved guest transition")
+            end
+            if key then
+                assert(not r.key or r.key==key,"overlapping world transitions")
+                r.key=key
+                log("observed local enemy transition")
+            end
+        end)
+        if not ok then r.failed=true log("enemy transition stopped "..tostring(err)) end
+    end)
+    enemyLinked=type(a)=="number" or type(b)=="number"
+end
+
+local function worldEnemy(r,pc,frame,settings,tick)
+    if frame.mode=="B" then
+        if r.request then assert(r.request.battle==frame.combat.encounter and r.request.key==r.key) end
+        if r.key then frame.trial="^E"..r.key end
+        r.inside=true
+        return true
+    end
+    if frame.mode~="W" then return true end
+    if r.inside then r.inside,r.key,r.request,r.triggered=false,nil,nil,nil end
+    r.world=pc:GetWorld():GetAddress()
+    if not enemyLinked and tick>=(r.retry or 0) then
+        r.retry=tick+40
+        pcall(bindEnemy)
+    end
+    local offer=settings and settings.enemy
+    if not r.guest or not offer or not enemyLinked or not gateLinked then return true end
+    local last=frame.outcome and tonumber(frame.outcome:match("^!(%d+):")) or 0
+    if offer.battle~=last+1 or tonumber(frame.map:match("@(%d+)$"))~=offer.load then return true end
+    if r.key then assert(offer.key==r.key) return true end
+    if not r.request then
+        r.request,r.started=offer,tick
+        return true,"Checking host encounter"
+    end
+    assert(r.request.key==offer.key and r.request.battle==offer.battle)
+    assert(tick-r.started<300,"no safe local encounter match")
+    if r.triggered or offer.revision<=r.request.revision or tick<(r.next or 0) then return true end
+    r.next=tick+10
+    if not valid(pc.Pawn) or not pc:CanStartBattle() or pc:IsInBattleBeginTransition() or pc:IsAnyMenuVisible()
+        or pc.BP_DialogueSystemComponent:HasActiveDialogue() then return true end
+    local struck=offer.key:sub(1,1)=="1"
+    local match
+    -- Resolve the local row and object by equality. Never load an object,
+    -- change the random encounter row or import a foreign actor reference.
+    for _,obj in ipairs(FindAllOf(enemyBase.."_C") or {}) do
+        if valid(obj) and valid(obj:GetWorld()) and obj:GetWorld():GetAddress()==r.world and
+            not yes(obj.IsInBattle) and obj:GetDistanceTo(pc.Pawn)<=800 and
+            identity(obj,struck)==offer.key and eligible(r,obj,pc.Pawn) then
+            assert(not match,"ambiguous local encounter")
+            match=obj
+        end
+    end
+    if not match then return true,"Waiting for matching nearby enemy" end
+    r.triggered=true
+    match.LastPlayerCharacterSeen=pc.Pawn
+    match.HasBeenAttacked=struck
+    match:PlayBattleBeginTransition()
+    log("requested matching local enemy transition")
+    return true,"Joining host encounter"
+end
+
+-- Open and close the ordinary game menu through its own toggle after two
+-- advancing host observations. Never toggle a pause or save-management UI.
+local function screen(r,pc,frame,settings,tick,load)
+    local cine=pc.BP_CinematicSystem
+    local d=pc.BP_DialogueSystemComponent
+    local inventory=yes(pc.IsGameMenuVisible)
+    local toggle=r.guest and settings and settings.toggle
+    if valid(cine) and yes(cine.IsPlayingCinematic) then
+        local id=cine.CurrentTriggerCinematicParameters.Cinematic_LevelSequence_ID_91_4BF2F07945DDA6A45F872BB126F199C0:ToString()
+        if id=="None" or #id>150 or not id:match("^[%w_%-]+$") then
+            frame.mode,frame.reason="M","pause"
+        else
+            frame.mode,frame.screen="V","cinema."..id
+            frame.player=cine.LevelSequencePlayer
+        end
+    elseif yes(pc.IsPauseMenuVisible) or pc:IsAnyMenuVisible() and not inventory then
+        frame.mode,frame.reason="M","menu"
+    elseif yes(pc.IsSavePointMenuVisible) then
+        frame.mode,frame.screen="V","savepoint"
+    elseif valid(d) and d:HasActiveDialogue() then
+        if valid(d.ActiveDialogue) and class(d.ActiveDialogue)==dialogue then return end
+        frame.mode,frame.reason="M","dialogue"
+        if valid(d.ActiveDialogue) then
+            local id=class(d.ActiveDialogue)
+            if #id<=150 and id:match("^[%w_%-]+$") then frame.mode,frame.screen="V","dialogue."..id end
+        end
+    elseif toggle and toggle.load==load and toggle.open~=inventory then
+        if not r.toggle or r.toggle.open~=toggle.open then
+            r.toggle=toggle
+        elseif not r.toggle.sent and toggle.revision>r.toggle.revision then
+            if pc:IsInBattleBeginTransition() then return end
+            lock(pc,false)
+            r.toggling=true
+            local ok=pcall(function() pc:OpenMainMenu() end)
+            r.toggling=nil
+            assert(ok,"failed to toggle game menu")
+            r.toggle.sent=true
+            log(toggle.open and "opening host menu" or "closing host menu")
+        end
+    else
+        r.toggle=nil
+    end
+    if inventory and frame.mode=="W" then
+        local scene=pc.GameMenuSceneActor
+        if valid(scene) and type(scene.CurrentGameMenuPage)=="number" then
+            frame.mode,frame.screen="V","inventory."..scene.CurrentGameMenuPage
+        else frame.mode,frame.reason="M","menu" end
+    end
+end
+
+-- Only hold the start of a sequence. Once admitted, let Unreal run it
+-- through to completion even if the host finishes a little earlier.
+local function cinematic(r,frame,waiting)
+    if not r.guest or not frame.screen or not frame.screen:match("^cinema%.") then
+        if r.held then resume(r) end
+        r.playing=nil
+        return
+    end
+    if not waiting then r.playing=frame.screen resume(r) return end
+    local p=frame.player
+    if r.playing~=frame.screen and not r.held and valid(p) and p:IsPlaying() and p:GetPlayRate()>0 then
+        r.held={player=p,rate=p:GetPlayRate()}
+        p:SetPlayRate(0)
+    end
+end
+
+function Entry.step(pc,frame,settings,guest,tick)
+    if not frame or not valid(pc) then return true end
+    if not frame.map:match("@%d+$") then return true end
+    if not run then run={guest=guest,map=frame.map} end
+    if run.failed or run.guest~=guest or run.map~=frame.map then return false end
+    local load=tonumber(frame.map:match("@(%d+)$"))
+    if frame.mode=="W" then
+        bindGuards(run,pc,tick)
+        screen(run,pc,frame,settings,tick,load)
+    end
+    local following=guest and frame.mode=="W" and settings and
+        ((settings.trial and settings.trial.load==load) or (settings.enemy and settings.enemy.load==load))
+    if following then lock(pc,false) end
+    local handler=frame.map:match("^Level_Side_CleasTower@%d+$") and tower or worldEnemy
+    local ok,result,hint=pcall(handler,run,pc,frame,settings,tick)
+    if not ok or run.failed then
+        run.failed=true
+        log("entry stopped "..tostring(result))
+        return false
+    end
+    if frame.mode=="W" or frame.mode=="V" then frame.sample=tick end
+    local waiting=not approved(frame,settings,tick)
+    local held=guest and settings and settings.hold==load
+    lock(pc,held or waiting and not following and (frame.mode~="W" or guest))
+    cinematic(run,frame,waiting)
+    if waiting and frame.mode=="B" then hint="Waiting for host turn agreement" end
+    return result,hint
+end
+
+return Entry

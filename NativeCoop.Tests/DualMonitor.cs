@@ -1,0 +1,62 @@
+using NativeCoop;
+
+// Passive observer for the two local bridge readers. Only count a release
+// after observing both original proposals and all three protocol decisions.
+// A persisted release marker can outlive the action by many turns.
+internal sealed class DualMonitor(Action<string> log)
+{
+    readonly Lock gate = new();
+    State? host, guest;
+    string? lastTurn;
+    (string Map,int Encounter,int Serial,int Host,int Guest) ticket;
+    int stage;
+    string? proposal;
+    public int Confirmed { get; private set; }
+
+    public void Observe(bool fromHost, State? sample)
+    {
+        lock (gate)
+        {
+            if (fromHost) host = sample;
+            else guest = sample;
+            if (host?.Battle is not { Host:true } a || guest?.Battle is not { Host:false } b ||
+                host.MapKey != guest.MapKey || a.Encounter != b.Encounter)
+            {
+                stage = 0;
+                return;
+            }
+            if (a.Cue == 't' && host.Matches(guest))
+            {
+                var turn = $"{host.MapKey} encounter {a.Encounter} turn {host.Context.Split(' ')[2]} {host.Action!.Owner}";
+                if (lastTurn != turn) log($"Matched choice {turn}");
+                lastTurn = turn;
+            }
+            if (a.Hit is not {} h || b.Hit is not {} g || h.Serial != g.Serial)
+            {
+                stage = 0;
+                return;
+            }
+            var key = (host.MapKey,a.Encounter,h.Serial,h.Start,g.Start);
+            if (ticket != key)
+            {
+                ticket = key;
+                stage = 0;
+            }
+            if (stage == 0 && HitReceipt.Signal(guest,host) != null && g.Phase == 'p')
+            {
+                stage = 1;
+                proposal = h.Evidence;
+            }
+            else if (stage == 1 && h.Evidence == proposal && HitReceipt.Signal(host,guest) != null)
+                stage = 2;
+            else if (stage == 2 && g.Evidence == proposal && HitReceipt.Signal(guest,host) != null && g.Phase == 'a')
+                stage = 3;
+            else if (stage == 3 && HitReceipt.Aligned(h,g))
+            {
+                stage = 4;
+                Confirmed++;
+                log($"Verified hit {h.Serial} in {host.MapKey} encounter {a.Encounter}, reciprocal releases {h.Start}/{g.Start}");
+            }
+        }
+    }
+}

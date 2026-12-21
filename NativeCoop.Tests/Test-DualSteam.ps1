@@ -6,7 +6,11 @@ param(
     [ValidateSet('Check','Run','Restore')][string]$Action='Check',
     [ValidateSet('Launcher','Game')][string]$SecondLaunch='Launcher',
     [switch]$Multiprocess,
+    [switch]$Compact,
     [string]$PrivateCampaign,
+    [ValidatePattern('\A[0-9]{1,4}(/[0-9]{1,4})?\z')][string]$Latency='0',
+    [ValidateRange(0,1000)][int]$Jitter=0,
+    [ValidateRange(0,2147483647)][int]$Seed=33,
     [ValidateSet('Host','Guest','Both')][string]$GamepadSide='Host',
     [ValidateRange(0,900)][int]$MenuTestSeconds=0,
     [ValidateRange(30,180)][int]$TimeoutSeconds=90
@@ -21,7 +25,7 @@ $base=Split-Path -Parent $View
 $scripts="$View\$bin\ue4ss\Mods\NativeCoop\Scripts"
 $backup="$base\DualBackup"
 $source="$PSScriptRoot\..\NativeCoop\Bridge"
-$files=@('main.lua','battle.lua','rolls.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua')
+$files=@('main.lua','battle.lua','rolls.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua','encounter.lua')
 function Assert-TestDirectory([string]$Path) {
     if ($Path -notmatch '^[A-Za-z]:\\' -or $Path.Contains(']]')) {throw 'Expected a simple local folder'}
     for($d=Get-Item -LiteralPath $Path -Force;$d;$d=$d.Parent) {
@@ -45,15 +49,16 @@ function Restore-TestScripts {
     Assert-TestDirectory $backup
     if ([IO.File]::ReadAllText("$backup\view.txt") -cne $meta.id) {throw 'Wrong backup'}
     foreach ($file in $files) {
-        if ($file -eq 'rolls.lua' -and (Test-Path -LiteralPath "$backup\absent-rolls.txt")) {
-            # Older overlays have no rolls.lua. Archive only the staged copy.
+        $stem=[IO.Path]::GetFileNameWithoutExtension($file)
+        if ($file -in 'rolls.lua','encounter.lua' -and (Test-Path -LiteralPath "$backup\absent-$stem.txt")) {
+            # Older overlays lack some scripts. Archive only the staged copy.
             if (Test-Path -LiteralPath "$scripts\$file") {
                 $item=Get-Item -LiteralPath "$scripts\$file"
                 if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                    (Get-FileHash -LiteralPath $item.FullName).Hash -cne [IO.File]::ReadAllText("$backup\absent-rolls.txt")) {
-                    throw 'Unexpected change to the test roll script. Inspect the backup before restoring.'
+                    (Get-FileHash -LiteralPath $item.FullName).Hash -cne [IO.File]::ReadAllText("$backup\absent-$stem.txt")) {
+                    throw "Unexpected change to test script $file. Inspect the backup before restoring."
                 }
-                [IO.File]::Move($item.FullName,"$backup\staged-rolls.lua")
+                [IO.File]::Move($item.FullName,"$backup\staged-$file")
             }
         } else {Copy-TestScript "$backup\$file" "$scripts\$file"}
     }
@@ -64,10 +69,24 @@ Assert-TestDirectory $scripts
 Assert-TestClosed
 if ($Action -eq 'Restore') {Restore-TestScripts; return}
 if ($PrivateCampaign -and $MenuTestSeconds) {throw 'Choose a menu test or a private campaign.'}
+if (!$PrivateCampaign -and ($Latency -ne '0' -or $Jitter -or $Seed -ne 33)) {throw 'Network simulation requires a private campaign.'}
+$times=$Latency.Split('/')
+$down=[int]$times[0]
+if ($times.Count -eq 1) {
+    $down=$down -shr 1
+    $up=[int]$times[0]-$down
+} else { $up=[int]$times[1] }
+if ($down -gt 1000 -or $up -gt 1000 -or $Jitter -gt [Math]::Min($down,$up)) {
+    throw 'Use at most 1000 ms per direction and jitter no greater than either delay.'
+}
 if (!('DualWindows' -as [type])) {Add-Type -Path "$PSScriptRoot\DualWindows.cs"}
 $work=[DualWindows]::WorkArea()
 $left=[DualWindows]::Half($work,$true)
 $right=[DualWindows]::Half($work,$false)
+if ($Compact) {
+    $left=[DualWindows]::Compact($left,$true)
+    $right=[DualWindows]::Compact($right,$false)
+}
 $leftPad=$GamepadSide -ne 'Guest'
 $rightPad=$GamepadSide -ne 'Host'
 $devices=foreach ($isPad in $leftPad,$rightPad) {if ($isPad) {'Controller'} else {'Keyboard / free cursor'}}
@@ -79,7 +98,7 @@ if ($SecondLaunch -eq 'Game' -and !(Get-Command Start-Process).Parameters.Contai
 if (Test-Path -LiteralPath $backup) {throw 'Restore previous test first'}
 foreach ($file in $files) {
     if (!(Test-Path -LiteralPath "$source\$file" -PathType Leaf)) {throw "Missing source script $file"}
-    if ($file -ne 'rolls.lua' -and !(Test-Path -LiteralPath "$scripts\$file" -PathType Leaf)) {
+    if ($file -notin 'rolls.lua','encounter.lua' -and !(Test-Path -LiteralPath "$scripts\$file" -PathType Leaf)) {
         throw "Missing installed script $file"
     }
 }
@@ -113,7 +132,7 @@ if ($PrivateCampaign -and $Action -eq 'Run') {
     [IO.Directory]::CreateDirectory($session) | Out-Null
     Assert-TestDirectory $session
     $driver=Start-Process -FilePath (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source -WindowStyle Hidden -PassThru `
-        -ArgumentList ('"'+$dll+'" --dual-live "'+$session+'" "'+$previous+'"') `
+        -ArgumentList ('"'+$dll+'" --dual-live "'+$session+'" "'+$previous+'" --latency '+$Latency+' --jitter '+$Jitter+' --seed '+$Seed) `
         -RedirectStandardOutput "$base\DualRuns\$([IO.Path]::GetFileName($session)).log" `
         -RedirectStandardError "$base\DualRuns\$([IO.Path]::GetFileName($session)).err"
     for($attempt=0;$attempt -lt 120 -and !$driver.HasExited -and !(Test-Path "$session\prepared");$attempt++) { Start-Sleep -Milliseconds 100 }
@@ -194,6 +213,7 @@ function Set-TestLayout {
         Start-Sleep -Milliseconds 150
     }
     if (!$placed) {throw 'The games did not accept the requested side-by-side window bounds.'}
+    $script:testWindows=@($windows[0].MainWindowHandle,$windows[1].MainWindowHandle)
     'PASS Verified both outer window rectangles.'
     if ($GamepadSide -ne 'Both') {
         $keyboard=$windows[[int]$leftPad]
@@ -241,8 +261,9 @@ foreach ($p in $profiles) {
 }
 New-Item -ItemType Directory -Path $backup | Out-Null
 foreach ($file in $files) {
-    if ($file -eq 'rolls.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
-        [IO.File]::WriteAllText("$backup\absent-rolls.txt",(Get-FileHash -LiteralPath "$source\$file").Hash)
+    if ($file -in 'rolls.lua','encounter.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
+        $stem=[IO.Path]::GetFileNameWithoutExtension($file)
+        [IO.File]::WriteAllText("$backup\absent-$stem.txt",(Get-FileHash -LiteralPath "$source\$file").Hash)
     } else {Copy-TestScript "$scripts\$file" "$backup\$file"}
 }
 [IO.File]::WriteAllText("$backup\view.txt",$meta.id)
@@ -299,13 +320,35 @@ try {
     }
     if ($driver) {
         [IO.File]::WriteAllText("$session\play","start")
+        $repairs=@(0,0)
         while (!$driver.HasExited -and !(Test-Path -LiteralPath "$session\stop")) {
             for ($j=0; $j -lt 20; $j++) {
                 Update-TestInput $false
                 Start-Sleep -Milliseconds 75
             }
             $pairProcesses=@(Get-Process -Id $profiles.Pid -ErrorAction SilentlyContinue)
-            if ($pairProcesses.Count -ne 2 -or 'Fatal Error!' -in $pairProcesses.MainWindowTitle) {break}
+            $crashed=$pairProcesses.MainWindowTitle -match 'Fatal Error!|UE-Sandfall Game has crashed'
+            if ($pairProcesses.Count -ne 2 -or $crashed) {
+                foreach ($p in $profiles) {
+                    if ($p.Pid -notin $pairProcesses.Id) {Write-Warning "$($p.Role) exited during the private test."}
+                }
+                if ($child.HasExited) {Write-Warning "Second launch exit code $($child.ExitCode)."}
+                if ($crashed) {throw 'Game reported a crash during the private test.'}
+                if ($child.HasExited -and $child.ExitCode -ne 0) {throw 'Guest exited abnormally during the private test.'}
+                break
+            }
+            # Recheck independently of the title probe. Never overwrite live lobby mail.
+            foreach ($i in 0,1) {
+                $p=$profiles[$i]
+                $bounds=if ($i -eq 0) {$left} else {$right}
+                if ([DualWindows]::Repair($script:testWindows[$i],$p.Pid,$bounds)) {
+                    if (++$repairs[$i] -gt 5) {throw "$($p.Role) could not keep the requested window bounds."}
+                    "Reapplying $($p.Role) window bounds $bounds."
+                } else {
+                    if ($repairs[$i]) {"Rechecked $($p.Role) window bounds."}
+                    $repairs[$i]=0
+                }
+            }
         }
         if ($driver.HasExited -and $driver.ExitCode -ne 0) {throw "Dual session ended. See $session.err"}
     }

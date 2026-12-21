@@ -1,0 +1,349 @@
+using MoonSharp.Interpreter;
+using NativeCoop;
+using RemotePlay;
+
+internal static class EncounterTests
+{
+    const string Map="Level_Side_CleasTower@1";
+    const string Choice=" B 1 choose:Verso:-:0 ";
+    const string Actors=":ep:aa:00:-:-:-:-:t1:-^24.33 Eveque:100:0:0:0 Verso:100:3:1:1";
+    public static State Host=>State.Parse(Map+Choice+"!H:1:102"+Actors);
+    public static State Guest=>State.Parse(Map+Choice+"!G:1:59"+Actors);
+
+    public static void Run(Action<bool,string> check,Action<Action,string> bad)
+    {
+        var world=State.Parse(Map+" W Hero 0 0 0 0 0 0 0 0");
+        var wrong=State.Parse(Guest.Text.Replace("^24.33","^1.33"));
+        check(Host.Matches(Guest) && Guest.CanInstall(Host) && !Host.Matches(wrong) &&
+            !wrong.CanInstall(Host) && new CombatAgreement().Blocked(Host,wrong),
+            "same turn and opponents cannot conceal different painting choices");
+        foreach (var invalid in new[]{"33.33","-1.3","00.3","0.34","1.0","3","1.2.3"})
+            bad(()=>State.Parse(Host.Text.Replace("24.33",invalid)),"reject tower row "+invalid);
+        bad(()=>State.Parse(Host.Text.Replace(Map,"World@1")),"tower selection cannot name another map");
+        var forest=State.Parse(world.Text.Replace(Map,"Forest@1"));
+        const string key="10.Boss_C.Boss_17.DT_Encounters.Wave_1";
+        var enemy=State.Parse(Host.Text.Replace(Map,"Forest@1").Replace("^24.33","^E"+key));
+        var other=State.Parse(enemy.Text.Replace("!H:","!G:").Replace("Wave_1","Wave_2"));
+        check(WorldEnemy.Follow(forest,enemy)==$"E1.1.102.{key} " && WorldEnemy.Follow(world,enemy)==null &&
+            WorldEnemy.Follow(forest,other)==null && !other.CanInstall(enemy) && !enemy.Matches(other) &&
+            new CombatAgreement().Blocked(enemy,other),"an enemy grant binds the local actor, table, row and opening");
+        foreach (string invalid in new[]{"00.A.B.C","00.A.B.C.Row/Path","20.A.B.C.D","11.A.B.C.None","11..B.C.D","10.A.B.C.D.E"})
+            bad(()=>State.Parse(enemy.Text.Replace(key,invalid)),"invalid local identity "+invalid);
+        bad(()=>State.Parse(enemy.Text.Replace("Forest@1",Map)),"an enemy cannot substitute for the painting");
+        bad(()=>State.Parse("Forest@1 M painting"),"an unrelated map cannot report the painting");
+
+        var h=new ChoiceWindow();
+        var g=new ChoiceWindow();
+        check(!h.Advance(true,Host,Guest,0) && h.Outgoing==59 &&
+              !g.Advance(false,Guest,Host,0) && g.Outgoing==0 &&
+              !g.Advance(false,Guest,Host,60) && !g.Advance(false,Guest,Host,58) &&
+              g.Advance(false,Guest,Host,h.Outgoing) && h.Advance(true,Host,Guest,g.Outgoing),
+              "host grants a matched guest revision and requires its echo before accepting a choice");
+        var later=State.Parse(Guest.Text.Replace("!G:1:59","!G:1:66"));
+        check(!g.Advance(false,later,Host,59) && g.Outgoing==0 && !h.Advance(true,Host,later,59) &&
+            !h.Advance(true,Host,wrong,59) && h.Outgoing==0 && !g.Advance(false,null,Host,66) &&
+            !g.Advance(false,later,Host,65),"old, mismatched and interrupted turn grants cannot travel forward");
+        var packet=new Packet(100,50,default,Host,Grant:59);
+        foreach (var pads in new[]{0,1,2})
+        {
+            var read=Packet.Read(new MemoryStream(packet.Encode(pads,true)),default,pads,true).GetAwaiter().GetResult();
+            check(read.Grant==59 && read.State?.Text==Host.Text,"campaign choice frame round-trips with pad count "+pads);
+        }
+        bad(()=>packet.Encode(),"independent sessions cannot issue campaign grants");
+        bad(()=>(packet with { State=world }).Encode(0,true),"exploration cannot grant a combat choice");
+        var pad=new PadState(0x1000,0,0,0,0,0,0);
+        Pads all=new(pad,pad);
+        var individual=State.Parse(Host.Text.Replace("choose:Verso:-:0","act:Eveque:Wave:0").Replace("t1:-","i5:-"));
+        check(CampaignControls.Filter(PadLayout.TwoGuest,false,individual,all,false)==new Pads(default,pad),
+            "individual party defense excludes guest pads without a living assigned character");
+        bad(()=>State.Parse(individual.Text.Replace("i5:-","i0:-")),"unassigned group cannot issue an input permission");
+        var screen=State.Parse(Map+" V 10 inventory.2 -");
+        var win=State.Parse(Map+" V 70 result.1 !1:4:010:1");
+        var loss=State.Parse(Map+" V 72 result.2 !1:4:010:2");
+        check(!new ChoiceWindow().Advance(true,win,loss,72) && new CombatAgreement().Blocked(win,loss),
+            "a defeat cannot authorize a victory with an identical hit history");
+        foreach(var s in new[]{Host,screen,win,State.Parse(Map+" V 11 cinema.Scene1 -"),
+            State.Parse(Map+" V 14 dialogue.Merchant_C -"),State.Parse(world.Text+" +30")})
+        {
+            check(CampaignControls.Filter(PadLayout.TwoHost,true,s,all,true)==new Pads(pad) &&
+                CampaignControls.Filter(PadLayout.TwoHost,true,s,all,false)==default &&
+                CampaignControls.Filter(PadLayout.TwoGuest,false,s,all,true)==default,
+                "host P1 alone can navigate the approved "+s.Context);
+        }
+        foreach (var invalid in new[]{"0 inventory.2 -","5 inventory.256 -","2 cinema.None -",
+            "1 result.1 -","12 result.1 !1:4:010:2","3 dialogue.X/Y -","1 unknown -"})
+            bad(()=>State.Parse(Map+" V "+invalid),"reject malformed screen "+invalid);
+        check(!g.Advance(false,screen,State.Parse(Map+" V 6 inventory.3 -"),10) &&
+            !g.Advance(false,screen,State.Parse(Map.Replace("@1","@2")+" V 6 inventory.2 -"),10) &&
+            !g.Advance(false,screen,State.Parse(Map+" V 6 dialogue.Boss -"),10),
+            "a grant cannot unlock a different page, load or dialogue");
+        check(TowerTrial.Follow(world,Host)=="T1.1.24.33.102 " && TowerTrial.Follow(world,Guest)==null &&
+            TowerTrial.Follow(State.Parse(world.Text.Replace("@1","@2")),Host)==null &&
+            TowerTrial.Follow(State.Parse(world.Text+" !1:1:-"),Host)==null &&
+            TowerTrial.Follow(world,State.Parse(Host.Text.Replace("!H:1:","!H:2:")))==null,
+            "only the next host encounter in this load may start a guest dialogue");
+
+        Script Start()
+        {
+            var vm=new Script();
+            foreach (var key in new[]{"encounter","menu","sync"})
+                vm.Globals[key]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge",key+".lua")));
+            vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"BridgeFixture.lua")));
+            vm.DoString("""
+                local function wrap(v) return {get=function() return v end} end
+                local callback
+                hooks={}
+                function RegisterHook(path,fn)
+                    local label=path:match(":(%w+)$")
+                    if path:find("BP_DialogueSystemComponent_C:OnChoiceMade") then callback=fn end
+                    hooks[label]=fn
+                    return 1,2
+                end
+                local function typed(id,c)
+                    local o=object(id,c)
+                    function o:GetClass() return object(id+100,c) end
+                    return o
+                end
+                npc=typed(40,"BP_jRPG_NPC_Dialog_CleaTowerFrame_C")
+                npc.CanBeInteractedWith=true
+                function FindAllOf(n) assert(n=="BP_jRPG_NPC_Dialog_CleaTowerFrame_C") return {npc} end
+                pc.BP_InputManager=object(64,"mgr")
+                function pc.BP_InputManager:SetAllInputBlocked(b) self.Blocked=b end
+                function pc:CanStartBattle() return true end
+                function pc:IsAnyMenuVisible() return visible or false end
+                function pc:IsInBattleBeginTransition() return false end
+                pc.BP_InteractionSystem=object(41,"system")
+                function pc.BP_InteractionSystem:UpdateActiveInteraction() updated=true end
+                function pc.BP_InteractionSystem:CanPlayerProcessInteraction() return true end
+                box=object(42,"box")
+                box.CurrentChoiceWidgets={}
+                box.enabled=true
+                function box:GetIsEnabled() return self.enabled end
+                function box:SetIsEnabled(b) self.enabled=b end
+                d=object(43,"d")
+                pc.BP_DialogueSystemComponent=d
+                d.DialogueUI=object(44,"ui")
+                d.DialogueUI.WBP_DialogueContainer=box
+                function d:HasActiveDialogue() return self.ActiveDialogue~=nil end
+                opened,advanced,clicks,unlocked,distance=0,0,0,33,130
+                function npc:GetDistanceTo(other) assert(other==pawn) return distance end
+                function npc:OnInteractionRequested(other,instant)
+                    assert(other==pawn and not instant)
+                    opened=opened+1
+                    d.ActiveDialogue=typed(47,"BP_Dialog_Frame_CleasTower_C")
+                    d.IsWaitingForDialogInput=true
+                end
+                function d:OnNextClicked()
+                    assert(d.IsWaitingForDialogInput)
+                    d.IsWaitingForDialogInput=false
+                    advanced=advanced+1
+                    local a=box.CurrentChoiceWidgets
+                    for i=1,unlocked+1 do a[i]=object(i,"row") end
+                    function a:ForEach(f) for i=1,#self do f(i,wrap(self[i])) end end
+                end
+                function box:OnChoiceClicked(o)
+                    clicks=clicks+1
+                    selected=o:GetAddress()-1
+                    box.CurrentChoiceWidgets={}
+                    callback(wrap(d),wrap(selected))
+                end
+                w={mode="W",map="Level_Side_CleasTower@1"}
+                b={mode="B",map=w.map,action="choose:Verso:-:0",round=1,combat={encounter=1}}
+                function step(t,f,cmd,guest)
+                    return encounter.step(pc,f or w,cmd or {},guest~=false,t)
+                end
+                function offer(rev,pick)
+                    local line="T1.1."..(pick or 24)..".33."..rev
+                    lobby="1000 "..string.rep("b",32).." 0 campaignjoin join D1.1.2.0 S00000001 "..line..
+                        " W0.0.0 R121/Party/Ken/Sam|Joining trial\n"
+                    return menu.read("").defense
+                end
+                function forest()
+                    w.map="Forest@1" b.map=w.map
+                    function makeEnemy(id)
+                        local obj=typed(id,"Boss_C")
+                        function obj:GetFName() return fname("Boss_17") end
+                        obj.SelectedEncounter={DataTable=object(76,"DT_Encounters"),RowName=fname("Wave_1")}
+                        function obj:GetDistanceTo(other) return distance end
+                        function obj:CanStartBattleWithCharacter(other)
+                            return hooks.CanStartBattleWithCharacter(wrap(self),wrap(other))~=false and not unsafe
+                        end
+                        function obj:PlayBattleBeginTransition()
+                            transitions=transitions+1
+                            hooks.PlayBattleBeginTransition(wrap(self))
+                        end
+                        return obj
+                    end
+                    enemy=makeEnemy(87)
+                    transitions=0
+                    nearby={enemy}
+                    function FindAllOf(n) assert(n=="BP_jRPG_Enemy_World_Base_Seamless_C") return nearby end
+                    key="10.Boss_C.Boss_17.DT_Encounters.Wave_1"
+                    function request(rev)
+                        lobby="1000 "..string.rep("b",32).." 0 campaignjoin join D1.1.2.0 S00000001 E1.1."..rev.."."..key..
+                            " W0.0.0 R121/Party/Ken/Sam|Joining encounter\n"
+                        return menu.read("").defense
+                    end
+                end
+                """);
+            return vm;
+        }
+        void Lua(string body,string title)
+        {
+            try { check(Start().DoString(body).Boolean,title); }
+            catch(ScriptRuntimeException e) { throw new Exception(title+": "+e.DecoratedMessage,e); }
+        }
+        Lua("""
+            assert(step(1,w,{},false))
+            npc:OnInteractionRequested(pawn,false)
+            d:OnNextClicked()
+            assert(step(2,w,{},false) and w.mode=="M" and w.reason=="painting")
+            box:OnChoiceClicked(box.CurrentChoiceWidgets[25])
+            return step(3,b,{},false) and b.trial=="^24.33" and npc.CanBeInteractedWith
+            ""","host reports the native row only after the trial choice event");
+        Lua("""
+            assert(step(1) and not npc.CanBeInteractedWith and updated and opened==0)
+            assert(step(2,w,offer(102)) and opened==1)
+            assert(step(3,w,offer(102)) and advanced==0)
+            assert(step(4,w,offer(103)) and advanced==1)
+            assert(step(5,w,offer(104)) and step(6,w,offer(105)))
+            assert(clicks==1 and selected==24 and not box.enabled and opened==1)
+            assert(step(7,b) and b.trial=="^24.33" and pc.BP_InputManager.Blocked)
+            encounter.reset()
+            return npc.CanBeInteractedWith and box.enabled and not pc.BP_InputManager.Blocked
+            ""","tower guest follows one fresh selection, then restores owned input locks");
+        Lua("""
+            unlocked=25
+            step(1,w,offer(101)) step(2,w,offer(102))
+            return not step(3,w,offer(103)) and clicks==0
+            ""","a different number of unlocked trials prevents any selection");
+        Lua("""
+            step(1,w,offer(101))
+            return not step(2,w,offer(102,1)) and clicks==0
+            ""","a changed offer cannot redirect an active dialogue");
+        Lua("""
+            distance=801
+            step(1,w,offer(101))
+            distance=10
+            w.outcome="!1:2:-"
+            step(2,w,offer(102))
+            return opened==0
+            ""","distant or completed encounters cannot trigger the painting");
+        Lua("""
+            local m=pc.BP_InputManager
+            step(59,b)
+            assert(m.Blocked)
+            step(60,b,{approved=59})
+            assert(not m.Blocked)
+            step(66,b,{approved=59})
+            assert(m.Blocked)
+            b.round=2
+            step(67,b,{approved=66})
+            assert(m.Blocked)
+            step(68,b,{approved=67})
+            assert(not m.Blocked)
+            m.Blocked=true
+            step(69,b) encounter.reset()
+            return m.Blocked
+            ""","guest choice permission expires, cannot cross turns or release a preexisting block");
+        Lua("""
+            forest()
+            assert(step(1,w,{},false))
+            enemy.HasBeenAttacked=true
+            enemy:PlayBattleBeginTransition()
+            return step(2,b,{},false) and b.trial=="^E"..key and pc.BP_InputManager.Blocked
+            ""","host captures a native first strike and waits for the guest at the turn");
+        Lua("""
+            forest()
+            assert(step(1,w,request(101)) and step(2,w,request(101)))
+            assert(not enemy:CanStartBattleWithCharacter(pawn) and transitions==0)
+            unsafe=true
+            assert(step(3,w,request(102)) and transitions==0)
+            unsafe=false
+            assert(step(14,w,request(103)) and step(15,w,request(104)))
+            assert(transitions==1 and enemy.LastPlayerCharacterSeen==pawn and enemy.HasBeenAttacked)
+            assert(step(16,b) and b.trial=="^E"..key)
+            encounter.reset()
+            return enemy:CanStartBattleWithCharacter(pawn)
+            ""","contact waits for host approval, original game eligibility and one matching transition");
+        Lua("""
+            forest()
+            nearby[2]=makeEnemy(88)
+            assert(step(1,w,request(101)))
+            return not step(2,w,request(102)) and transitions==0
+            ""","two indistinguishable nearby actors cannot authorize a transition");
+        Lua("""
+            forest()
+            step(1)
+            enemy:PlayBattleBeginTransition()
+            return not step(2,b)
+            ""","a bypassed guest encounter cannot silently become an approved battle");
+        Lua("""
+            forest()
+            step(1,w,{hold=1})
+            assert(pc.BP_InputManager.Blocked and hooks.CanOpenGameMenu({get=function() return pc end})==false)
+            step(2,w,{hold=2,approved=1})
+            assert(not pc.BP_InputManager.Blocked)
+            encounter.reset()
+            visible=true
+            return hooks.CanOpenGameMenu({get=function() return pc end})==nil and
+                step(3,w,{},false) and w.mode=="M" and w.reason=="menu"
+            ""","host menus suspend the guest only in this load and the guard clears at disconnect");
+        Lua("""
+            forest()
+            local toggles=0
+            function pc:OpenMainMenu()
+                assert(hooks.CanOpenGameMenu({get=function() return pc end})==nil)
+                toggles=toggles+1
+                self.IsGameMenuVisible=not self.IsGameMenuVisible
+                self.GameMenuSceneActor=object(200,"menu")
+                self.GameMenuSceneActor.CurrentGameMenuPage=4
+            end
+            function view(t,command)
+                lobby="1000 "..string.rep("b",32).." 0 campaignjoin join D1.1.2.0 S00000001 "..command..
+                    " W0.0.0 R121/Party/Ken/Sam|Status\n"
+                local f={mode="W",map=w.map}
+                assert(step(t,f,menu.read("").defense))
+                return f
+            end
+            view(1,"O1.21") view(2,"O1.21")
+            assert(toggles==0)
+            view(3,"O1.22")
+            local f=view(4,"O1.23")
+            assert(toggles==1 and sync.packet(f)=="Forest@1 V 4 inventory.4 -" and pc.BP_InputManager.Blocked)
+            view(5,"U4")
+            assert(not pc.BP_InputManager.Blocked)
+            pc.GameMenuSceneActor.CurrentGameMenuPage=5
+            view(6,"U5")
+            assert(pc.BP_InputManager.Blocked)
+            view(7,"C1.31") view(8,"C1.32")
+            return toggles==2 and not pc.IsGameMenuVisible
+            ""","guest opens a native host menu once, waits on each page and follows the host out");
+        Lua("""
+            forest()
+            local cine=object(771,"Cinematic")
+            pc.BP_CinematicSystem=cine
+            cine.IsPlayingCinematic=true
+            cine.CurrentTriggerCinematicParameters={
+                Cinematic_LevelSequence_ID_91_4BF2F07945DDA6A45F872BB126F199C0=fname("Intro")}
+            local p=object(772,"Sequence")
+            p.rate=0.75
+            function p:IsPlaying() return true end
+            function p:GetPlayRate() return self.rate end
+            function p:SetPlayRate(r) self.rate=r end
+            cine.LevelSequencePlayer=p
+            function view(t,c)
+                local f={mode="W",map=w.map}
+                assert(step(t,f,c))
+                return sync.packet(f)
+            end
+            assert(view(40)=="Forest@1 V 40 cinema.Intro -" and p.rate==0)
+            view(41,{approved=39})
+            assert(p.rate==0)
+            view(42,{approved=41})
+            assert(p.rate==0.75)
+            view(43)
+            return p.rate==0.75
+            ""","a guest sequence waits for its own approval, restores the native speed and can finish");
+    }
+}

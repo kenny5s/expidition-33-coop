@@ -285,6 +285,16 @@ function Trace.watchDamage(callback)
     return false
 end
 
+function Trace.watchResult(callback)
+    for _,h in ipairs(hooks) do
+        if h.tag=="battle.ending" and bind(h) then
+            gameplay[h.tag]=callback
+            return true
+        end
+    end
+    return false
+end
+
 -- Discover equipped classes at a boundary, never every few seconds.
 local function loadedPassives()
     local active={}

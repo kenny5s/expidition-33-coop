@@ -236,7 +236,7 @@ internal static class CampaignTests
         await using var server = new AsyncServer();
         using var client = await server.Connect(ct);
         using var peer = await server.Accepted!;
-        var scene = State.Parse("Map@1 W Hero 0 0 0 0 0 0 0 0");
+        var scene = State.Parse("Map@1 W Hero 0 0 0 0 0 0 0 0 +1");
         var p1 = new PadState(1,0,0,0,0,0,0);
         var p2 = p1 with { Buttons = 2 };
         using var hp = new Fake(scene, p1);
@@ -275,8 +275,9 @@ internal static class CampaignTests
                 await Task.Delay(120, ct);
                 check(hp.Output == default && gp.Output == default && !a.Ready && !b.Ready, "one-sided world load stays paused");
                 g.LoadedId = i;
-                await Until(() => hp.Output == p2 && gp.Output == p1);
-                check(a.Ready && b.Ready && g.Begun == i, "both load confirmations restore input once");
+                await Until(() => gp.Output == p1 && gp.Update != null);
+                check(a.Ready && b.Ready && g.Begun == i && hp.Output == default,
+                    "both load confirmations enable only the campaign host's exploration input");
             }
             check(Directory.GetFiles(guest).Length == 2 && CampaignFiles.Read(normal, 0).Encode().SequenceEqual(original.Encode()),
                 "unselected slot, platform data and normal saves stay separate");
@@ -322,7 +323,7 @@ internal static class CampaignTests
 
     static async Task Integrated(Action<bool,string> check, string folder, string source, string account)
     {
-        using var timeout = new CancellationTokenSource(15000);
+        using var timeout = new CancellationTokenSource(30000);
         var token = timeout.Token;
         string a = Directory.CreateDirectory(Path.Combine(folder, "left")).FullName;
         string b = Directory.CreateDirectory(Path.Combine(folder, "right")).FullName;
@@ -337,7 +338,8 @@ internal static class CampaignTests
         var gd = new TestDevices(pad);
         var build = CampaignGame.BuildId(new byte[32]);
         await using var h = new Lobby(hd, build, host);
-        await using var g = new Lobby(gd, build, guest);
+        var delay=NetworkSimulation.Parse(["--latency","40/80","--jitter","15","--seed","42"]);
+        await using var g = new Lobby(gd, build, guest,delay);
         await h.Choose("multi");
         await h.Choose("host");
         await h.Choose("pair");
@@ -374,11 +376,65 @@ internal static class CampaignTests
             check(hd.Player!.Output == default && gd.Player!.Output == default, "no input during a real campaign transfer");
             hostEngine.Enter();
             guestEngine.Enter();
-            hd.Player!.Scene = gd.Player!.Scene = State.Parse($"Zone@{n} W Hero 0 0 0 0 0 0 0 0");
-            await SpinUntil(() => hd.Player.Output == pad && gd.Player.Output == pad);
-            check(h.Note.StartsWith("Live") && g.Note.StartsWith("Live"), "both Lua load acknowledgments restore the campaign");
+            hd.Player!.Scene = gd.Player!.Scene = State.Parse($"Zone@{n} W Hero 0 0 0 0 0 0 0 0 +{n}");
+            await SpinUntil(() => gd.Player.Output == pad && h.Status?.Phase=="live" && g.Status?.Phase=="live");
+            check(hd.Player.Output==default && h.Note.StartsWith("Live") && g.Note.StartsWith("Live"),
+                "both Lua load acknowledgments restore a host-led campaign");
         }
         await Confirm();
+        var world=State.Parse("Level_Side_CleasTower@1 W Hero 0 0 0 0 0 0 0 0 +30");
+        hd.Player!.Scene=gd.Player!.Scene=world;
+        await SpinUntil(()=>gd.Player.Update?.Text==world.Text);
+        hd.Player.Scene=State.Parse(world.MapKey+" V 35 inventory.1 -");
+        await SpinUntil(()=>g.WindupSettings.StartsWith("O1.35 "));
+        gd.Player.Scene=State.Parse(world.MapKey+" V 36 inventory.1 -");
+        await SpinUntil(()=>g.Status?.Phase=="shared" && gd.Player.Output==pad);
+        check(hd.Player.Output==default && gd.Player.Update==null,"only P1 navigates a matching shared page");
+        gd.Player.Scene=State.Parse(world.MapKey+" V 37 inventory.2 -");
+        await SpinUntil(()=>g.Status?.Phase=="transition" && gd.Player.Output==default);
+        hd.Player.Scene=world;
+        await SpinUntil(()=>g.WindupSettings.StartsWith("C1.30 "));
+        gd.Player.Scene=world;
+        await SpinUntil(()=>g.Status?.Phase=="live" && gd.Player.Output==pad);
+        hd.Player.Scene=State.Parse(EncounterTests.Host.MapKey+" M painting");
+        await SpinUntil(()=>g.Status?.Phase=="painting" && g.WindupSettings.StartsWith("P1 "));
+        check(hd.Player.Output==default && gd.Player.Output==default && gd.Player.Update==null &&
+            !h.WindupSettings.StartsWith('L'),"a host menu holds exploration and revokes reload permission");
+        long first=Environment.TickCount64;
+        int Tick()=>(int)((Environment.TickCount64-first)/50);
+        void ObserveHost() => hd.Player.Scene=State.Parse(EncounterTests.Host.Text.Replace(":102:", $":{102+Tick()}:"));
+        await SpinUntil(()=>{
+            ObserveHost();
+            return g.WindupSettings.StartsWith("T1.1.24.33.");
+        });
+        check(gd.Player.Output==default && hd.Player.Output==default && !h.WindupSettings.StartsWith('T'),
+            "only the guest receives the host painting instruction while all relayed controls are neutral");
+        await SpinUntil(()=>{
+            ObserveHost();
+            gd.Player.Scene=State.Parse(EncounterTests.Guest.Text.Replace(":59:", $":{59+Tick()}:"));
+            return g.WindupSettings.StartsWith('U') && h.WindupSettings.StartsWith('U') && gd.Player.Output==pad;
+        });
+        check(hd.Player.Output==default && h.Status?.Phase=="live",
+            "only host P1 makes a choice after the guest acknowledges the turn");
+        var returned=State.Parse(world.Text.Replace("+30","!1:1:-:1 +118"));
+        gd.Player.Scene=returned;
+        await SpinUntil(()=>{
+            ObserveHost();
+            return gd.Player.Output==default && gd.Player.Update==null && g.Status?.Phase=="finishing";
+        });
+        check(!h.WindupSettings.StartsWith('L'),"an early guest exit cannot authorize further exploration");
+        hd.Player.Scene=State.Parse(world.Text.Replace("+30","!1:1:- +119"));
+        await SpinUntil(()=>g.Status?.Phase=="outcome" && h.Status?.Phase=="outcome");
+        check(gd.Player.Output==default && gd.Player.Update==null,"unknown host result keeps the guest held");
+        hd.Player.Scene=returned;
+        await SpinUntil(()=>h.WindupSettings.StartsWith("L1.118 ") && gd.Player.Output==pad && hd.Player.Output==default);
+        check(g.WindupSettings.StartsWith("U118 "),"shared exploration replaces turn approval and allows host reload");
+        gd.Player.Scene=State.Parse("Forest@2 W Hero 0 0 0 0 0 0 0 0 +125");
+        await SpinUntil(()=>g.Status?.Phase=="transition" && h.Status?.Phase=="transition");
+        check(gd.Player.Output==default && gd.Player.Update==null && !g.WindupSettings.StartsWith('U'),
+            "an early guest map load cannot inherit controls or corrections from the previous map");
+        hd.Player.Scene=gd.Player.Scene;
+        await SpinUntil(()=>g.Status?.Phase=="live" && gd.Player.Output==pad && h.Status?.Phase=="live");
         CampaignFiles.Install(Path.Combine(host.UserDir, "Saved", "SaveGames", account), Sample(29));
         n++;
         hostEngine.Reload();

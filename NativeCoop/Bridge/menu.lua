@@ -44,7 +44,7 @@ local function valid(o) return o and o:IsValid() end
 function Menu.read(folder)
     local f=io.open(folder.."lobby.txt","rb")
     if f then
-        local line=f:read(512) or ""
+        local line=f:read(1024) or ""
         f:close()
         local time,id,ack,page,role,note=line:match("^(%d+) (%x+) (%d+) (%w+) (%l+) ([^\r\n]+)\n$")
         if time and #id==32 and pages[page] and (role=="host" or role=="join" or role=="idle")
@@ -57,10 +57,50 @@ function Menu.read(folder)
                     hosts=tonumber(hosts),total=tonumber(total),host=role=="host",lead=tonumber(delay)}
                 note=text
                 if text:sub(1,1)=="S" then
-                    local seed,tail=text:match("^S([0-9A-F]+) ([IWR].+)$")
+                    local seed,tail=text:match("^S([0-9A-F]+) ([OCPLETUIWR].+)$")
                     if not seed or #seed~=8 then return nil end
                     defense.seed=tonumber(seed,16)
                     text=tail
+                    defense.campaign=page=="campaignhost" or page=="campaignjoin"
+                    if text:match("^[OCPLETU]") then
+                        local host=page=="campaignhost" and role=="host"
+                        if not host and (page~="campaignjoin" or role~="join") then return nil end
+                        if text:match("^[OCL]") then
+                            local action,load,rev,rest=text:match("^([OCL])(%d+)%.(%d+) (W.+)$")
+                            if not load or host~=(action=="L") or #load>10 or #rev>10 or
+                                tonumber(load)==0 or tonumber(rev)==0 then return nil end
+                            if host then defense.reload,defense.approved=tonumber(load),tonumber(rev)
+                            else defense.toggle={open=action=="O",load=tonumber(load),revision=tonumber(rev)} end
+                            text=rest
+                        elseif text:sub(1,1)=="P" then
+                            local load,rest=text:match("^P(%d+) (W.+)$")
+                            if host or not load or #load>10 or tonumber(load)==0 then return nil end
+                            defense.hold=tonumber(load)
+                            text=rest
+                        elseif text:sub(1,1)=="E" then
+                            if host then return nil end
+                            local load,battle,rev,key,rest=text:match("^E(%d+)%.(%d+)%.(%d+)%.([%w_.]+) (W.+)$")
+                            if not load or #load>10 or #battle>10 or #rev>10 or #key>260 or
+                                not key:match("^[01][01]%.[%w_]+%.[%w_]+%.[%w_]+%.[%w_]+$") or
+                                tonumber(load)==0 or tonumber(battle)==0 or tonumber(rev)==0 then return nil end
+                            defense.enemy={load=tonumber(load),battle=tonumber(battle),key=key,revision=tonumber(rev)}
+                            text=rest
+                        elseif text:sub(1,1)=="T" then
+                            if host then return nil end
+                            local load,battle,pick,count,rev,rest=text:match("^T(%d+)%.(%d+)%.(%d+)%.(%d+)%.(%d+) (W.+)$")
+                            if not load or #load>10 or #battle>10 or #rev>10 or #pick>2 or #count>2 or
+                                tonumber(count)>33 or tonumber(pick)>=tonumber(count) or
+                                tonumber(battle)==0 or tonumber(load)==0 or tonumber(rev)==0 then return nil end
+                            defense.trial={load=tonumber(load),battle=tonumber(battle),pick=tonumber(pick),
+                                count=tonumber(count),revision=tonumber(rev)}
+                            text=rest
+                        else
+                            local rev,rest=text:match("^U(%d+) (W.+)$")
+                            if not rev or #rev>10 or tonumber(rev)==0 then return nil end
+                            defense.approved=tonumber(rev)
+                            text=rest
+                        end
+                    end
                     if text:sub(1,1)=="I" then
                         local serial,start,peer,decision,rest=text:match("^I(%d+)%.(%d+)%.(%d+)%.([123]) (W.+)$")
                         if not serial or #serial>3 or #start>10 or #peer>10 then return nil end

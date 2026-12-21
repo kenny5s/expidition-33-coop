@@ -23,6 +23,7 @@ internal sealed class ComparisonGame(Bridge bridge) : IGame
 
     public static string Compare(State local, State peer)
     {
+        if (local.Screen != null) return $"Compared  {local.Screen}";
         if (local.Position is { } a && peer.Position is { } b)
         {
             double distance = Math.Sqrt(a.Zip(b, (x, y) => (x-y)*(x-y)).Sum()) / 100;
@@ -102,7 +103,8 @@ internal sealed class Prediction
     }
 }
 
-internal sealed record LinkStatus(string Phase, long? RoundTripMs, int LeadMs = 0, string? Windup = null);
+internal sealed record LinkStatus(string Phase, long? RoundTripMs, int LeadMs = 0, string? Windup = null,
+    string? Permission = null);
 
 // A short, bounded head start for the designated pad. Count each acknowledgement
 // once. Echo includes the sender's poll interval, so this is only an estimate.
@@ -139,6 +141,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     readonly PadLayout layout = (game as IPlayer)?.Layout ?? PadLayout.Pair;
     readonly CombatInput first = new(), second = new();
     readonly CombatAgreement agreement = new();
+    readonly ChoiceWindow choice = new();
+    bool approved;
     PadCheck check = new(true, 0);
     uint seen;
     long hostStartUntil;
@@ -152,7 +156,22 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     long received, lastCapture, lastStatus;
     (State? State, Pads Pads) local;
     string? status;
-    string? lastSignal;
+    string? lastSignal, lastPermission;
+
+    // Only direct a player to enter a fight when its number immediately
+    // follows their last completed encounter on this exact map and load.
+    // In particular, never suggest another fight to a player who just won.
+    static string EncounterPhase(State here, State there)
+    {
+        if (here.MapKey != there.MapKey) return "mismatch";
+        var world = here.Position != null ? here : there;
+        var battle = here.Position != null ? there : here;
+        if (world.Position == null || battle.Battle == null) return "mismatch";
+        int last = world.Outcome?.Encounter ?? 0;
+        if (battle.Battle.Encounter - 1 == last)
+            return here.Position != null ? "enter" : "entering";
+        return battle.Battle.Encounter == last ? "finishing" : "mismatch";
+    }
 
     internal void Step(long now, Packet? incoming = null)
     {
@@ -166,7 +185,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 {
                     if (!compare && result.Host == host)
                         throw new InvalidDataException("Wrong combat sender");
-                    if (result.Defender != 0 && result.Defender != defender)
+                    if (result.Defender != 0 && result.Defender != defender ||
+                        result.Cue=='i' && (campaign==null || defender!=0 || result.IndividualMask>=(1<<layout.Total)))
                         throw new InvalidDataException("Wrong group defender");
                     if (result.Seat > layout.Total)
                         throw new InvalidDataException("Combat controller outside negotiated layout");
@@ -210,6 +230,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             }
             string reason;
             string? signal = null;
+            string? permission = null;
             bool synchronized = false, sampling = false, repairing = false;
             Pads input = default;
             bool conflict = !compare && agreement.Blocked(local.State, remote?.State);
@@ -222,13 +243,46 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             else if (local.State == null) reason = game is ComparisonGame check
                 ? check.Status(now) : "Local standby. Check F8, game focus, pad and UE4SS.log";
             else if (remote.State == null) reason = "Peer in standby";
+            else if (campaign!=null && (local.State.Outcome is { Result:0 } || remote.State.Outcome is { Result:0 }))
+                reason = "Waiting for confirmed battle outcome";
             else if (remote.State.Battle != null && now - battleArrival > 250) reason = "Waiting for fresh combat result";
             else if (!compare && local.State.Battle is { } battle && battle.Host != host) reason = "Wrong local combat role";
             else if (local.State.Battle is { Defender: > 0 } active && active.Defender != defender)
                 reason = "Wrong local group defender";
             else if (local.State.Battle?.Seat > layout.Total) reason = "Wrong local combat controller";
-            else if (!host && !compare && remote.State.Battle != null && !timing.Fresh(now, remote.Tick))
+            else if (!host && !compare && (remote.State.Battle != null || campaign!=null) && !timing.Fresh(now, remote.Tick))
                 reason = "Waiting for fresh combat result";
+            else if (!host && campaign != null && local.State.MapKey==remote.State.MapKey &&
+                local.State.Outcome==remote.State.Outcome && remote.State.Sample>0 &&
+                (local.State.Position!=null && remote.State.Screen?.StartsWith("inventory.")==true ||
+                 local.State.Screen?.StartsWith("inventory.")==true && remote.State.Position!=null))
+            {
+                var toggle=local.State.Position!=null ? 'O' : 'C';
+                permission = $"{toggle}{local.State.LoadNumber}.{remote.State.Sample} ";
+                reason = "Following host game menu";
+            }
+            else if (!host && campaign != null && local.State.Position != null && remote.State.Paused &&
+                remote.State.MapKey == local.State.MapKey && local.State.LoadNumber > 0 &&
+                remote.State.Text.Split(' ')[2] is "painting" or "menu" or "dialogue" or "pause")
+            {
+                permission = $"P{local.State.LoadNumber} ";
+                reason = remote.State.Text.Split(' ')[2] switch
+                {
+                    "painting" => "Host is choosing a tower trial",
+                    "dialogue" => "Host is in dialogue",
+                    _ => "Host is in a menu"
+                };
+            }
+            else if (!host && campaign != null && TowerTrial.Follow(local.State,remote.State) is {} follow)
+            {
+                permission = follow;
+                reason = "Following host tower selection";
+            }
+            else if (!host && campaign != null && WorldEnemy.Follow(local.State,remote.State) is {} enemy)
+            {
+                permission = enemy;
+                reason = "Following host world encounter";
+            }
             else
             {
                 bool waitingHit = local.State.Battle?.Hit?.Waiting == true || remote.State.Battle?.Hit?.Waiting == true;
@@ -274,12 +328,45 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     "Paused. " + local.State.Difference(remote.State);
             }
 
-            if (monitor != null && (incoming != null || reason != status || signal != lastSignal))
+            if (campaign != null)
+            {
+                approved = choice.Advance(host, synchronized ? local.State : null, remote?.State, remote?.Grant ?? 0);
+                input = CampaignControls.Filter(layout,!host,local.State,input,approved);
+                if (synchronized && (local.State!.Action?.Phase == "choose" || local.State.Battle==null))
+                {
+                    if (approved)
+                    {
+                        permission = host && local.State.Position!=null
+                            ? $"L{local.State.LoadNumber}.{local.State.Sample} " : $"U{local.State.ControlRevision} ";
+                        if (local.State.Screen!=null) reason="Host navigating shared screen";
+                    }
+                    else
+                    {
+                        synchronized = sampling = false;
+                        reason = local.State.Battle!=null ? "Waiting for host turn agreement" : "Waiting for host transition";
+                    }
+                }
+                if (!synchronized && reason.StartsWith("Paused.") &&
+                    (local.State?.Screen!=null || remote?.State?.Screen!=null || local.State?.MapKey!=remote?.State?.MapKey))
+                    reason="Waiting for host transition";
+            }
+            if (monitor != null && (incoming != null || reason != status || signal != lastSignal || permission != lastPermission))
             {
                 lastSignal = signal;
+                lastPermission = permission;
                 var phase = reason switch
                 {
                     "Live" => "live",
+                    "Following host tower selection" => "tower",
+                    "Following host world encounter" => "enemy",
+                    "Waiting for host turn agreement" => "approval",
+                    "Host navigating shared screen" => "shared",
+                    "Following host game menu" => "opening",
+                    "Waiting for host transition" => "transition",
+                    "Waiting for confirmed battle outcome" => "outcome",
+                    "Host is choosing a tower trial" => "painting",
+                    "Host is in dialogue" => "dialogue",
+                    "Host is in a menu" => "menu",
                     "Reconciling host combat result" => "combat",
                     "Waiting for KO or revive effects" => "life",
                     "Waiting for damage observations" => "damage",
@@ -298,16 +385,17 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     _ when local.State == null => "standby",
                     _ when remote?.State == null => "peer",
                     _ when local.State.Paused || remote.State.Paused => "paused",
-                    _ => "mismatch"
+                    _ when campaign!=null && EncounterPhase(local.State,remote.State)=="enter" => "transition",
+                    _ => EncounterPhase(local.State, remote.State)
                 };
                 monitor(new(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null,
-                    phase is "live" or "combat" or "mismatch" or "windup" ? defenseTiming.LeadMs : 0, signal));
+                    phase is "live" or "combat" or "mismatch" or "windup" ? defenseTiming.LeadMs : 0, signal, permission));
             }
             if (synchronized && !compare)
             {
                 var peer = remote!;
                 State? target = null;
-                if (!host)
+                if (!host && peer.State?.Screen==null)
                 {
                     // Feed the estimator in sender order, including TCP bursts.
                     // Never pull a moving guest back to a delayed world sample.
@@ -355,7 +443,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             while (true)
             {
                 if (campaign != null) await campaign.Read(stream, token);
-                var frame = await Packet.Read(stream, token, layout.Multi ? layout.Count(!host) : 0);
+                var frame = await Packet.Read(stream, token, layout.Multi ? layout.Count(!host) : 0, campaign != null);
                 Step(Environment.TickCount64, frame);
             }
         }
@@ -380,14 +468,16 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     if (now - (received == 0 ? start : received) > 8000) throw new TimeoutException("Peer timed out");
                     Step(now);
                     var advertised = agreement.Outgoing(local.State);
-                    frame = new(now, remote?.Tick ?? 0, advertised is { Paused: false } ? local.Pads : default,
-                        advertised, check.Revision, seen, check.Ready);
+                    var controls = campaign!=null ? CampaignControls.Filter(layout,host,advertised,local.Pads,approved) :
+                        advertised is { Paused: false } ? local.Pads : default;
+                    frame = new(now, remote?.Tick ?? 0, controls,
+                        advertised, check.Revision, seen, check.Ready, choice.Outgoing);
                 }
                 if (last != null && (frame.Tick == last.Tick || (campaign?.Sending != true && frame.Tick - last.Tick < 40 &&
                     frame.Pads == last.Pads && frame.Revision == last.Revision && frame.Seen == last.Seen &&
-                    frame.Ready == last.Ready && frame.State?.Text == last.State?.Text))) continue;
+                    frame.Ready == last.Ready && frame.Grant == last.Grant && frame.State?.Text == last.State?.Text))) continue;
                 if (campaign != null) await campaign.Write(stream, token);
-                await stream.WriteAsync(frame.Encode(layout.Multi ? layout.Count(host) : 0), token);
+                await stream.WriteAsync(frame.Encode(layout.Multi ? layout.Count(host) : 0, campaign != null), token);
                 last = frame;
             }
         }

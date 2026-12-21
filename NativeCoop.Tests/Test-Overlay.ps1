@@ -70,6 +70,7 @@ foreach ($role in 'host','join') {
     if (!(Test-Path -LiteralPath "$view\$bin\ue4ss\Mods\NativeCoop\Scripts\campaign.lua")) { throw 'Missing campaign bridge.' }
     if (!(Test-Path -LiteralPath "$view\$bin\ue4ss\Mods\NativeCoop\Scripts\battle.lua")) { throw 'Missing combat bridge.' }
     if (!(Test-Path -LiteralPath "$view\$bin\ue4ss\Mods\NativeCoop\Scripts\rolls.lua")) { throw 'Missing combat rolls.' }
+    if (!(Test-Path -LiteralPath "$view\$bin\ue4ss\Mods\NativeCoop\Scripts\encounter.lua")) { throw 'Missing encounter bridge.' }
     if (!(Test-Path -LiteralPath "$view\$bin\ue4ss\Mods\NativeCoop\Scripts\combat_trace.lua")) { throw 'Missing combat tracer.' }
     if ($role -eq 'host') {
         Test-HelperPolicy $script $view

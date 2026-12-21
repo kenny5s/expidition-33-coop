@@ -228,6 +228,10 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
         let pending := buffer hit hit.next (some hit) edge 0
         let play := (consume pending hit.next delta).1 && pulse delta (delta+elapsed)
         out.putStrLn s!"T {bit edge} {delta} {elapsed} {bit play}"
+  for first in [0,1,13,20] do
+    for current in [1,6,7,8,13,19,20,21,26,27] do
+      for receipt in [0:30] do
+        out.putStrLn s!"U {first} {current} {receipt} {bit (SharedControl.fresh first current receipt)}"
   out.putStrLn "END"
 
 def main (args : List String) : IO Unit := do

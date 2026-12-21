@@ -33,7 +33,7 @@ internal sealed record Windup(char Phase, int Start, int Peer)
 
 // Every NotifyListeners post-callback contributes one reason byte (hex)
 // and one critical flag. This is evidence of agreement, never a damage command.
-internal sealed record BattleOutcome(int Encounter, int LastTurn, string Damage)
+internal sealed record BattleOutcome(int Encounter, int LastTurn, string Damage, int Result = 0)
 {
     internal static string ReadDamage(string value)
     {
@@ -48,11 +48,14 @@ internal sealed record BattleOutcome(int Encounter, int LastTurn, string Damage)
 
     public static BattleOutcome Parse(string field)
     {
-        if (!field.StartsWith('!') || field[1..].Split(':') is not [var encounter,var turn,var hits] ||
-            !int.TryParse(encounter,NumberStyles.None,CultureInfo.InvariantCulture,out int n) || encounter[0]=='0' ||
+        var parts=field.Split(':');
+        if (parts.Length==4 && parts[3] is not ("1" or "2" or "3")) throw new InvalidDataException("Bad result kind");
+        if (!field.StartsWith('!') || parts.Length is not (3 or 4)) throw new InvalidDataException("Bad encounter result");
+        string encounter=parts[0][1..],turn=parts[1],hits=parts[2];
+        if (!int.TryParse(encounter,NumberStyles.None,CultureInfo.InvariantCulture,out int n) || encounter[0]=='0' ||
             !int.TryParse(turn,NumberStyles.None,CultureInfo.InvariantCulture,out int t) || turn.Length>1 && turn[0]=='0')
             throw new InvalidDataException("Bad encounter result");
-        return new(n,t,hits=="-" ? "" : ReadDamage(hits));
+        return new(n,t,hits=="-" ? "" : ReadDamage(hits),parts.Length==4 ? parts[3][0]-'0' : 0);
     }
 }
 
@@ -61,7 +64,7 @@ internal sealed record BattleOutcome(int Encounter, int LastTurn, string Damage)
 internal sealed record BattleResult(bool Host, int Encounter, int Revision,
     string Kinds, string Life, string Defense, string Targets, string Acquired, string Single,
     string Events, string Shape, char Cue, int Seat, string Reactions, Windup? Opening = null, string Damage = "",
-    HitReceipt? Hit = null)
+    HitReceipt? Hit = null, TowerTrial? Trial = null, WorldEnemy? Enemy = null, int IndividualMask = 0)
 {
     public int Defender => Cue == 'g' ? Seat : 0;
     public static BattleResult Parse(string word, int count)
@@ -105,15 +108,17 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
                     !Number(e[1..], out int n) || n > count || f[3][n - 1] == 'x')))
                 throw new InvalidDataException("Bad combat history");
         }
-        int seat = 0;
+        int seat = 0, individual = 0;
         char cue = '-';
         string reactions = "-";
         if (f.Length >= 12)
         {
-            if (f[10] is not [('g' or 's' or 'q' or 't'), >= '1' and <= '3'])
+            if (f[10] is not [('g' or 's' or 'q' or 't'), >= '1' and <= '3'] &&
+                !(f[10] is ['i', >= '1' and <= '7'] && f[11]=="-" && f.Length==12))
                 throw new InvalidDataException("Bad combat controller");
             cue = f[10][0];
             seat = f[10][1] - '0';
+            if (cue=='i') (individual,seat)=(seat,0);
             reactions = f[11];
             if (cue == 't' && reactions != "-") throw new InvalidDataException("Input choice cannot report a hit");
             string? singleHero = null;
@@ -154,16 +159,17 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
         var opening = f.Length == 13 ? Windup.Parse(f[12],seq) : null;
         if (opening != null && (cue == 't' || opening.Phase == 'w' && reactions != "-"))
             throw new InvalidDataException("Invalid windup phase");
-        return new(f[0] == "!H", battle, seq, f[3], f[4], f[5], f[6], f[7], f[8], history[0], shape.ToString(), cue, seat, reactions, opening, damage);
+        return new(f[0] == "!H", battle, seq, f[3], f[4], f[5], f[6], f[7], f[8], history[0], shape.ToString(), cue, seat, reactions, opening, damage,IndividualMask:individual);
     }
 
     public bool SameBattle(BattleResult other) =>
-        Encounter == other.Encounter && Kinds == other.Kinds;
+        Encounter == other.Encounter && Trial == other.Trial && Enemy == other.Enemy && Kinds == other.Kinds;
 
     public bool SameLife(BattleResult other) =>
         Life == other.Life && !Life.Contains('q') && Events == other.Events;
 
-    public bool SameCue(BattleResult other) => Cue == other.Cue && Seat == other.Seat && Reactions == other.Reactions;
+    public bool SameCue(BattleResult other) => Cue == other.Cue && Seat == other.Seat &&
+        IndividualMask==other.IndividualMask && Reactions == other.Reactions;
 
     public bool SameTargets(BattleResult other) =>
         Targets == other.Targets && Acquired == other.Acquired && Single == other.Single;

@@ -25,6 +25,18 @@ public static class DualWindows
         return work;
     }
 
+    // Keep both windows adjacent at the divider and stay inside the work area.
+    public static Bounds Compact(Bounds half, bool host)
+    {
+        int width = Math.Min(half.Width, 1280);
+        int height = Math.Min(half.Height, Math.Max(320, width * 9 / 16));
+        half.Top += (half.Height - height) / 2;
+        half.Bottom = half.Top + height;
+        if (host) half.Left = half.Right - width;
+        else half.Right = half.Left + width;
+        return half;
+    }
+
     public static string Options(Bounds b, bool pad)
     {
         string flags = $"-windowed -ForceRes -ResX={b.Width} -ResY={b.Height} -WinX={b.Left} -WinY={b.Top}";
@@ -38,6 +50,8 @@ public static class DualWindows
     static extern bool SystemParametersInfoW(uint action, uint param, out Bounds rect, uint flags);
     [DllImport("user32.dll", SetLastError=true)]
     static extern bool GetWindowRect(IntPtr window, out Bounds rect);
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll", SetLastError=true)]
     static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")]
@@ -77,6 +91,18 @@ public static class DualWindows
             throw new InvalidOperationException("Test window changed.");
     }
 
+    public static Bounds Measure(IntPtr window, int pid)
+    {
+        Check(window, pid);
+        var prior = PhysicalPixels();
+        try
+        {
+            if (!GetWindowRect(window, out var current)) throw new Win32Exception();
+            return current;
+        }
+        finally { SetThreadDpiAwarenessContext(prior); }
+    }
+
     public static bool Place(IntPtr window, int pid, Bounds b)
     {
         Check(window, pid);
@@ -92,6 +118,18 @@ public static class DualWindows
             return false;
         }
         finally { SetThreadDpiAwarenessContext(prior); }
+    }
+
+    public static bool NeedsRepair(Bounds current, Bounds wanted, bool minimized) =>
+        !minimized && (current.Left != wanted.Left || current.Right != wanted.Right ||
+            current.Top != wanted.Top || current.Bottom != wanted.Bottom);
+
+    // A checkpoint load can reapply fullscreen settings after title placement.
+    // Keep the original HWND and PID. Never activate or unminimize either game.
+    public static bool Repair(IntPtr window, int pid, Bounds wanted)
+    {
+        var current = Measure(window, pid);
+        return NeedsRepair(current, wanted, IsIconic(window)) && !Place(window, pid, wanted);
     }
 
     public static bool Focus(IntPtr window, int pid)

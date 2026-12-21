@@ -3,7 +3,7 @@
 local Battle = {}
 local encounter,inside,high = 0,false,0
 local history,byActor,known = {},{},{}
-local damage,targetsByAddress,finalTurn={},{},0
+local damage,targetsByAddress,finalTurn,result={},{},0,nil
 local listening,failed=false,false
 local rolls,stream,criticalHooks
 local hold
@@ -181,11 +181,16 @@ local function coopConfig(controller)
         and valid(pad.ModActor) and valid(pad.ModActor.CoopConfig) then return pad.ModActor.CoopConfig end
 end
 
-local function assignRoster(settings,controller)
+local function assignRoster(settings,controller,choosing)
     local config=coopConfig(controller)
     if not config then return false end
+    local slots=choosing and settings.campaign and "111" or settings.slots
     if roster and (not valid(roster.config) or roster.config:GetAddress()~=config:GetAddress()
-        or roster.slots~=settings.slots) then Battle.release() end
+        or roster.slots~=slots) then
+        local enabled=stream and stream.enabled
+        Battle.release()
+        if stream then stream.enabled=enabled end
+    end
     if roster then
         if group and group.config then return true end
         for i,key in ipairs(assignments) do
@@ -193,7 +198,7 @@ local function assignRoster(settings,controller)
         end
         return true
     end
-    local r={config=config,slots=settings.slots,before={},applied={}}
+    local r={config=config,slots=slots,before={},applied={}}
     for i,key in ipairs(assignments) do
         local old=config[key]
         if type(old)~="number" or old%1~=0 or old<0 or old>2 then return false end
@@ -347,7 +352,7 @@ end
 function Battle.controls(frame,settings,controller,tick,instance)
     local c=frame and frame.combat
     if not settings or not c then Battle.release() return end
-    if settings.slots and not assignRoster(settings,controller) then
+    if settings.slots and not assignRoster(settings,controller,frame.action:sub(1,7)=="choose:") then
         Battle.release()
         Battle.hint="Waiting for co-op assignments"
         return false
@@ -385,7 +390,26 @@ function Battle.controls(frame,settings,controller,tick,instance)
             player=settings.seat-1,first=tick,ids=table.concat(c.ids," "),hits={}}
     end
     if slow and (tick>=slow.expires or actor.CurrentActionEffectNumber~=0) then resume(slow) end
-    if settings.seat==0 then Battle.hint="GROUP ATTACK  /  Defend individually" return end
+    if settings.seat==0 then
+        if settings.campaign then
+            local present,mask={},0
+            for i,id in ipairs(c.ids) do
+                if c.kinds[i]=="p" and c.life[i]=="a" then
+                    local ok,n=pcall(assigned,frame.actors[id],controller,instance,settings.total)
+                    if not ok or not n then return false end
+                    if not present[n] then
+                        present[n]=true
+                        mask=mask+2^(n-1)
+                    end
+                end
+            end
+            if mask==0 then return false end
+            c.cue=string.format(":i%d:-",mask)
+            c.header=c.header..c.cue
+        end
+        Battle.hint="GROUP ATTACK  /  Defend individually"
+        return
+    end
     if not group.config then
         local config=coopConfig(controller)
         if not config then
@@ -725,6 +749,40 @@ local function listen()
     return deaths and revivals and listening
 end
 
+local function outcome()
+    return "!"..encounter..":"..finalTurn..":"..(#damage==0 and "-" or table.concat(damage))..
+        (result and ":"..result or "")
+end
+
+local resultManager,resultBound
+local function readResult(mgr)
+    local value=mgr:GetBattleEndState()
+    if value==1 or value==2 or value==3 then result=value end
+end
+
+-- Read the accepted enum after StartBattleEndFlow. The requested value
+-- may have been ignored. Some exits complete between game-thread polls.
+local function ended(context)
+    if not inside or not resultManager then return end
+    local ok=pcall(function()
+        local mgr=context:get()
+        if mgr:GetAddress()==resultManager then readResult(mgr) end
+    end)
+    if not ok then failed=true end
+end
+
+function Battle.results(mgr)
+    if not inside or not valid(mgr) or hold then return end
+    resultManager=mgr:GetAddress()
+    if not resultBound then resultBound=require("combat_trace").watchResult(ended) end
+    if not mgr:IsBattleEnding() then return end
+    readResult(mgr)
+    if not result then return end
+    if valid(mgr.BattleEndScreenReference) and mgr.BattleEndScreenReference:IsVisible() then
+        return {mode="V",screen="result."..result,outcome=outcome()}
+    end
+end
+
 function Battle.leave()
     Battle.release()
     if inside then
@@ -734,7 +792,8 @@ function Battle.leave()
             stream=nil
         end
         -- Persist evidence even if the companion missed the final battle tick.
-        Battle.outcome="!"..encounter..":"..finalTurn..":"..(#damage==0 and "-" or table.concat(damage))
+        Battle.outcome=outcome()
+        result,resultManager=nil,nil
         history,byActor,known={},{},{}
         damage,targetsByAddress,finalTurn={},{},0
     end
@@ -790,7 +849,7 @@ end
 function Battle.capture(frame,owner,tick,guest)
     if not listen() then return nil,"waiting for battle result hooks" end
     finalTurn=math.max(finalTurn,frame.round)
-    local c={ids={},byAddress={},kinds={},life={},defense={},guest=guest,active=owner and frame.actors[owner]}
+    local c={encounter=encounter,ids={},byAddress={},kinds={},life={},defense={},guest=guest,active=owner and frame.actors[owner]}
     for id in pairs(frame.actors) do c.ids[#c.ids+1]=id end
     table.sort(c.ids)
     if #c.ids>32 then return nil,"too many battle actors" end
@@ -874,6 +933,10 @@ end
 function Battle.install(frame,header,changes)
     local c=frame.combat
     if not inside or not c.guest or failed or hold or c.damageCount~=#damage then return false end
+    if frame.trial then
+        if header:sub(-#frame.trial)~=frame.trial then return false end
+        header=header:sub(1,-#frame.trial-1)
+    end
     if stream and stream.expected then
         if header:sub(-#stream.expected)~=stream.expected then return false end
         header=header:sub(1,-#stream.expected-1)

@@ -6,7 +6,7 @@ using NativeCoop;
 // and combat corrections only through the production session and bridge.
 internal static class DualLive
 {
-    sealed class Player(Bridge bridge,bool host) : IPlayer
+    sealed class Player(Bridge bridge,bool host,DualMonitor monitor) : IPlayer
     {
         public PadLayout Layout => PadLayout.Pair;
         public PadCheck Check => new(true,0);
@@ -23,9 +23,12 @@ internal static class DualLive
             {
                 next=now+20;
                 state=bridge.Read(now);
+                monitor.Observe(host,state);
                 var b=state?.Battle;
                 string phase = state==null ? bridge.Status(now) : state.Action is {} action ?
                     $"{state.Context.Split(' ')[2]} {action.Owner} {action.Skill} {action.Effect} {b?.Cue}{b?.Seat} {b?.Opening?.Phase} {b?.Reactions} {b?.Life} hits {b?.Damage.Length/3}" +
+                    (b?.Trial is {} trial ? $" trial {trial.Index+1}/{trial.Count}" : "") +
+                    (b?.Enemy is {} encounter ? $" enemy {encounter.Key}" : "") +
                     (b?.Hit is {} hit ? $" receipt {hit.Serial} {hit.Phase} {hit.Start}/{hit.Peer} {hit.Evidence}" : "") :
                     state.Outcome is {} end ? $"{state.Context} last turn {end.LastTurn} hits {end.Damage.Length/3}" : state.Context;
                 if (phase!=last)
@@ -43,19 +46,19 @@ internal static class DualLive
         }
     }
 
-    sealed class Devices(string folder) : ILobbyDevices
+    sealed class Devices(string folder,DualMonitor monitor) : ILobbyDevices
     {
         public Invite? Ticket;
         public string Pads => "Local input";
         public string PasteName() => "Local";
-        public IPlayer Reserve(bool host,PadLayout layout) => new Player(new Bridge(folder),host);
+        public IPlayer Reserve(bool host,PadLayout layout) => new Player(new Bridge(folder),host,monitor);
         public IPEndPoint Bind() => new(IPAddress.Loopback,0);
         public void Copy(Invite invite) => Ticket=invite;
         public Invite Paste() => Ticket!=null && IPAddress.IsLoopback(Ticket.Endpoint.Address)
             ? Ticket : throw new InvalidDataException("Local invitations only.");
     }
 
-    public static async Task Run(string root,string prior)
+    public static async Task Run(string root,string prior,NetworkSimulation? simulation)
     {
         root=CampaignFiles.Ordinary(root);
         prior=CampaignFiles.Ordinary(prior);
@@ -82,11 +85,13 @@ internal static class DualLive
         var gc=await CampaignGame.Prepare(root,gf,gm.Id,null,"join",null,token);
         CampaignFiles.Publish(root,"prepared",System.Text.Encoding.ASCII.GetBytes($"{hm.Id} {gm.Id}"));
         while (!File.Exists(file("play"))) await Pause();
-        var hd=new Devices(hf);
-        var gd=new Devices(gf);
+        var monitor=new DualMonitor(text => Console.WriteLine($"{DateTime.UtcNow:HH:mm:ss.fff} {text}"));
+        var hd=new Devices(hf,monitor);
+        var gd=new Devices(gf,monitor);
         var build=CampaignGame.BuildId(Guid.ParseExact(hm.Id,"N").ToByteArray());
         await using var h=new Lobby(hd,build,hc);
-        await using var g=new Lobby(gd,build,gc);
+        if (simulation != null) Console.WriteLine(simulation);
+        await using var g=new Lobby(gd,build,gc,simulation);
         async Task Choose(Lobby lobby,params string[] actions)
         {
             foreach (var action in actions) await lobby.Choose(action);
@@ -128,10 +133,18 @@ internal static class DualLive
         await h.Choose("load");
         if (!hc.Started) throw new InvalidDataException("Host rejected the private load.");
         deadline.CancelAfter(Timeout.Infinite);
-        while (!File.Exists(file("stop")))
+        try
         {
-            await Pump();
-            if (h.Page!="campaignhost" || g.Page!="campaignjoin") throw new IOException("Loopback disconnected.");
+            while (!File.Exists(file("stop")))
+            {
+                await Pump();
+                if (h.Page!="campaignhost" || g.Page!="campaignjoin") throw new IOException("Loopback disconnected.");
+            }
+        }
+        finally
+        {
+            Console.WriteLine(monitor.Confirmed == 0 ? "Inconclusive. No complete enemy hit handshake observed." :
+                $"Verified enemy hit handshakes {monitor.Confirmed}. Check both traces for full fight agreement.");
         }
     }
 }
