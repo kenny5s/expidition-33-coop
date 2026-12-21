@@ -19,7 +19,7 @@ $base=Split-Path -Parent $View
 $scripts="$View\$bin\ue4ss\Mods\NativeCoop\Scripts"
 $backup="$base\DualBackup"
 $source="$PSScriptRoot\..\NativeCoop\Bridge"
-$files=@('main.lua','battle.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua')
+$files=@('main.lua','battle.lua','rolls.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua')
 function Assert-TestDirectory([string]$Path) {
     if ($Path -notmatch '^[A-Za-z]:\\' -or $Path.Contains(']]')) {throw 'Expected a simple local folder'}
     for($d=Get-Item -LiteralPath $Path -Force;$d;$d=$d.Parent) {

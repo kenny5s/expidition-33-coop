@@ -53,13 +53,15 @@ If the connection drops after loading, restart both launchers and use **1** on t
 
 Both players should extract the same new ZIP into separate fresh folders. Keep the previous host folder for its private campaign. The combat update activates automatically. Play your assigned characters as usual. The host game supplies attack targets, living characters' HP, AP, initiative and hit and parry flags. The guest still runs its own animations and ability logic. This is an experimental build. Start with a disposable checkpoint.
 
+**Shared critical rolls are experimental.** Use the same new build on both PCs. An in-game lobby shares one seed automatically. No extra button or code is needed. Supported critical hits use matching rolls when both games identify the same attack and target. Different stats, passive effects and other random decisions can still change the outcome. Singleplayer and the manual F8 connection keep the game's original rolls.
+
 ### Attack synchronization
 
 In a menu lobby or private campaign, a supported attack can briefly slow on both PCs while **Synchronizing attack** appears. Wait for the normal cue. For a player attack, the selected player handles the quick-time events. For a defense, follow the player name on the HUD. When the two games confirm the opening, the controller owner can get a short head start. The mod makes no deliberate timing adjustments between hits.
 
 - **Missed attack sync** means the opening could not be confirmed in time or an effect already started. The animation resumes locally. Remote controls and stat corrections stay suspended for that opening. Compare the outcome before continuing.
 - **Waiting for damage results** means one game has seen more hits than the other. Give the other game time to catch up.
-- **Different combat results** means the games disagreed on an attack, damage history or final turn, or the bridge lost reliable damage observations. Independent critical rolls can trigger this even on a fast connection. Stop entering commands. A new turn or a return to exploration cannot clear this warning. In a private campaign, have the host press **F7** to reload the latest primary checkpoint on both PCs. This discards unsaved progress. With independent saves, reload matching checkpoints on both PCs.
+- **Different combat results** means the games disagreed on an attack, damage history or final turn, or the bridge could not confirm a roll or damage observation. Stop entering commands. A new turn or a return to exploration cannot clear this warning. In a private campaign, have the host press **F7** to reload the latest primary checkpoint on both PCs. This discards unsaved progress. With independent saves, reload matching checkpoints on both PCs.
 
 This is an experimental timing aid. Some skills have no controllable sequence at the first observation. Physical controllers and native effects can still run locally. Check both screens when testing parries, counters, knockouts and revivals.
 

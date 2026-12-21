@@ -77,6 +77,21 @@ local function actionKey(active, owner)
     return "act:" .. owner .. ":" .. label .. ":" .. active.CurrentActionEffectNumber,skill
 end
 
+-- Damage can start and end between polls. Read the turn and effect at
+-- the actual threshold call, using only this battle's known actor IDs.
+local function rollAction(ids)
+    if not valid(manager) then return end
+    local current=manager.CurrentTurnCharacter
+    if not valid(current) then current=manager.CurrentCharacter end
+    if not valid(current) then return end
+    local owner=ids[current:GetAddress()]
+    if not owner then return end
+    local turn=manager.TurnCount
+    if type(turn)~="number" or turn%1~=0 or turn<0 then return end
+    local key=actionKey(current,owner)
+    return turn,key
+end
+
 local function battle(world, map)
     if not roster or tick - rosterTick >= 12 then
         roster = FindAllOf("BP_jRPG_Character_Battle_Base_C") or {}
@@ -120,7 +135,7 @@ local function battle(world, map)
         return nil, "waiting for battle actors"
     end
     local action,skill=actionKey(active,owner)
-    local frame={mode="B", map=map, actors=actors, round=manager.TurnCount, action=action,skill=skill}
+    local frame={mode="B", map=map, actors=actors, round=manager.TurnCount, action=action,skill=skill,rollAction=rollAction}
     return Battle.capture(frame, owner, tick, guest)
 end
 
@@ -225,7 +240,14 @@ local function update()
         publish("idle waiting for campaign")
         return
     end
-    local defense=Battle.controls(frame,armed and launcher and launcher.defense,function()
+    local settings=armed and launcher and launcher.defense
+    if not Battle.armRolls(frame,settings and settings.seed) then
+        Battle.release()
+        lastApplied=tick
+        publish(mapKey().." M conflict")
+        return
+    end
+    local defense=Battle.controls(frame,settings,function()
         return Helpers.GetGameplayStatics():GetPlayerController(controller:GetWorld(),1)
     end,tick,Helpers.GetGameInstance)
     if defense==false then

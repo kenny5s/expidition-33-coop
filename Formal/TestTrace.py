@@ -17,11 +17,12 @@ dest = Path(sys.argv[1]).with_suffix(".invalid.e33trace")
 session = Path(sys.argv[1]).with_suffix(".session.e33trace").read_text(encoding="ascii")
 
 
-def compare(other, code, message):
+def compare(other, code, message, original=None, strict=False):
     dest.write_text(other, encoding="ascii", newline="\n")
-    original = Path(sys.argv[1]).with_suffix(".session.e33trace")
+    original = original or Path(sys.argv[1]).with_suffix(".session.e33trace")
+    flags = ["--require-shared-rolls"] if strict else []
     result = subprocess.run(["lake", "env", "lean", "--run", "CheckTrace.lean", "--compare",
-                             str(original), str(dest)], capture_output=True, text=True, encoding="utf-8")
+                             str(original), str(dest), *flags], capture_output=True, text=True, encoding="utf-8")
     if result.returncode != code or message not in result.stdout + result.stderr:
         raise RuntimeError(f"{message}: exit {result.returncode}, {result.stdout} {result.stderr}")
 
@@ -34,6 +35,14 @@ compare(session.replace("37125000 37125000 1", "10125000 37125000 1"), 0, "First
 compare(session.replace("37125000 37125000 1", "10125000 37125000 0"), 2, "inconsistent critical sample")
 compare(session.replace("scope 0 auto", "scope 0 manual"), 2, "Different recording scopes")
 compare(session.split("end 26")[0], 2, "Not finalized")
+compare(session, 2, "No matching shared roll", strict=True)
+shared_file = Path(sys.argv[1]).with_suffix(".session.shared.e33trace")
+shared = shared_file.read_text(encoding="ascii")
+compare(shared, 0, "Confirmed shared critical rolls 1", shared_file, True)
+compare(shared.replace("2147483648", "2147483649"), 1, "First differing event", shared_file, True)
+compare(shared.replace("50000000 40000000", "50000000 30000000"), 1, "First differing event", shared_file, True)
+test(dest, shared.replace("50000000 40000000", "60000000 40000000"), 2, "wrong shared roll value")
+test(dest, shared.replace("2147483648", "2147483649", 1), 2, "Shared roll did not match")
 test(dest, session, 0, "turn.start 2", "--require-battle")
 test(dest, session.replace("battle.stop 0", "battle.ending 0"), 2, "Partial battle coverage", "--require-battle")
 test(dest, session.replace("turn.manager 0", "turn.skip 0", 1), 2, "Partial battle coverage", "--require-battle")

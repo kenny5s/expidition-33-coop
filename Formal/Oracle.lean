@@ -161,6 +161,14 @@ end ShadowCases
 def vectors (out : IO.FS.Handle) : IO Unit := do
   ShadowCases.casesFor out
   combatCases out
+  for seed in [0,1,0x13198a2e,0x80000000,0xffffffff] do
+    for turn in [1,21,2147483647] do
+      for target in ["Hero_C.1.Hero","Hero_C.2.Hero"] do
+        for reason in [4,6,255] do
+          for n in [0,1,2,4095] do
+            let event : Rolls.Event := ⟨"Tower@1",2,turn,"act:Boss:Wave:3","Boss_C.0.Boss",target,reason,"crit"⟩
+            let w := Rolls.word seed event.text n
+            out.putStrLn s!"G {seed} {turn} {target} {reason} {n} {w} {bit (Rolls.critical w 375 10)}"
   let ns := [0,1,2,3,2147483646,2147483647]
   for n in ns do
     for completed in ns do

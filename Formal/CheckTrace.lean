@@ -1,4 +1,5 @@
 import Coop.Combat.Live
+import Coop.Rolls
 
 open Coop.Combat.Live
 
@@ -10,6 +11,7 @@ def number (s : String) : Except String Nat := do
 structure Observation extends Row where
   sample : Option (Nat × Int) := none
   outcome : Option Bool := none
+  shared : Option Nat := none
 
 def parseRow (fields : List String) : Except String Observation := do
   let [n,t,tag,k,src,dst,r,c,i] := fields.take 9 | throw "expected nine fields"
@@ -17,11 +19,18 @@ def parseRow (fields : List String) : Except String Observation := do
   let crit ← number c
   if reason > 255 || crit > 1 then throw "invalid damage metadata"
   let row : Row := ⟨← number n,← number t,tag,← number k,← number src,← number dst,reason,crit == 1,← number i⟩
-  match tag, fields.drop 9 with
-  | _, [] => return ⟨row,none,none⟩
+  let extra := fields.drop 9
+  let (values,shared) ← match extra.reverse with
+    | word :: "shared" :: rest => do
+        let w ← number word
+        if w ≥ Coop.Rolls.modulus || rest.isEmpty then throw "invalid shared roll"
+        pure (rest.reverse,some w)
+    | _ => pure (extra,none)
+  match tag, values with
+  | _, [] => return ⟨row,none,none,none⟩
   | "probe.damage.RollCriticalHit", [flag] =>
     unless flag == "0" || flag == "1" do throw "invalid critical result"
-    return ⟨row,none,some (flag == "1")⟩
+    return ⟨row,none,some (flag == "1"),shared⟩
   | "probe.damage.GetCriticalRollToBeat", [n,t,flag] =>
     let draw ← number n
     let some goal := t.toInt? | throw "invalid critical threshold"
@@ -30,7 +39,10 @@ def parseRow (fields : List String) : Except String Observation := do
     -- The original double comparison resolves ties in the rounded values.
     if ((draw : Int) < goal && flag != "1") || ((draw : Int) > goal && flag != "0") then
       throw "inconsistent critical sample"
-    return ⟨row,some (draw,goal),some (flag == "1")⟩
+    if let some w := shared then
+      let expected := (Coop.Rolls.numerator w * 1000000 + Coop.Rolls.modulus) / (2 * Coop.Rolls.modulus)
+      if expected != draw then throw "wrong shared roll value"
+    return ⟨row,some (draw,goal),some (flag == "1"),shared⟩
   | _, _ => throw "unexpected extra fields"
 
 def checkTrace (text : String) (verbose requireRevival requireBattle : Bool)
@@ -50,6 +62,8 @@ def checkTrace (text : String) (verbose requireRevival requireBattle : Bool)
   let mut totals : Std.HashMap String Nat := {}
   let mut audit : Audit := {}
   let mut rows := #[]
+  let mut pendingRolls : Std.HashMap Nat (Nat × Bool) := {}
+  let mut verified := 0
   let mut ready := false
   let mut sealed := false
   for line in lines do
@@ -86,6 +100,16 @@ def checkTrace (text : String) (verbose requireRevival requireBattle : Bool)
       let r ← IO.ofExcept (parseRow fields)
       if capture.isSome then rows := rows.push r
       unless hooks.contains r.tag do throw <| IO.userError s!"Unregistered hook at #{r.seq}"
+      if let some w := r.shared then
+        let some outcome := r.outcome | throw <| IO.userError "Missing roll outcome"
+        if r.sample.isSome then
+          if pendingRolls.contains r.target then throw <| IO.userError "Duplicate shared roll"
+          pendingRolls := pendingRolls.insert r.target (w,outcome)
+        else
+          unless pendingRolls[r.target]? == some (w,outcome) do
+            throw <| IO.userError "Shared roll did not match the game result"
+          pendingRolls := pendingRolls.erase r.target
+          verified := verified + 1
       if r.seq == 1 then
         starts := ["battle.start","battle.new","battle.trigger"].contains r.tag
         manager := r.target
@@ -102,6 +126,8 @@ def checkTrace (text : String) (verbose requireRevival requireBattle : Bool)
         IO.eprintln s!"Trace rejected at #{r.seq} tick {r.tick} damage {r.key} ({r.tag}) / {problem}"
         return 1
   if !ready || !sealed then throw <| IO.userError "Not finalized. Press F6 to end the recording."
+  unless pendingRolls.isEmpty do throw <| IO.userError "Unconfirmed shared roll"
+  IO.println s!"Confirmed shared critical rolls {verified}"
   let listeners := seen.toList.filter passive
   if session then
     for tag in totals.keys.mergeSort do IO.println s!"{tag} {totals.getD tag 0}"
@@ -140,7 +166,7 @@ def readTrace (path : String) : IO String := do
 
 -- Process-local IDs and polling ticks cannot identify the same object or
 -- instant on two PCs. Compare only the ordered callback and damage fields.
-def comparePair (first second : String) : IO UInt32 := do
+def comparePair (first second : String) (requireShared : Bool) : IO UInt32 := do
   let a ← IO.mkRef #[]
   let b ← IO.mkRef #[]
   IO.println "Host"
@@ -162,7 +188,8 @@ def comparePair (first second : String) : IO UInt32 := do
     | some (draw,goal), some pass => s!"{r.tag} draw {draw} threshold {goal} passed {pass} (millionths)"
     | _, some critical => s!"{r.tag} critical {critical}"
     | _, _ => s!"{r.tag} reason {r.reason} critical {r.crit}"
-  let evidence := fun (r : Observation) => (r.tag,r.reason,r.crit,r.outcome)
+  let evidence := fun (r : Observation) =>
+    (r.tag,r.reason,r.crit,r.outcome,r.shared,if r.shared.isSome then r.sample else none)
   IO.println s!"Event counts {x.size} / {y.size}"
   let hits := fun (r : Observation) => r.tag == "notify"
   let samples := fun (r : Observation) => r.sample.isSome
@@ -187,12 +214,16 @@ def comparePair (first second : String) : IO UInt32 := do
   if x.size != y.size then
     IO.println s!"One recording ended before event #{min x.size y.size + 1}."
     return 1
+  if requireShared && !x.any (fun r => r.shared.isSome) then
+    IO.eprintln "Inconclusive. No matching shared roll observed."
+    return 2
   IO.println "Same ordered callback names, reasons and critical flags. Actor identities and damage amounts are outside this comparison."
   return 0
 
 def main (args : List String) : IO UInt32 := do
-  if let ["--compare",first,second] := args then
-    try return ← comparePair first second
+  if let "--compare" :: first :: second :: opts := args then
+    unless opts == [] || opts == ["--require-shared-rolls"] do throw <| IO.userError "Unexpected comparison argument"
+    try return ← comparePair first second (!opts.isEmpty)
     catch err =>
       IO.eprintln s!"Inconclusive / {err}"
       return 2

@@ -21,7 +21,15 @@ internal static class LeanDecisions
         List<State> states = [];
         var script = new Script();
         script.Globals["sync"] = script.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge", "sync.lua")));
+        script.Globals["rolls"] = script.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge", "rolls.lua")));
         script.DoString("""
+            function roll(seed,turn,target,reason,n)
+                local event=rolls.event("Tower@1",2,turn,"act:Boss:Wave:3","Boss_C.0.Boss",target,reason,"crit")
+                local stream=rolls.new(seed)
+                stream.counts[event]=n
+                local draw=rolls.next(stream,event)
+                return (draw*4294967296/100)-0.5,draw<=37.5
+            end
             function observed(text)
                 local f={}
                 for word in text:gmatch("%S+") do f[#f+1]=word end
@@ -79,6 +87,12 @@ internal static class LeanDecisions
             }
             switch (p[0], p.Length)
             {
+                case ("G", 8):
+                    var draw=script.Call(script.Globals["roll"],(double)uint.Parse(p[1]),N(2),p[3],N(4),N(5)).Tuple;
+                    if (draw[0].Number!=uint.Parse(p[6]))
+                        throw new InvalidDataException($"Deterministic roll mismatch on {line} (Lua {draw[0].Number})");
+                    Expect(draw[1].Boolean,7);
+                    break;
                 case ("S", 12):
                     ShadowTests.Compare(p, lineNumber);
                     break;
@@ -124,7 +138,7 @@ internal static class LeanDecisions
                     var roster = new Roster(seats,false);
                     var names = seats.Host == 1 ? "Ann" : "Ann|Bo";
                     bool accepted = true;
-                    try { roster.Accept(System.Text.Encoding.ASCII.GetBytes($"R1|Test|{p[2]}|{names}")); }
+                    try { roster.Accept(System.Text.Encoding.ASCII.GetBytes($"R2|Test|{p[2]}|00000000|{names}")); }
                     catch (InvalidDataException) { accepted = false; }
                     Expect(accepted,3);
                     break;
@@ -169,7 +183,7 @@ internal static class LeanDecisions
             }
             counts[p[0]] = counts.GetValueOrDefault(p[0]) + 1;
         }
-        if (!end || counts.GetValueOrDefault("H") != 98 || counts.GetValueOrDefault("W") != 576 || counts.GetValueOrDefault("Y") != 48 || counts.GetValueOrDefault("L") != 192 ||
+        if (!end || counts.GetValueOrDefault("G") != 360 || counts.GetValueOrDefault("H") != 98 || counts.GetValueOrDefault("W") != 576 || counts.GetValueOrDefault("Y") != 48 || counts.GetValueOrDefault("L") != 192 ||
             states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
             counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
@@ -177,6 +191,6 @@ internal static class LeanDecisions
             throw new InvalidDataException("Incomplete Lean decision set");
         Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
             $"{counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
-            $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes, {counts["W"]} windup pairs, {counts["H"]} damage pairs).");
+            $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes, {counts["W"]} windup pairs, {counts["H"]} damage pairs, {counts["G"]} shared rolls).");
     }
 }

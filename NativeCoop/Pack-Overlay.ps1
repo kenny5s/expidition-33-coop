@@ -16,7 +16,7 @@ Expand-Archive -LiteralPath $LoaderZip -DestinationPath $loader
 $expected = @('NativeCoop.exe','HOST.md','JOIN.md','README.md','START-HERE.md',
     'Campaign.cmd','Singleplayer.cmd','Setup.ps1','Overlay.ps1','BindAssets.ps1','ViGEm-LICENSE.txt','LICENSE',
     'Bridge\main.lua','Bridge\probe.lua','Bridge\sync.lua','Bridge\menu.lua','Bridge\campaign.lua','Bridge\battle.lua',
-    'Bridge\combat_trace.lua','ue.zip','UE4SS-LICENSE.txt')
+    'Bridge\rolls.lua','Bridge\combat_trace.lua','ue.zip','UE4SS-LICENSE.txt')
 foreach ($size in 'small','full') {
     $publish = "$folder\$size"
     $options = @('publish',"$PSScriptRoot\NativeCoop.csproj",'-c','Release','-r','win-x64','-p:DebugType=None','-p:UseSharedCompilation=false','-o',$publish)

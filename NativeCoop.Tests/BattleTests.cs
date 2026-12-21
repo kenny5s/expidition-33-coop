@@ -11,7 +11,7 @@ internal static class BattleTests
         var vm = new Script();
         var dir = AppContext.BaseDirectory;
         vm.Globals["role"] = host ? "host" : "join";
-        foreach (var file in new[] { "sync", "battle", "menu", "campaign", "combat_trace" })
+        foreach (var file in new[] { "sync", "battle", "menu", "campaign", "combat_trace", "rolls" })
             vm.Globals[file] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", file + ".lua")));
         vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
         vm.DoString("""
@@ -19,7 +19,35 @@ internal static class BattleTests
             function RegisterHook(path,cb) hooks[path:match(":(%w+)$")]=cb return 1,2 end
             function event(name,who) hooks[name]({get=function() return who end}) end
             function notify(target,reason,critical)
-                event("NotifyListeners",{TargetCharacter=target,DamageReason=reason,IsCriticalHit=critical})
+                local obj=object(794,"damage")
+                obj.TargetCharacter=target
+                obj.DamageReason=reason
+                obj.IsCriticalHit=critical
+                event("NotifyListeners",obj)
+            end
+            -- Blueprint post-hook order from the pinned RollCriticalHit export.
+            -- No calls to native gameplay functions from this fixture.
+            function threshold(obj,goal)
+                hooks.GetCriticalRollToBeat({get=function() return obj end},{get=function() return goal end})
+            end
+            function rollHit(target,initial,goal,reason,wrong)
+                local obj=object(role=="host" and 710 or 815,"damage")
+                obj.SourceCharacter=hs
+                obj.TargetCharacter=target
+                obj.DamageReason=reason or 4
+                obj.IsCriticalHit=false
+                obj.CriticalRoll=initial
+                obj.ValueState_CriticalHitRoll=2
+                threshold(obj,goal)
+                obj.IsCriticalHit=obj.CriticalRoll<=goal
+                if wrong then obj.IsCriticalHit=not obj.IsCriticalHit end
+                obj.ValueState_CriticalHitRoll=3
+                event("RollCriticalHit",obj)
+                -- ApplyCriticalHitModifiers can call the getter again.
+                local used=obj.CriticalRoll
+                threshold(obj,goal)
+                assert(obj.CriticalRoll==used)
+                return obj
             end
             function array(value)
                 local list={value}
@@ -99,7 +127,7 @@ internal static class BattleTests
             -- The bridge cached UEHelpers before this fixture. Supply the second controller
             -- through the original gameplay statics object on the next capture.
             getControllerOverride=function(_,world,index) if index==1 then return extra end return pc end
-            function StaticFindObject() return {GetAllWidgetsOfClass=function() end} end
+            function StaticFindObject() return {IsValid=function() return true end,GetAllWidgetsOfClass=function() end} end
             function groupAim()
                 aim(hero)
                 bs.TargetedCharacters[2]=ally
@@ -370,6 +398,91 @@ internal static class BattleTests
             "stopped sequences cannot claim a defender");
     }
 
+    static void RollTests(Action<bool,string> check)
+    {
+        static Script Begin(bool host,string seed="FFFFFFFF")
+        {
+            var vm=Named(host);
+            vm.Globals["seed"]=seed;
+            vm.DoString("""
+                function setSeed(v)
+                    named("132")
+                    lobby=lobby:gsub(" R132"," S"..v.." R132")
+                    tick() tick()
+                end
+                hero.CurrentBattleSkill=object(123,"Quick_C_42")
+                setSeed(seed)
+                """);
+            return vm;
+        }
+        var host=Begin(true);
+        var guest=Begin(false);
+        check(host.DoString("return menu.read('').defense.seed==4294967295 and hooks.RollCriticalHit~=nil").Boolean,
+            "full unsigned host seed reaches the paired Lua observer");
+        check(host.DoString("""
+            local x,y=rolls.philox(0x13198a2e,0x243f6a88,0x85a308d3)
+            return x==0xdd7ce038 and y==0xf62a4c12
+            """).Boolean,"Philox reference counter and key match both output words");
+        guest.DoString("""
+            for i=1,5 do
+                rollHit(as,30,40)
+                rollHit(bs,40,40,6)
+            end
+            tick() tick()
+            """);
+        foreach (var vm in new[]{host,guest})
+        {
+            vm.DoString("""
+                result=rollHit(bs,role=="host" and 1 or 99,50)
+                event("NotifyListeners",result)
+                again=rollHit(bs,role=="host" and 20 or 80,50)
+                event("NotifyListeners",again)
+                tick()
+                """);
+        }
+        var a=host.DoString("return result.CriticalRoll").Number;
+        var b=host.DoString("return again.CriticalRoll").Number;
+        check(a is >0 and <100 && b is >0 and <100 && a!=b &&
+              a==guest.DoString("return result.CriticalRoll").Number &&
+              b==guest.DoString("return again.CriticalRoll").Number &&
+              Read(host).Battle?.Damage.Length==6 && Read(host).Matches(Read(guest)),
+              "opposite native rolls and unrelated target and reason draws still give the same two hits");
+        check(host.DoString("""
+            local forced=rollHit(bs,0,0)
+            local blocked=rollHit(bs,100,50)
+            local preset=object(719,"preset")
+            preset.ValueState_CriticalHitRoll=2 preset.IsCriticalHit=true preset.CriticalRoll=87
+            threshold(preset,40)
+            return forced.CriticalRoll==0 and blocked.CriticalRoll==100 and preset.CriticalRoll==87
+                and rollHit(object(716,"unknown"),14,80).CriticalRoll==14
+            """).Boolean,"forced endpoints, prior critical decisions and unrelated targets stay native");
+        check(host.DoString("return rollHit(bs,7,50).CriticalRoll").Number==
+              guest.DoString("return rollHit(bs,85,50).CriticalRoll").Number,
+            "bypassed native rolls and locked reads do not advance an ordinary occurrence");
+        host.DoString("hero.CurrentActionEffectNumber=1 first=rollHit(bs,10,0) event('NotifyListeners',first) tick()");
+        guest.DoString("hero.CurrentActionEffectNumber=1 first=rollHit(bs,90,100) event('NotifyListeners',first) tick()");
+        check(host.DoString("return first.CriticalRoll").Number==guest.DoString("return first.CriticalRoll").Number &&
+              new CombatAgreement().Blocked(Read(host),Read(guest)),
+            "same draw with different stat thresholds still detects a critical conflict");
+        var zero=Begin(false,"00000000");
+        check(zero.DoString("return rollHit(bs,0.25,0).CriticalRoll").Number!=a, "zero seed is valid and selects a different roll");
+        zero.DoString("pc.fight=false tick()");
+        check(zero.DoString("return rollHit(bs,37,50).CriticalRoll==37").Boolean,"battle exit disables gameplay writes");
+        zero.DoString("pc.fight=true tick() rollHit(bs,50,20,4,true) tick()");
+        check(Read(zero).Conflict, "engine result contrary to the expected comparison fails closed");
+        var changed=Begin(true);
+        changed.DoString("setSeed('00000001')");
+        check(Read(changed).Conflict && changed.DoString("return rollHit(bs,78,10).CriticalRoll==78").Boolean,
+            "lobby reseed within a battle blocks further writes");
+        var native=Named(false);
+        check(native.DoString("return hooks.GetCriticalRollToBeat==nil").Boolean,
+            "no critical gameplay hooks in an unseeded bridge");
+        var interrupted=Begin(true);
+        interrupted.DoString("beforeLoad()");
+        check(interrupted.DoString("return rollHit(bs,79,25).CriticalRoll==79").Boolean,
+            "map changes remove the previous encounter's roll context immediately");
+    }
+
     static void DamageTests(Action<bool,string> check, Action<Action,string> bad)
     {
         var host=Start(true);
@@ -485,6 +598,7 @@ internal static class BattleTests
 
     public static async Task Run(Action<bool, string> check, Action<Action, string> bad)
     {
+        RollTests(check);
         DamageTests(check,bad);
         WindupTests(check,bad);
         GroupTests(check,bad);

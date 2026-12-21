@@ -178,7 +178,7 @@ local function criticalSample(tag,obj,out)
     return (v==true or v==1) and " 1" or " 0"
 end
 
-local function record(s,h,ctx,...)
+local function record(s,h,shared,ctx,...)
     if s.count>=50000 then s.failure="limit" return end
     local self=param(ctx)
     local key,src,dst,reason,critical,instance=0,0,0,0,0,0
@@ -214,6 +214,10 @@ local function record(s,h,ctx,...)
     if h.tag=="probe.damage.GetCriticalRollToBeat" or h.tag=="probe.damage.RollCriticalHit" then
         local ok,value=pcall(criticalSample,h.tag,self,...)
         if ok then extra=value end
+        if shared and s.bound["probe.damage.GetCriticalRollToBeat"] and s.bound["probe.damage.RollCriticalHit"] then
+            assert(ok)
+            extra=extra..string.format(" shared %d",shared)
+        end
     end
     s.count=s.count+1
     emit(s,string.format("%d %d %s %d %d %d %d %d %d",s.count,tick-s.start,h.tag,
@@ -221,6 +225,7 @@ local function record(s,h,ctx,...)
 end
 
 local onHook,damageObserver
+local gameplay={}
 local function bind(h)
     local path=h.path:lower()
     if installed[path] then return installed[path]==h.tag end
@@ -231,14 +236,26 @@ local function bind(h)
         if not fn or not fn:IsValid() then return false end
     end
     local pre,post=RegisterHook(h.path,function(...)
+        -- The game bridge owns these callbacks independently of F6 and
+        -- probe selection. A trace observes the value the game will read.
+        local shared
+        if gameplay[h.tag] then shared=gameplay[h.tag](...) end
         if h.tag=="notify" and damageObserver then damageObserver(...) end
-        if (current or profile.mode=="auto") and not pcall(onHook,h,...) then
+        if (current or profile.mode=="auto") and not pcall(onHook,h,shared,...) then
             if current then current.failure="unreadable-"..h.tag end
         end
     end)
     if type(pre)~="number" and type(post)~="number" then return false end
     installed[path]=h.tag
     if extra then dynamicCount=dynamicCount+1 end
+    return true
+end
+
+function Trace.bindCritical(beforeComparison,afterRoll)
+    local getter=hook("probe.damage.GetCriticalRollToBeat",damage,"GetCriticalRollToBeat","marker")
+    local roll=hook("probe.damage.RollCriticalHit",damage,"RollCriticalHit","marker")
+    if not bind(getter) or not bind(roll) then return false end
+    gameplay[getter.tag],gameplay[roll.tag]=beforeComparison,afterRoll
     return true
 end
 
@@ -342,7 +359,7 @@ local function finish(status)
     stop(status)
 end
 
-onHook=function(h,...)
+onHook=function(h,shared,...)
     local tag=h.tag
     local beginning=tag=="battle.start" or tag=="battle.new" or tag=="battle.trigger"
     if profile.mode=="auto" and not current and
@@ -351,7 +368,7 @@ onHook=function(h,...)
     end
     local s=current
     if not s then return end
-    if s.ready and not s.failure and s.bound[tag] then record(s,h,...) end
+    if s.ready and not s.failure and s.bound[tag] then record(s,h,shared,...) end
     if tag=="turn.start" then
         s.turns=s.turns+1
         s.boundary=true

@@ -42,6 +42,8 @@ The paired test exercises the opening handshake with the production mailbox and 
 
 After reloading, the paired test also gives one game a critical hit and the other an ordinary hit. The relay must remain suspended after both games return to the same position on different final turns.
 
+The earlier attack test gives the two simulated games native rolls of 1 and 99. Only the guest makes an extra unrelated draw. After the lobby handshake, both Lua VMs must calculate exactly the same replacement from the real mailbox and observe the same outcome. The test pipe compares values after calculation. It supplies no roll or seed to either VM.
+
 For a live test, use two PCs on the same build and a disposable private campaign. Start with no added latency. Check the following on both screens.
 
 1. Let the guest choose a skill with several prompts. Confirm the displayed player, timing of the opening and each QTE result.
@@ -75,7 +77,7 @@ $prior = 'C:\path\to\Campaigns\host-<private run ID>'
 
 The test driver waits for independent title and profile confirmations, then uses the campaign protocol on loopback. It assigns the party to P1 and uses the guest bridge for corrections. It never reserves or submits controller reports. Focus and physical controller behavior on a shared desktop can differ from two PCs. Both games must enter the same fight. Inspect the session log and both mailboxes under `DualRuns` for actual observations. Each game records its own combat traces. Close either test window normally to finish both.
 
-Run the [paired Lean comparison](../Formal/Tracing.md#compare-two-recordings) on the corresponding files in `host-mail` and `join-mail`. The test requests read-only observations of the critical roll threshold, resolved critical flag and parry check. A single successful replay of either recording does not establish agreement between the games.
+Run the [strict shared roll comparison](../Formal/Tracing.md#verify-shared-critical-rolls) on the corresponding files in `host-mail` and `join-mail`. The test requests read-only observations of the critical roll threshold, resolved critical flag and parry check. The multiplayer bridge independently controls eligible critical rolls. A single successful replay of either recording does not establish agreement between the games.
 
 ### Cleanup
 

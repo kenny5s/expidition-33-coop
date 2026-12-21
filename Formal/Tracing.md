@@ -97,6 +97,18 @@ When readable, the threshold probe appends the effective draw and threshold in m
 
 The first paired Clea’s Tower capture had 713 host events and 564 guest events. The first 94 callback names, reasons and critical flags agreed. At event 95, `ApplyActiveModifiers` saw a critical on the host and an ordinary hit on the guest. The first damage notification still disagreed at host event 122 and guest event 120. The fights ended after 21 and 17 manager turns with 18 and 13 completed damage paths. Neither recording included the new roll probes or passive callbacks. The origin of the split remains unconfirmed.
 
+## Verify shared critical rolls
+
+Use the same seeded in-game lobby and both critical probes described above. The probe selection is read-only. The multiplayer bridge independently replaces eligible draws while the damage object is editable. In the dual harness the probes are selected automatically. From `Formal`, run
+
+```powershell
+lake env lean --run CheckTrace.lean --compare 'C:\path\to\host.e33trace' 'C:\path\to\guest.e33trace' --require-shared-rolls
+```
+
+The threshold and result records for a replacement append `shared` and the exact unsigned 32-bit output. The checker reconstructs the percentage from the output, checks the recorded comparison and pairs the game result with the same local damage object. It compares the exact output and displayed threshold across games. Two different draws can round to the same displayed percentage. The shared word still has to agree.
+
+The strict option requires a confirmed pair in each complete recording. Zero shared pairs is inconclusive, even if the ordinary comparison passed. A forced or preset result, unresolved actor or absent turn can bypass the hook. A passing pair does not demonstrate that every roll was intercepted. For script verification run `python -I -X utf8 CheckRollSites.py ../.local/atlas` against the pinned local exports.
+
 ## What Lean checks
 
 [Live.lean](Coop/Combat/Live.lean) projects [the raw script sites](Coop/Combat/PassiveOrder.lean) and [committed damage routes](Coop/Combat/Order.lean) onto the observable hooks. Nested hits can interleave because each damage object has its own pending record.

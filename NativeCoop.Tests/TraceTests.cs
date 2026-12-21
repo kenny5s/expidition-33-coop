@@ -188,9 +188,29 @@ internal static class TraceTests
             tracer.world(pc)
             tracer.leave()
             assert(file(7):find("map%-change"))
+            -- Reuse the existing registered probes. Gameplay metadata
+            -- goes into the local recording and never returns to Unreal.
+            assert(tracer.bindCritical(function() return 2147483648 end,function() return 2147483648 end))
+            command("f","auto effects\ndamage.GetCriticalRollToBeat\ndamage.RollCriticalHit")
+            event("StartBattle",manager)
+            event("OnTurnStart",actor)
+            event("StartCharacterTurn",manager)
+            a.CriticalRoll=50
+            event("GetCriticalRollToBeat",a,40)
+            event("RollCriticalHit",a)
+            event("ProcessDealtRawDamages",stats,a)
+            closeHit(a,false)
+            event("StopBattleSystems",manager)
+            sharedTrace=file(8)
+            assert(sharedTrace:find("50000000 40000000 0 shared 2147483648"),sharedTrace)
+            assert(sharedTrace:find("RollCriticalHit 0 0 3 0 0 0 0 shared 2147483648"),sharedTrace)
             return good
             """);
-        if (sessionFile != null) File.WriteAllText(sessionFile, vm.Globals.Get("automatic").String);
+        if (sessionFile != null)
+        {
+            File.WriteAllText(sessionFile, vm.Globals.Get("automatic").String);
+            File.WriteAllText(Path.ChangeExtension(sessionFile,"shared.e33trace"),vm.Globals.Get("sharedTrace").String);
+        }
         return manual;
     }
 }

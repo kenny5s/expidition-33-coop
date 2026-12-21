@@ -187,6 +187,26 @@ internal static class PairedLobby
                 }
                 await Send(kind.ToString());
                 if (await Receive()!=kind.ToString()) throw new InvalidDataException("Unmatched phase");
+                if (kind=='q')
+                {
+                    // The test pipe compares results only after each actual
+                    // mailbox/bridge computed its own draw from the TLS lobby.
+                    vm.DoString("""
+                        if role=="join" then rollHit(as,29,30,6) end
+                        shared=rollHit(bs,role=="host" and 1 or 99,50)
+                        event("NotifyListeners",shared)
+                        """);
+                    string value=vm.DoString("return shared.CriticalRoll").Number.ToString("R",System.Globalization.CultureInfo.InvariantCulture);
+                    await Send(value);
+                    if (await Receive()!=value) throw new InvalidDataException("Independent critical rolls did not agree");
+                    int beforeHit=times.Count;
+                    while (times.Count-beforeHit<10 || player.Scene?.Battle?.Damage.Length!=3 ||
+                        lobby.Status?.Phase!="live" || player.Outputs!=expected ||
+                        !host && player.Update?.Battle?.Damage.Length!=3) await Tick();
+                    await Send("hit");
+                    if (await Receive()!="hit") throw new InvalidDataException("Missing shared hit confirmation");
+                    if (host) Console.WriteLine("Both bridges agreed on the critical draw despite different local rolls and guest noise.");
+                }
                 if (host) Console.WriteLine($"Paired {kind}: {hint}, {lobby.Note}" +
                     (kind=='t' ? "" : " (opening confirmed)"));
             }

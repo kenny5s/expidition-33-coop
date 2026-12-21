@@ -54,12 +54,18 @@ internal static class RosterTests
             string names = layout.Host==2 ? "A/P2/Will" : layout.Guest==2 ? "A/Will/Sam" : "A/Will";
             check(h.RosterSettings==$"R{slots}/Night Run/{names}|" && h.RosterSettings==g.RosterSettings,
                 $"{layout.Code} both TLS lobbies agree on names and ownership before gameplay");
+            check(h.SeedSettings.Length==10 && h.SeedSettings==g.SeedSettings &&
+                !h.Note.Contains(h.SeedSettings.Trim()), $"{layout.Code} host seed shared in the roster and hidden from labels");
         }
         var host = new Roster(PadLayout.Pair,true);
         var guest = new Roster(PadLayout.Pair,false);
-        bad(()=>host.Accept("R1|Room|121|Bob"u8.ToArray()), "guest cannot override assignments on the wire");
-        bad(()=>guest.Accept("R1|Room|131|Bob"u8.ToArray()), "unknown controller rejected");
-        bad(()=>guest.Accept("R1|Room|121|Bob|Eve"u8.ToArray()), "extra names rejected");
-        bad(()=>host.Accept(Encoding.ASCII.GetBytes("R1|-|-|Bad\nLine")), "reject mailbox injection");
+        bad(()=>host.Accept("R2|Room|121|-|Bob"u8.ToArray()), "guest cannot override assignments on the wire");
+        bad(()=>guest.Accept("R2|Room|131|00000000|Bob"u8.ToArray()), "unknown controller rejected");
+        bad(()=>guest.Accept("R2|Room|121|01234567|Bob|Eve"u8.ToArray()), "extra names rejected");
+        bad(()=>host.Accept(Encoding.ASCII.GetBytes("R2|-|-|-|Bad\nLine")), "reject mailbox injection");
+        bad(()=>guest.Accept("R1|Room|121|Bob"u8.ToArray()), "reject pre-seed roster");
+        bad(()=>host.Accept("R2|-|-|DEADBEEF|Bob"u8.ToArray()), "guest cannot choose the battle seed");
+        foreach (var seed in new[] {"-","1","000000000","0000000G","abcd1234"})
+            bad(()=>guest.Accept(Encoding.ASCII.GetBytes($"R2|Room|121|{seed}|Bob")), "reject malformed roll seed "+seed);
     }
 }

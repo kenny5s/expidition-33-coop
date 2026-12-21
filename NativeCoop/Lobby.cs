@@ -53,7 +53,7 @@ internal sealed class MenuMailbox(string folder)
 
     internal void Publish(long now, Lobby lobby)
     {
-        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.WindupSettings}{lobby.RosterSettings}{lobby.Note}\n";
+        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.SeedSettings}{lobby.WindupSettings}{lobby.RosterSettings}{lobby.Note}\n";
         File.WriteAllText(Path.Combine(folder, "lobby.txt"), text, Encoding.ASCII);
     }
 }
@@ -99,6 +99,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     IPlayer? player;
     Roster? roster;
     public string RosterSettings => Page is "paired" or "campaignhost" or "campaignjoin" ? roster!.Prefix : "";
+    internal string SeedSettings => (Page is "paired" or "campaignhost" or "campaignjoin") &&
+        link?.Phase!="conflict" && roster?.RollSeed is {} seed ? $"S{seed} " : "";
     Invite? pendingInvite;
     Server? server;
     CancellationTokenSource? stop;

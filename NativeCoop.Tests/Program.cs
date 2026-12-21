@@ -325,6 +325,7 @@ foreach (var role in new[] { "host", "join" })
     vm.Globals["campaign"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "campaign.lua")));
     vm.Globals["sync"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "sync.lua")));
     vm.Globals["battle"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "battle.lua")));
+    vm.Globals["rolls"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "rolls.lua")));
     vm.Globals["combat_trace"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "combat_trace.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "main.lua")));

@@ -176,6 +176,18 @@ Each row includes shared skills. For example, 12 skill rows count toward both Gu
 
 ### Host draws and delayed reactions
 
+**Model boundary.** The replay evaluates random reports it is given. It previously had no check that two live games produced the same roll before a passive ran. A host HP correction after the hit cannot retract effects triggered by a guest critical. Event order and equal inputs are separate tests. The [paired trace](Tracing.md#compare-two-recordings) first exposed this gap at the initial damage modifier.
+
+[Rolls](Coop/Rolls.lean) covers the producer for ordinary critical rolls in a seeded lobby. Equal thresholds still matter. The current implementation leaves other chance sources native. These are the first checked paths on build 23765773.
+
+| Script | Draw and consumption | Live coverage |
+|---|---|---|
+| `BP_BattleDamages.RollCriticalHit` | Draw at 406, property write at 452, threshold getter at 570, comparison at 593 | The getter return gives the bridge a chance to replace an editable property. The later roll return is checked against the expected result. Live validation pending. |
+| `BP_BattleDamages.TryRollEnemyDodgeFromStats` | Draw at 241, comparison at 269 | Local variable consumed directly. The critical property hook cannot reach it. |
+| `AC_jRPG_CharacterBattleStats.ActivateBuff` | Draw at 310, local roll at 356, threshold at 383, comparison at 1110 | Both values are local. An equivalent intervention would require access before the comparison. |
+
+Other unresolved choices include skill and target selection, random passive activations and wheel steps. Any intervention must preserve the native eligibility conditions, comparison direction, forced results and effect order. The occurrence index only isolates distinct event identities. An extra activation with the same identity can still shift its next draw.
+
 [Chance](Coop/Combat/Chance.lean) binds one report to a serial number, source, target and passive. Send failed attempts too. A missing report, wrong actor, reused serial, mismatched result kind or invalid roll stops replay. A supplied ratio represents the normalized engine draw. Status shots accept 1/4, dodge effects require less than 1/4, and Lucky Aim requires less than 3/10. Free Aim activation overwrites class defaults with table values. The exporter checks that data flow, including Precision reading Speed's settings. Where the script supplies a weighted Boolean or the probability is unresolved, replay consumes the observed Boolean.
 
 A successful delayed Mark queues its serial. Only a host continuation can confirm application or cancellation. The sequence outcome stays pending until that continuation arrives. The model doesn't attempt to turn a nominal 0.2 second delay into a particular hit number. Linked Shell, Powerful and Rush inherit the source duration. Each link can activate once in its own nested chain and is available again for a separate action.

@@ -5,6 +5,7 @@ local encounter,inside,high = 0,false,0
 local history,byActor,known = {},{},{}
 local damage,targetsByAddress,finalTurn={},{},0
 local listening,failed=false,false
+local rolls,stream,criticalHooks
 local deaths,revivals=false,false
 local group,slow,solo,roster
 local assignments={"Character1Assignment","Character2Assignment","Character3Assignment"}
@@ -98,6 +99,7 @@ function Battle.waiting()
 end
 
 function Battle.release()
+    if stream then stream.enabled=false end
     -- Undo the group override first, then undo the session assignment.
     releaseCue()
     local r=roster
@@ -430,9 +432,87 @@ end
 local function recordDamage(context)
     local obj=context:get()
     if not valid(obj.TargetCharacter) or not targetsByAddress[obj.TargetCharacter:GetAddress()] then return end
+    if stream and stream.pending[obj:GetAddress()] then error("unconfirmed critical roll") end
     local reason=obj.DamageReason
     assert(#damage<512 and type(reason)=="number" and reason%1==0 and reason>=0 and reason<=255)
     damage[#damage+1]=string.format("%02X%d",reason,truth(obj.IsCriticalHit) and 1 or 0)
+end
+
+-- Build 23765773. Init sets ValueState_CriticalHitRoll to 2. RollCriticalHit
+-- calls the threshold getter at 570, reads CriticalRoll at 593 and locks
+-- the result at 665 (state 3). Ignore later calls from the modifier code.
+local function replaceRoll(context,out)
+    local obj=context:get()
+    if not valid(obj) or obj.ValueState_CriticalHitRoll~=2 or truth(obj.IsCriticalHit) then return end
+    local original=obj.CriticalRoll
+    -- Both forced outcomes use endpoints. Leave them and pre-set flags alone.
+    if original==0 or original==100 then return end
+    if not valid(obj.SourceCharacter) or not valid(obj.TargetCharacter) then return end
+    local source=targetsByAddress[obj.SourceCharacter:GetAddress()]
+    local target=targetsByAddress[obj.TargetCharacter:GetAddress()]
+    if not source or not target then return end
+    local turn,action=stream.action(byActor)
+    if not turn then return end
+    local reason=obj.DamageReason
+    local goal=out:get()
+    assert(type(original)=="number" and original>0 and original<100)
+    assert(type(goal)=="number" and math.abs(goal)<math.huge)
+    assert(type(reason)=="number" and reason%1==0 and reason>=0 and reason<256)
+    local address=obj:GetAddress()
+    assert(not stream.pending[address])
+    local event=rolls.event(stream.map,encounter,turn,action,source,target,reason,"crit")
+    local draw,word=rolls.next(stream,event)
+    stream.pending[address]={draw=draw,result=draw<=goal,word=word}
+    obj.CriticalRoll=draw
+    assert(obj.CriticalRoll==draw)
+    return word
+end
+
+local function checkRoll(context)
+    local obj=context:get()
+    local address=obj:GetAddress()
+    local expected=stream.pending[address]
+    if not expected then return end
+    stream.pending[address]=nil
+    assert(obj.ValueState_CriticalHitRoll==3 and obj.CriticalRoll==expected.draw and
+        truth(obj.IsCriticalHit)==expected.result)
+    stream.verified=stream.verified+1
+    return expected.word
+end
+
+local function guard(fn)
+    return function(...)
+        if not inside or failed or not stream or not stream.enabled then return end
+        local ok,word=pcall(fn,...)
+        if ok then return word end
+        failed=true
+        print("[NativeCoop] critical roll check failed. Reload a shared checkpoint.\n")
+    end
+end
+
+function Battle.armRolls(frame,seed)
+    if stream then stream.enabled=false end
+    if not seed or not inside or not frame or not frame.combat then return true end
+    if not criticalHooks then
+        local ok,bound=pcall(function()
+            rolls=require("rolls")
+            return require("combat_trace").bindCritical(guard(replaceRoll),guard(checkRoll))
+        end)
+        criticalHooks=ok and bound
+        if not criticalHooks then
+            failed=true
+            print("[NativeCoop] required critical roll hooks unavailable.\n")
+            return false
+        end
+    end
+    if not stream then
+        stream=rolls.new(seed)
+        stream.map=frame.map
+        stream.action=frame.rollAction
+    end
+    if seed~=stream.seed or frame.map~=stream.map then failed=true return false end
+    stream.enabled=true
+    return true
 end
 
 local function observeDamage(context)
@@ -455,6 +535,11 @@ end
 function Battle.leave()
     Battle.release()
     if inside then
+        if stream then
+            if next(stream.pending) then failed=true end
+            print("[NativeCoop] verified "..stream.verified.." of "..stream.total.." shared critical rolls\n")
+            stream=nil
+        end
         -- Persist evidence even if the companion missed the final battle tick.
         Battle.outcome="!"..encounter..":"..finalTurn..":"..(#damage==0 and "-" or table.concat(damage))
         history,byActor,known={},{},{}
@@ -523,7 +608,7 @@ function Battle.capture(frame,owner,tick,guest)
         c.kinds[i],c.life[i],c.defense[i]=describe(row)
         if c.kinds[i]~="x" then
             actors[row.object:GetAddress()]=id
-            receivers[row.stats:GetAddress()]=true
+            receivers[row.stats:GetAddress()]=id
             slots[id]=i
             if c.life[i]~="q" then
                 local dead=c.life[i]=="d"

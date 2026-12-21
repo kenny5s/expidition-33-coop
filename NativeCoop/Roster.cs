@@ -11,6 +11,8 @@ internal sealed class Roster(PadLayout layout, bool host)
     readonly int first = layout.First(host), count = layout.Count(host);
     string title = "Expedition";
     string slots = layout.Multi ? "123" : "121";
+    // Gameplay entropy only. Never derive this from an invitation or a save.
+    internal string? RollSeed { get; private set; }
     int editing;
     string draft = "";
     int pressed;
@@ -128,7 +130,9 @@ internal sealed class Roster(PadLayout layout, bool host)
 
     internal byte[] Encode()
     {
-        var fields = new[] { "R1", host ? title : "-", host ? slots : "-" }.Concat(names.Skip(first).Take(count));
+        if (host) RollSeed = Random.Shared.NextInt64(1L << 32).ToString("X8");
+        var fields = new[] { "R2", host ? title : "-", host ? slots : "-", host ? RollSeed! : "-" }
+            .Concat(names.Skip(first).Take(count));
         var body = Encoding.ASCII.GetBytes(string.Join('|', fields));
         return [(byte)body.Length, .. body];
     }
@@ -136,12 +140,13 @@ internal sealed class Roster(PadLayout layout, bool host)
     internal void Accept(byte[] body)
     {
         var fields = Encoding.ASCII.GetString(body).Split('|');
-        if (fields.Length != 3 + layout.Count(!host) || fields[0] != "R1" ||
-            !fields.Skip(3).All(Valid) || (host ? fields[1] != "-" || fields[2] != "-" :
-            !Valid(fields[1]) || fields[2].Length != 3 || fields[2].Any(c => c<'1' || c>'0'+layout.Total)))
+        if (fields.Length != 4 + layout.Count(!host) || fields[0] != "R2" ||
+            !fields.Skip(4).All(Valid) || (host ? fields[1] != "-" || fields[2] != "-" || fields[3] != "-" :
+            !Valid(fields[1]) || fields[2].Length != 3 || fields[2].Any(c => c<'1' || c>'0'+layout.Total) ||
+            fields[3].Length != 8 || !fields[3].All(char.IsAsciiHexDigitUpper)))
             throw new InvalidDataException("Invalid lobby roster");
-        if (!host) { title = fields[1]; slots = fields[2]; }
-        Array.Copy(fields, 3, names, layout.First(!host), fields.Length-3);
+        if (!host) { title = fields[1]; slots = fields[2]; RollSeed = fields[3]; }
+        Array.Copy(fields, 4, names, layout.First(!host), fields.Length-4);
     }
 
     public async Task<SslStream> Exchange(Task<SslStream> handshake, CancellationToken ct)

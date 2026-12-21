@@ -56,6 +56,12 @@ function Menu.read(folder)
                 defense={seat=tonumber(seat),delay=localSeat and 0 or tonumber(delay),
                     hosts=tonumber(hosts),total=tonumber(total),host=role=="host",lead=tonumber(delay)}
                 note=text
+                if text:sub(1,1)=="S" then
+                    local seed,tail=text:match("^S([0-9A-F]+) ([WR].+)$")
+                    if not seed or #seed~=8 then return nil end
+                    defense.seed=tonumber(seed,16)
+                    text=tail
+                end
                 if text:sub(1,1)=="W" then
                     local start,peer,decision,tail=text:match("^W(%d+)%.(%d+)%.([012]) (R.+)$")
                     if not start or #start>10 or #peer>10 then return nil end
@@ -74,6 +80,7 @@ function Menu.read(folder)
                     defense.slots,defense.names,defense.room=slots,names,room
                     note=status
                 end
+                if defense.seed and not defense.slots then return nil end
             end
             active={time=tonumber(time),id=id,ack=tonumber(ack),page=page,role=role,note=note,folder=folder,defense=defense}
         end

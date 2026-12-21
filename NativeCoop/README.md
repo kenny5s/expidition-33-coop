@@ -97,7 +97,15 @@ The QTE observer records successful, perfect and failed skill combo callbacks in
 
 If an enemy has no current skill, the bridge tries the asset name of its actively playing combo sequence. An absent or stopped sequence supplies no fallback. This path has been exercised with simulated actors and still needs a live enemy test.
 
-Each side records the damage reason and critical flag for up to 512 notifications on roster targets. Remote inputs, attack releases and guest corrections wait while one history is a prefix of the other. A conflicting entry stops the relay until a new load. The last encounter number, highest observed turn and damage history also travel with exploration frames. Matching positions alone cannot restore play after contradictory results. The observer never changes a roll. Independent critical hits can interrupt a session even on loopback. Use disposable campaigns while testing.
+Each side records the damage reason and critical flag for up to 512 notifications on roster targets. Remote inputs, attack releases and guest corrections wait while one history is a prefix of the other. A conflicting entry stops the relay until a new load. The last encounter number, highest observed turn and damage history also travel with exploration frames. Matching positions alone cannot restore play after contradictory results. Use disposable campaigns while testing.
+
+### Shared critical rolls
+
+The R2 roster carries one host-chosen 32-bit gameplay seed during the authenticated lobby exchange. Both PCs use the map and load number, encounter, turn, action (including its effect index), source, target, damage reason, purpose and occurrence within that exact event to compute a local roll. The [generator](Bridge/rolls.lua) uses Philox2x32-10. Extra calls for another target or purpose cannot shift the next roll for this event. A repeated call with the same identity advances its own count. The game still makes its native draw. Only the pending critical comparison uses the replacement. No extra network exchange is required for a hit.
+
+On the reviewed build the bridge writes the editable `CriticalRoll` property after the threshold getter returns and checks the actual critical flag when `RollCriticalHit` returns. It leaves forced endpoints, preset criticals, locked reads, unknown actors and missing turn identities to Unreal. A missing required hook, failed write, unconfirmed result or more than 4,096 replacements in one encounter suspends the relay. The system requires the same lobby build on both PCs. Singleplayer and the legacy F8 commands never receive a seed.
+
+The [offline checks](../Formal/Tracing.md#verify-shared-critical-rolls) cover the exported script sequence and simulated callbacks. A live two-instance test is still required. Actor resolution, event counts, critical thresholds, enemy choices, random buffs and passive actions can still diverge.
 
 For local diagnostics, **F6** starts and stops a [combat trace](../Formal/Tracing.md) independently of F8. Developers can also [record consecutive battles](../Formal/Tracing.md#record-a-series-of-battles) and change probes while the game stays open.
 

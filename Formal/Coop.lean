@@ -1,6 +1,7 @@
 import Coop.Campaign
 import Coop.Admission
 import Coop.Relay
+import Coop.Rolls
 import Coop.Authority
 import Coop.Replica
 import Coop.Deadline

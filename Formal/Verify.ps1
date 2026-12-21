@@ -44,6 +44,8 @@ try {
             (Get-Content -LiteralPath $stamp -Raw).Trim() -ne "23765773 $mapping $scanner") {
             throw 'The local scan is incomplete, stale or for another build. Review the build and rerun Mine.ps1.'
         }
+        & python -I -X utf8 CheckRollSites.py "$root/.local/atlas"
+        if ($LASTEXITCODE -ne 0) { throw 'Critical roll script checks failed.' }
         & python -I -X utf8 TestSlices.py
         if ($LASTEXITCODE -ne 0) { throw 'Operand extraction tests failed.' }
         & python -I -X utf8 "$root/Tools/CombatAtlas/test_dependencies.py"
