@@ -121,6 +121,19 @@ theorem revival_order_preserved (queue : List Revival) (r : Revival)
   simp only [Function.comp_apply]
   split <;> rfl
 
+/-- The routed damage boundary before any public listener or death child.
+An ending HP sample cannot distinguish a blocked hit from a later heal. -/
+structure ImpactRecord where
+  source : Actor
+  target : Actor
+  amount : Nat
+  hpBefore : Nat
+  shieldsBefore : Nat
+  hpAfter : Nat
+  shieldsAfter : Nat
+  result : Impact
+  deriving DecidableEq, Repr
+
 structure Arena where
   pendingGradient : List (Nat × Actor) := []
   nextGradient : Nat := 0
@@ -172,6 +185,8 @@ structure Arena where
   burningContact : Option Actor := none
   gauge : Option Gauge := none
   stacking : Option Stacking := none
+  /-- Newest first, like the event trace. -/
+  impacts : List ImpactRecord := []
   trace : List Event := []
   deriving Repr
 
@@ -348,7 +363,8 @@ def impactHit (book : Book) (a : Arena) (s : Strike) : Expansion := do
   else if s.hit.gain.isSome then throw .stale
   let (v,outcome,changes) ← rankedDamage (← perks book u) attacker u s.hit s.target
   let v := if v.hp < u.hp then {v with windup := none} else v
-  let mut next := a.put s.target v
+  let record : ImpactRecord := ⟨s.source,s.target,s.hit.amount,u.hp,u.shields,v.hp,v.shields,outcome⟩
+  let mut next := {a.put s.target v with impacts := record :: a.impacts}
   let mut interruption := []
   if outcome != .ignored then
     if let some storm := a.fields.find? (fun f => f.kind == .storm && f.holder == s.target) then

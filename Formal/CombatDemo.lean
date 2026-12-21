@@ -1,4 +1,4 @@
-import Coop.Combat.Contracts
+import Coop.Combat.HitSync
 
 /-! Small synthetic fixtures, usable without an installation or atlas. -/
 open Coop Coop.Combat Coop.Prompts
@@ -95,8 +95,126 @@ def exercise : IO Unit := do
   check (outcome done.arena == .victory && outcome {done.arena with pendingRevives := 1} == .wait)
     "victory waits for callbacks"
 
+open HitSync
+
+def config : Config := {
+  room := testRoom, actors := #["A","B","Boss"], seed := 33, mapLoad := "Map.1", turn := 4,
+  action := "Cast", book := #[
+    some {trigger := .death,scope := .others,op := .shield,amount := 3,limit := .always},
+    some {trigger := .death,scope := .owner,op := .revive,amount := 100,limit := .battle},
+    some {
+      trigger := .other,scope := .owner,op := .modifier,amount := 0,limit := .always,
+      modifiers := [⟨.dealt,.critical,.one,50,none,none⟩]}]}
+
+def foe := {boss with equipped := [2]}
+
+def first : Receipt := {
+  cue := cue testRoom 0 (.defense [0,1] [0]) [(1,.party,.closed)]
+  intended := 0, input := .closed
+  draw := ⟨0,2689598439,65,1,true⟩
+  base := ⟨8,0,65,1⟩, context := {mode := .skill}
+  hit := {
+    amount := 12,connected := some true,enteredRaw := some true,reason := some 1,
+    criticalHit := some true,brokeTarget := some false}
+  impact := ⟨2,0,12,10,0,0,0,.lethal⟩
+  phases := ["dealt","received","active","active","init","final","notify","clamp","public","deathcheck"]
+  resumes := [(0,0)]
+  after := [⟨100,0,5,.ready⟩,⟨10,3,5,.ready⟩,⟨50,0,0,.ready⟩]
+  branch := .proceed}
+
+def hits : IO Unit := do
+  let initial : Arena := {roster := #[{hero with equipped := [0,1]},hero,foe]}
+  let s : HitSync.State := {attack := ← expect (start initial 2 7 42 [0,1])}
+  let z ← expect (step config 100 s first)
+  check (z.attack.beat == 1 && z.log.serial == 1 && z.attack.phase == .awaiting &&
+    z.attack.arena.roster[0]?.any (fun u => u.battle.died && u.battle.revivals == 1 &&
+      u.spent.contains 1)) "committed automatic revival"
+  let life := z.attack.arena.trace.reverse.filter fun e => match e with
+    | .signal _ _ .death | .effect _ _ .shield _ | .effect _ _ .revive _ | .endDeath _
+    | .completeRevive .. | .signal _ _ .revived => true
+    | _ => false
+  check (life == [.signal 0 0 .death,.effect 0 1 .shield 3,.effect 0 0 .revive 100,
+    .endDeath 0,.completeRevive 0 0,.signal 0 0 .revived]) "queue order and passive children"
+  let key := Rolls.Event.text ⟨"Map.1",7,4,"Cast","Boss","B",1,"crit"⟩
+  let second : Receipt := {first with
+    cue := cue testRoom 1 (.defense [0,1] [1]) [(1,.party,.closed)], intended := 1,
+    draw := ⟨0,Rolls.word 33 key 0,0,1,false⟩, base := ⟨12,0,0,1⟩,
+    hit.criticalHit := some false, impact := ⟨2,1,12,10,3,10,2,.absorbed⟩,
+    phases := Live.raw ++ Live.tail true, resumes := [],
+    after := [⟨100,0,5,.ready⟩,⟨10,2,5,.ready⟩,⟨50,0,0,.ready⟩], branch := .interrupt}
+  let stopped ← expect (step config 100 z second)
+  check (stopped.attack.phase == .stopped && stopped.log.serial == 2) "ally shield and interrupt"
+  -- A's controller owns the prompt. B is the physical recipient, so its
+  -- event key and shields must be used even though the cue still names A.
+  let guarded := {s with attack.arena := s.attack.arena.put 1 {hero with shields := 3,egide := 1}}
+  let solo := {config with room.rules.defense := .individual}
+  let redirected := {second with
+    cue := cue solo.room 0 (.defense [0,1] [0]) [(0,.hero 0,.closed)],
+    intended := 0, hit.recipient := some 1,
+    after := [⟨10,0,5,.ready⟩,⟨10,2,5,.ready⟩,⟨50,0,0,.ready⟩]}
+  let intercepted ← expect (step solo 100 guarded redirected)
+  check (intercepted.draws == [key] &&
+    blocked (step solo 100 guarded {redirected with hit.recipient := none}) .missingBranch &&
+    blocked (step solo 100 guarded {redirected with draw.word := first.draw.word}) .stale)
+    "interception requires a recipient and a roll bound to that actor"
+  let host : Ledger := fun n => [first,second][n]?
+  let packets : List Delivery := [⟨0,1,90⟩,⟨1,0,90⟩,⟨0,0,1⟩,⟨0,0,80⟩,⟨0,0,90⟩,⟨0,1,90⟩]
+  let peer := packets.foldl (deliver config host) s
+  check ((packets.take 3 |>.foldl (deliver config host) s).log.serial == 0 &&
+    peer.log.serial == 2 && peer.draws == stopped.draws &&
+    peer.attack.arena.trace == stopped.attack.arena.trace) "retry after reordering, wrong sender and overflow"
+  let refused := fun (p : Receipt) => (step config 100 s p).toOption.isNone
+  check (refused {first with resumes := [],after := [⟨0,0,5,.dead⟩,⟨10,3,5,.ready⟩,⟨50,0,0,.ready⟩]})
+    "a matching dead roster cannot release an outstanding revival"
+  check (refused {first with resumes := [(1,0)]} && refused {first with resumes := [(0,0),(0,0)]})
+    "stale and duplicate resurrection completions"
+  check (refused {first with cue.batch.ready := []} && refused {first with cue.batch.events := []} &&
+    refused {first with cue.sender := 1} && refused {first with cue.now := 99}) "window authority and closure"
+  check (refused {first with intended := 1} && refused {first with hit.recipient := some 1} &&
+    refused {first with impact.target := 1}) "misrouted hit"
+  check (refused {first with draw.word := 0} && refused {first with draw.occurrence := 1} &&
+    refused {first with draw.threshold := 64} && refused {first with draw.scale := 0} &&
+    refused {first with hit.criticalHit := some false}) "wrong word, counter, threshold, scale or outcome"
+  check (refused {first with hit.amount := 8} && refused {first with phases := Live.raw} &&
+    refused {first with hit.brokeTarget := none} && refused {first with base.breakPower := 1} &&
+    refused {first with impact.hpAfter := 1} && refused {first with after := []} &&
+    refused {first with branch := .needHost}) "damage, path, impact, final state and continuation"
+  check (blocked (step config 0 s first) .overflow && blocked (step config 100 z first) .stale)
+    "no fuel or repeated receipt"
+  IO.println "Hit synchronization passed. Death, ally shielding, revival, second impact and interrupted sequence."
+
+/-- Read the numeric rows of the separately verified Lua fixture. Both
+the actor map and non-trace host facts below are synthetic inputs. -/
+def fixture (path : String) : IO Unit := do
+  let text ← IO.FS.readFile path
+  let mut audit : Live.Audit := {}
+  let mut links : Live.Links := {}
+  for line in (text.replace "\r\n" "\n").splitOn "\n" do
+    if line.toList.head?.any Char.isDigit then
+      let r ← IO.ofExcept (Live.parseRow (line.splitOn " "))
+      links ← IO.ofExcept (links.observe audit r)
+      audit ← IO.ofExcept (Live.observe audit r.toRow)
+  let [contact] := links.contacts.toList | throw <| IO.userError "Expected one linked damage object"
+  let c := {config with actors := #["A","Boss"]}
+  let s : HitSync.State := {attack := ← expect (start {roster := #[hero,foe]} 1 7 42 [0])}
+  let p := {first with
+    cue := cue testRoom 0 (.defense [0] [0]) [(0,.hero 0,.closed)],
+    base.damage := 6,hit.amount := 9,impact := ⟨1,0,9,10,0,1,0,.hurt⟩,
+    resumes := [],after := [⟨1,0,5,.ready⟩,⟨50,0,0,.ready⟩]}
+  let run := observedStep c 100 s p #[4,2]
+  let z ← expect (run contact)
+  check (z.attack.arena.roster[0]?.any (·.hp == 1)) "Lua to committed HP"
+  check (blocked (run {contact with target := 2}) .stale &&
+    blocked (run {contact with critical := false}) .stale &&
+    blocked (run {contact with millionths := 64000000}) .stale &&
+    blocked (run {contact with word := contact.word+1}) .stale &&
+    blocked (run {contact with phases := contact.phases.reverse}) .stale) "trace binding"
+  IO.println "Lua shared draw and damage callbacks matched the synthetic host receipt."
+
 end Demo
 
-def main : IO Unit := do
+def main (args : List String) : IO Unit := do
   Demo.exercise
+  Demo.hits
+  if let [path] := args then Demo.fixture path
   IO.println "Combat projection scenarios passed."

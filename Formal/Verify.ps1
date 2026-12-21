@@ -89,6 +89,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Combat trace fixture failed.' }
     & lake env lean -DwarningAsError=true --run CheckTrace.lean $fixture
     if ($LASTEXITCODE -ne 0) { throw 'The Lean checker rejected the Lua combat trace.' }
+    $hitFixture = Join-Path $PSScriptRoot '.lake/bridge.session.hit.e33trace'
+    & lake env lean -DwarningAsError=true --run CheckTrace.lean $hitFixture --require-battle
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid shared hit fixture.' }
+    & lake env lean -DwarningAsError=true --run CombatDemo.lean $hitFixture
+    if ($LASTEXITCODE -ne 0) { throw 'Shared hit did not refine the expected host transition.' }
     & python -I -X utf8 TestTrace.py $fixture
     if ($LASTEXITCODE -ne 0) { throw 'Combat trace mutation checks failed.' }
     if ($Atlas) {

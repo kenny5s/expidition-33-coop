@@ -41,7 +41,7 @@ try {
         if (Test-Path -LiteralPath "$portable\lake.exe") { $LeanBin = $portable }
     }
     if ($LeanBin) { $env:PATH = "$LeanBin;$previous" }
-    & lake build Coop.Combat.Live
+    & lake build Coop.Combat.TraceHit
     if ($LASTEXITCODE) { throw 'Lean build failed' }
     Write-Output "Checking $($file.Name)"
     $flags = @()

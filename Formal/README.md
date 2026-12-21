@@ -4,6 +4,12 @@
 
 This project contains a Lean 4 model of those decisions, an executable comparison with the companion and bridge, the current partial combat snapshot protocol and a proposed full host decision log. Lean is a development dependency. Players do not need it.
 
+## One hit from defense to the next beat
+
+[HitSync](Coop/Combat/HitSync.lean) checks a connected enemy hit from the authenticated defense window through damage, ordered callbacks, revival completions and the next host branch. `same_revision` proves that replicas starting together and replaying one immutable host log agree on the entire modeled state at the same serial. Delivery can be delayed, repeated, reordered or lost. Progress requires the missing entry to arrive with enough replay capacity.
+
+See [scope and assumptions](Combat.md#one-hit-from-defense-to-the-next-beat) and the [executable scenarios](CombatDemo.lean). The offline proof assumes trusted host observations. The live companion does not yet transmit these receipts or hold every Unreal mutation until commit.
+
 ## Proposed lobby and synchronized controls
 
 Run `lake build` and then `lake env lean --run LobbyDemo.lean` in this folder. The [walkthrough](LobbyDemo.lean) uses synthetic saves, six PCs and seven named controllers. Two players on one guest PC share a character and Party. Try changing the second controller's PC to see the cross-PC grant rejected.

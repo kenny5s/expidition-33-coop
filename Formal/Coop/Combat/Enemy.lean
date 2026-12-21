@@ -83,17 +83,33 @@ def start (a : Arena) (caster enc seq : Nat) (possible : List Actor) : Except Er
   return {arena := a.put caster {v with activeSkill := true}, caster, encounter := enc,
           sequence := seq, possible, atStart := a.members .expedition}
 
-def defend (book : Book) (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
-    (answers : List Verdict) (fuel : Nat) : Except Err (Log × Attack) := do
+def defenseWindowLog (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
+    (answers : List Verdict) : Except Err Log :=
   if t.phase != .awaiting || !t.arena.revivals.isEmpty || t.arena.pendingRevives != 0 ||
-      t.arena.pendingAureole || !t.arena.pendingGradient.isEmpty then throw .wrongPhase
+      t.arena.pendingAureole || !t.arena.pendingGradient.isEmpty then .error .wrongPhase else
   let w := cue.expected
-  let .defense potential affected := w.prompt | throw .unmatchedPrompt
-  if w.encounter != t.encounter || w.sequence != t.sequence || w.beat != t.beat ||
-      potential != t.possible || affected != answers.map Verdict.target || !affected.Nodup then
-    throw .stale
-  let some next := receive s log cue | throw .pending
-  let shared := roles s w.prompt == [.party]
+  match w.prompt with
+  | .defense potential affected =>
+    if w.encounter != t.encounter || w.sequence != t.sequence || w.beat != t.beat ||
+        potential != t.possible || affected != answers.map Verdict.target || !affected.Nodup then
+      .error .stale
+    else match receive s log cue with
+      | some next => .ok next
+      | none => .error .pending
+  | _ => .error .unmatchedPrompt
+
+theorem defense_received {s log t cue answers next}
+    (ok : defenseWindowLog s log t cue answers = .ok next) :
+    receive s log cue = some next := by
+  cases w : cue.expected.prompt <;> cases h : receive s log cue <;>
+    simp only [defenseWindowLog,w,h] at ok <;> split at ok <;> try contradiction
+  all_goals split at ok <;> try contradiction
+  cases ok
+  rfl
+
+private def defenseEvents (book : Book) (s : Room.State) (t : Attack) (cue : Cue)
+    (answers : List Verdict) : Except Err (List Event) := do
+  let shared := roles s cue.expected.prompt == [.party]
   let mut events := []
   for v in answers do
     let u ← t.arena.get v.target
@@ -115,6 +131,26 @@ def defend (book : Book) (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
       let some n := v.baseGain | throw .missingBranch
       events := events ++ [.gain v.target t.caster ⟨g,n⟩ none]
     else if v.baseGain.isSome then throw .stale
+  return events
+
+/-- Compile the authenticated window once. Both ordinary defense and the
+single-hit replay use these same ownership, timing and targeting checks. -/
+def defenseProgram (book : Book) (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
+    (answers : List Verdict) : Except Err (Log × List Event) := do
+  let next ← defenseWindowLog s log t cue answers
+  return (next, ← defenseEvents book s t cue answers)
+
+theorem program_received {book s log t cue answers next events}
+    (ok : defenseProgram book s log t cue answers = .ok (next,events)) :
+    receive s log cue = some next := by
+  cases h : defenseWindowLog s log t cue answers <;>
+    cases g : defenseEvents book s t cue answers <;>
+    simp [defenseProgram,h,g,bind,Except.bind,pure,Except.pure] at ok
+  exact ok.1 ▸ defense_received h
+
+def defend (book : Book) (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
+    (answers : List Verdict) (fuel : Nat) : Except Err (Log × Attack) := do
+  let (next,events) ← defenseProgram book s log t cue answers
   let a ← resolve book fuel t.arena events
   return (next,{t with arena := a, phase := .deciding, beat := t.beat+1,
                        history := answers :: t.history})
@@ -169,7 +205,7 @@ theorem interrupt_stops (t : Attack) (h : t.phase = .deciding) :
 
 theorem stopped_no_hit (book s log t cue vs fuel) (h : t.phase = Phase.stopped) :
     defend book s log t cue vs fuel = .error .wrongPhase := by
-  simp [defend,h,bind,Except.bind]
+  simp [defend,defenseProgram,defenseWindowLog,h,bind,Except.bind]
 
 theorem counter_requires_party {t ready} (h : counter t ready = true) :
     ready = true ∧ t.phase = .deciding ∧ t.arena.pendingRevives = 0 ∧

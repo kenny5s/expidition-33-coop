@@ -43,6 +43,11 @@ compare(shared.replace("2147483648", "2147483649"), 1, "First differing event", 
 compare(shared.replace("50000000 40000000", "50000000 30000000"), 1, "First differing event", shared_file, True)
 test(dest, shared.replace("50000000 40000000", "60000000 40000000"), 2, "wrong shared roll value")
 test(dest, shared.replace("2147483648", "2147483649", 1), 2, "Shared roll did not match")
+for phase in ("dealt", "active", "notify", "finish"):
+    test(dest, shared.replace(f"{phase} 3 2 4 1 0", f"{phase} 3 2 4 1 1", 1), 2, "Shared critical changed after lock")
+test(dest, shared.replace("finish 3 2 4 1 0", "finish 3 2 4 2 0"), 2, "Inconsistent shared damage completion")
+orphan = shared.replace("Beat 0 0 3", "Beat 0 0 9").replace("RollCriticalHit 0 0 3", "RollCriticalHit 0 0 9")
+compare(orphan, 2, "No matching shared roll linked", shared_file, True)
 test(dest, session, 0, "turn.start 2", "--require-battle")
 test(dest, session.replace("battle.stop 0", "battle.ending 0"), 2, "Partial battle coverage", "--require-battle")
 test(dest, session.replace("turn.manager 0", "turn.skip 0", 1), 2, "Partial battle coverage", "--require-battle")

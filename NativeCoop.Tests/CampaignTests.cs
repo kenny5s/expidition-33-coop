@@ -312,7 +312,9 @@ internal static class CampaignTests
             var status = vm.Call(vm.Globals["stepCampaign"], id, menu.Page, order).String;
             if (status != null && status != last)
             {
-                CampaignFiles.Publish(bridge, "campaign-status.txt", System.Text.Encoding.ASCII.GetBytes(status));
+                // Match campaign.lua's "wb" status write. The companion can
+                // read concurrently and its handle doesn't permit a rename.
+                File.WriteAllText(Path.Combine(bridge, "campaign-status.txt"), status, System.Text.Encoding.ASCII);
                 last = status;
             }
         }

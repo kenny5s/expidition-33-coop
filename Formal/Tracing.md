@@ -107,7 +107,9 @@ lake env lean --run CheckTrace.lean --compare 'C:\path\to\host.e33trace' 'C:\pat
 
 The threshold and result records for a replacement append `shared` and the exact unsigned 32-bit output. The checker reconstructs the percentage from the output, checks the recorded comparison and pairs the game result with the same local damage object. It compares the exact output and displayed threshold across games. Two different draws can round to the same displayed percentage. The shared word still has to agree.
 
-The strict option requires a confirmed pair in each complete recording. Zero shared pairs is inconclusive, even if the ordinary comparison passed. A forced or preset result, unresolved actor or absent turn can bypass the hook. A passing pair does not demonstrate that every roll was intercepted. For script verification run `python -I -X utf8 CheckRollSites.py ../.local/atlas` against the pinned local exports.
+[TraceHit](Coop/Combat/TraceHit.lean) joins the getter and lock markers to the damage callbacks using the same recording's damage object ID. A changed critical flag after the lock or inconsistent reason at notification and completion fails the check. The strict option requires at least one shared roll linked to a complete raw and committed hit in each recording. A canceled or orphaned draw alone is inconclusive. A forced or preset result, unresolved actor or absent turn can bypass the hook.
+
+A passing comparison covers the observed callback data. Actor IDs are process-local and the trace lacks the HP, shield and native damage inputs needed for a full [host receipt](Combat.md#one-hit-from-defense-to-the-next-beat). For script verification run `python -I -X utf8 CheckRollSites.py ../.local/atlas` against the pinned local exports.
 
 ## What Lean checks
 

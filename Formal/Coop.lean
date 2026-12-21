@@ -12,3 +12,4 @@ import Coop.Combat.Operands
 import Coop.Combat.SkillPaths
 import Coop.Combat.Listeners
 import Coop.Combat.Live
+import Coop.Combat.HitSync

@@ -20,6 +20,24 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 
 [Encode.py](Encode.py) reads the SQLite database in read-only mode. It converts statement offsets to checked local indices and writes data to `Formal/.lake/Combat.json` and `Formal/.lake/Flow.json`. The coverage CSV and JSON contain local game information and spoilers. Keep them out of Git and release packages. The Lean reader parses them as data. No asset text becomes Lean source. Indices apply only to that export.
 
+## One hit from defense to the next beat
+
+[HitSync](Coop/Combat/HitSync.lean) models one connected enemy skill hit per defense window. The sequence can have several potential victims. One player can defend the party, or the intended character's controller can respond. A protector can take the hit without taking ownership of the prompt.
+
+| Stage | What Lean checks |
+|---|---|
+| Window | `defenseProgram` uses the same controller grants, session, checkpoint, revision, serial, beat, target list and input rules as ordinary defense. `synchronized_before_commit` requires the host, readiness from every client, a closed window and no pending prompt callbacks. |
+| Critical and damage | The shared word must match the seed, stable event identity and per-key count. The routed recipient supplies the target identity. The projected critical chance is evaluated before the result can affect damage. The recorded flag, amount and shield cost must agree with the projection. |
+| Impact and effects | The engine projection records the HP and shield transition before child effects. The resolver must produce exactly one such impact and the reported final HP, shields, AP and life states for every actor. `execution` gives the unique ordered event derivation. |
+| Revival and continuation | `revival_after_children` places each reported completion after the previous root events and all their descendants. The serial and actor must match the head of the queue at that instant. Pending revivals or delayed effects prevent publication. A new beat requires an explicit proceed decision, ongoing combat and a living caster. |
+| Delivery | `delivered_prefix` and `same_revision` cover arbitrary delivery schedules from one starting state and a single trusted log. At equal serials, the complete modeled states agree, including hidden callback state, roll histories and loadouts. Failed deliveries preserve the current state. `retry_succeeds` requires redelivery of a valid entry with sufficient resolver steps. |
+
+The trusted inputs include a shared starting arena, rule book, stable actor mapping, action identity, loadouts and callback order. The host supplies the native defense verdict, base values for the selected damage branch, stacking policy where needed, observations required by the resolver, queue completions and continuation decision. The model recomputes supported modifiers with `projectValues`. It does not derive the game's base damage or native critical multiplier.
+
+This first path requires the shared draw hook, an integral projected percentage, nonnegative net chance adjustments, positive damage, no Break contribution, and both raw and committed callbacks. Stateful raw modifiers unsupported by `projectValues`, additional impacts such as a Death Bomb, pending active-caster death, and unresolved continuations hold the transaction. Parallel victims, successful evasions and forced criticals need other paths. The model assumes one host entry per serial, complete reports and correct actor bindings. It cannot detect a hidden engine change omitted from all observations.
+
+Run `Verify.ps1 -ProofsOnly` for the proofs and synthetic two-hit scenario. The ordinary verification run also generates a [Lua trace fixture](../NativeCoop.Tests/TraceTests.cs) with the shipping draw and trace code, then checks it against a synthetic host receipt using `observedStep`. The [trace checker](Tracing.md#verify-shared-critical-rolls) provides the observed subset. HP, shields, actor bindings, native inputs and the host branch in this fixture are test data. The verification run never writes the replayed state into the game.
+
 ## Coverage on Steam build 23765773
 
 | Source | Evidence in Lean | Executable scope |

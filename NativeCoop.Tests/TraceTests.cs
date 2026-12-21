@@ -8,6 +8,7 @@ internal static class TraceTests
         var dir = AppContext.BaseDirectory;
         vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
         vm.Globals["tracer"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "combat_trace.lua")));
+        vm.Globals["traceRolls"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "rolls.lua")));
         string Run(string script)
         {
             try { return vm.DoString(script).String; }
@@ -204,12 +205,31 @@ internal static class TraceTests
             sharedTrace=file(8)
             assert(sharedTrace:find("50000000 40000000 0 shared 2147483648"),sharedTrace)
             assert(sharedTrace:find("RollCriticalHit 0 0 3 0 0 0 0 shared 2147483648"),sharedTrace)
+            -- CombatDemo supplies the missing host facts for this synthetic hit.
+            -- Use the shipping event serializer and draw, with mock Unreal callbacks.
+            local stream=traceRolls.new(33)
+            local key=traceRolls.event("Map.1",7,4,"Cast","Boss","A",1,"crit")
+            local roll,word=traceRolls.next(stream,key)
+            assert(tracer.bindCritical(function() return word end,function() return word end))
+            event("StartBattle",manager)
+            event("OnTurnStart",actor)
+            event("StartCharacterTurn",manager)
+            a.CriticalRoll=roll
+            event("GetCriticalRollToBeat",a,65)
+            a.IsCriticalHit=roll<=65
+            event("RollCriticalHit",a)
+            event("ProcessDealtRawDamages",stats,a)
+            closeHit(a,false)
+            event("StopBattleSystems",manager)
+            hitTrace=file(9)
+            assert(hitTrace:find("end 18 ok"),hitTrace)
             return good
             """);
         if (sessionFile != null)
         {
             File.WriteAllText(sessionFile, vm.Globals.Get("automatic").String);
             File.WriteAllText(Path.ChangeExtension(sessionFile,"shared.e33trace"),vm.Globals.Get("sharedTrace").String);
+            File.WriteAllText(Path.ChangeExtension(sessionFile,"hit.e33trace"),vm.Globals.Get("hitTrace").String);
         }
         return manual;
     }
