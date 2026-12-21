@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$View,
     [string]$Recording,
     [switch]$ShowEvents,
+    [switch]$RequireQueuedRevival,
     [string]$LeanBin
 )
 $ErrorActionPreference = 'Stop'
@@ -43,6 +44,7 @@ try {
     Write-Output "Checking $($file.Name)"
     $flags = @()
     if ($ShowEvents) { $flags += '--verbose' }
+    if ($RequireQueuedRevival) { $flags += '--require-queued-revival' }
     & lake env lean -DwarningAsError=true --run CheckTrace.lean $file.FullName @flags
     $result = $LASTEXITCODE
 } finally {

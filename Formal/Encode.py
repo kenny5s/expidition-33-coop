@@ -2364,6 +2364,9 @@ def check_engine_order(raw):
     check_life_actions(raw, actors, sites)
     sites(stats["ReceiveDamageFromObject"], {
         10506: "Greater_DoubleDouble", 12294: "Cancel", 12452: "TriggerABPHitAnimation",
+        8174: "TryRollEnemyDodgeFromStats", 8488: "Cancel",
+        13876: "TryParryHitFromCharacter", 14593: "OnParrySuccess", 14290: "Cancel",
+        14650: "TryDodgeHitFromCharacter", 14883: "OnDodgeSuccess", 14977: "Cancel",
         10828: "ProcessDealtRawDamages", 10895: "ProcessReceivedRawDamages",
         10954: "ApplyActiveModifiers", 10990: "InitFinalDamages", 11026: "ProcessFinalDamages",
         15814: "GetIgnoreShields", 15899: "TryConsumeShieldPoints", 16167: "SetAbsorbedByShield",
@@ -2371,6 +2374,22 @@ def check_engine_order(raw):
         16578: "AddBreakBarDamage", 16928: "OnCharacterReceivedDamage", 17447: "OnDamageReceivedPublic",
         17386: "CallMulticastDelegate", 17362: "CheckForDeath", 17253: "ProcessRemovedBuffs", 17311: "ProcessRemovedBuffs"})
     damage = stats["ReceiveDamageFromObject"]["operands"]
+    # The enemy roll also emits code 1. A miss code alone cannot identify
+    # a player dodge. Check the output flags on each player defense exit.
+    for pc, code in [("8488", 1), ("14290", 2), ("14977", 1)]:
+        if (damage[pc][:2] != ["context", ["local", "local_BattleDamages"]]
+                or damage[pc][2][:2] != ["call", "Cancel"] or damage[pc][2][2][0] != ["int", code]):
+            raise ValueError("Review defense cancellation at " + pc)
+    for call, guard, zero, hit, dodge, parry, parried in [
+        ("13876", "13908", "14337", "14364", "14375", "14386", True),
+        ("14650", "14691", "15023", "15050", "15061", "15072", False),
+    ]:
+        if (damage[guard] != ["guard", damage[call][2][1]]
+                or damage[zero] != ["assign", ["out", "DamageDealt"], ["decimal", "0.0"]]
+                or damage[hit] != ["assign", ["out", "HasHit"], ["bool", False]]
+                or damage[dodge] != ["assign", ["out", "DodgeSuccess"], ["bool", not parried]]
+                or damage[parry] != ["assign", ["out", "ParrySuccess"], ["bool", parried]]):
+            raise ValueError("Review defense output for " + call)
     if (damage["10506"][2] != ["call", "Greater_DoubleDouble", [["field", "CurrentHP"], ["decimal", "0.0"]]]
             or damage["10544"] != ["guard", damage["10506"][1]]
             or damage["12294"][:2] != ["context", ["local", "local_BattleDamages"]]

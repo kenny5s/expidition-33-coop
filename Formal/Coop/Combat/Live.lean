@@ -122,6 +122,29 @@ theorem exactly_two_modifier_returns (n : Nat) :
   · rintro rfl
     decide
 
+/-- A narrow, per-actor observation. Keep the request return, the public
+death return and complete Cancel(0) exits separate from the later internal
+return. These callbacks do not identify which passive initiated revival. -/
+structure RevivalWindow where
+  request : Nat
+  death : Nat := 0
+  firstExit : Nat := 0
+  lastExit : Nat := 0
+  exits : Nat := 0
+  deriving Repr, Inhabited
+
+def RevivalWindow.matches (w : RevivalWindow) (completion : Nat) : Bool :=
+  decide (0 < w.request ∧ w.request < w.death ∧ w.death < w.firstExit ∧
+    w.firstExit ≤ w.lastExit ∧ w.lastExit < completion ∧ 0 < w.exits)
+
+theorem queued_sample_order (w : RevivalWindow) (completion : Nat)
+    (ok : w.matches completion = true) :
+    w.request < w.death ∧ w.death < w.firstExit ∧ w.lastExit < completion ∧
+    w.request < completion ∧ 0 < w.exits := by
+  unfold RevivalWindow.matches at ok
+  have := of_decide_eq_true ok
+  omega
+
 structure Audit where
   pending : Std.HashMap Nat Segment := {}
   closed : Std.HashSet Nat := {}
@@ -132,21 +155,49 @@ structure Audit where
   committed : Nat := 0
   shield : Nat := 0
   skipped : Nat := 0
-  cancelZeroExits : Nat := 0
   reviveRequests : Nat := 0
   internalReturns : Nat := 0
+  windows : Std.HashMap Nat RevivalWindow := {}
+  queued : Array (Nat × RevivalWindow × Nat) := #[]
+  earlyReasons : Std.HashMap Nat Nat := {}
   callbacks : Nat := 0
   modifiers : Nat := 0
   deriving Inhabited
+
+def observeLife (a : Audit) (r : Row) : Audit := Id.run do
+  let k := r.target
+  if r.tag == "Resurrect" then
+    -- Overlapping requests have no correlation ID. Suppress this sample.
+    let start := if a.windows.contains k then 0 else r.seq
+    return {a with
+      reviveRequests := a.reviveRequests+1,
+      windows := a.windows.insert k {request := start}}
+  let a := if r.tag == "ResurrectInternal" then {a with internalReturns := a.internalReturns+1} else a
+  let some w := a.windows[k]? | return a
+  if r.tag == "OnDeathPublic" then
+    if w.death != 0 then return {a with windows := a.windows.erase k}
+    return {a with windows := a.windows.insert k {w with death := r.seq}}
+  if r.tag == "ResurrectInternal" then
+    let samples := if w.matches r.seq then a.queued.push (k,w,r.seq) else a.queued
+    return {a with windows := a.windows.erase k, queued := samples}
+  return a
+
+def observeExit (a : Audit) (s : Segment) (r : Row) : Audit := Id.run do
+  let some code := s.cancelReason | return a
+  let counts := a.earlyReasons.insert code (a.earlyReasons.getD code 0 + 1)
+  let next := {a with earlyReasons := counts}
+  let some w := a.windows[r.target]? | return next
+  if code != 0 || w.death == 0 || s.first ≤ w.death then return next
+  let w := {w with
+    exits := w.exits+1, firstExit := if w.exits == 0 then r.seq else w.firstExit, lastExit := r.seq}
+  return {next with windows := a.windows.insert r.target w}
 
 def observe (a : Audit) (r : Row) : Except String Audit := do
   if r.seq != a.count+1 || r.tick < a.tick then throw "gap, duplicate or decreasing tick"
   let next := {a with count := r.seq, tick := r.tick}
   if notes.contains r.tag then
     if r.key != 0 || r.target == 0 || r.slot != 0 then throw "invalid actor observation"
-    return {next with
-      reviveRequests := a.reviveRequests + (if r.tag == "Resurrect" then 1 else 0),
-      internalReturns := a.internalReturns + (if r.tag == "ResurrectInternal" then 1 else 0)}
+    return observeLife next r
   if r.key == 0 || (passive r.tag != (r.slot > 0)) then throw "bad damage or passive identity"
   if a.closed.contains r.key then throw "damage ID reused after return"
   let s := a.pending.getD r.key {source := r.source, target := r.target, first := r.seq}
@@ -161,9 +212,7 @@ def observe (a : Audit) (r : Row) : Except String Audit := do
   -- Even a matching cancellation code does not reveal the guard value.
   -- Keep these exits out of the positive damage-path count.
   if !s.rawSeen && !s.committed then
-    return {done with
-      skipped := a.skipped+1,
-      cancelZeroExits := a.cancelZeroExits + (if s.cancelReason == some 0 then 1 else 0)}
+    return observeExit {done with skipped := a.skipped+1} s r
   if !agrees s then
     throw s!"from #{s.first} expected {expected s}, observed {s.phases}"
   return {done with

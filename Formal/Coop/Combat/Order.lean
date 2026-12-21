@@ -197,6 +197,30 @@ def path (script : Flow.Script) (start : Nat) (answers : List (Nat × Bool))
   let trace ← (Flow.walk script 256 {index} answers {}).toOption
   return trace.pcs.reverse.filter sites.contains
 
+/-- Begin at TryParryHitFromCharacter. After a failed parry the dodge
+branch below assumes TryDodgeHitFromCharacter succeeded. The team gate
+controls the public callback in either case. -/
+def defenseReturns (f : Flow.Script) (parried feedback team : Bool) :=
+  let guards := if parried then [(13908,true),(14037,feedback),(14497,team)]
+                else [(13908,false),(14691,true),(14787,team)]
+  path f 13876 guards ([13876,14650,14593,14883,14290,14977,17539] ++ milestones)
+
+def defensePaths (f : Flow.Script) : Bool :=
+  [true,false].all fun team =>
+    defenseReturns f false false team ==
+        some ([13876,14650] ++ (if team then [14883] else []) ++ [14977,17539]) &&
+    [true,false].all fun feedback =>
+      defenseReturns f true feedback team ==
+        some ([13876] ++ (if team then [14593] else []) ++ [14290,17539])
+
+theorem defense_callback_before_cancel (f : Flow.Script) (ok : defensePaths f = true)
+    (feedback : Bool) :
+    defenseReturns f true feedback true = some [13876,14593,14290,17539] ∧
+    defenseReturns f false false true = some [13876,14650,14883,14977,17539] := by
+  simp only [defensePaths,List.all_eq_true,Bool.and_eq_true] at ok
+  have both := ok true (by simp)
+  exact ⟨eq_of_beq (both.2 feedback (by cases feedback <;> simp)), eq_of_beq both.1⟩
+
 def guardPaths (f : Flow.Script) : Bool :=
   [false,true].all fun a => [false,true].all fun b =>
     [false,true].all fun c => [false,true].all fun d =>

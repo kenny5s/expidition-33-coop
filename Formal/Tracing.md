@@ -20,6 +20,14 @@ Use the Steam overlay from this checkout on build **23765773**. F6 works in sing
    pwsh -NoProfile -File .\Formal\VerifyTrace.ps1 -View $View
    ```
 
+For a targeted revival test, equip an automatic revival passive. Start recording before an enemy combo, let the equipped character fall early enough for a later strike to target the same character, then wait until they get back up. Finish the capture at a quiet turn. Run the stricter check from the repository root.
+
+```powershell
+pwsh -NoProfile -File .\Formal\VerifyTrace.ps1 -View $View -RequireQueuedRevival
+```
+
+This option requires one actor to have a `Resurrect` return, a public death return, at least one completed `Cancel(0)` exit and then a `ResurrectInternal` return in that order. The checker tracks actors separately and excludes overlapping requests from the match. It returns exit 2 if the recording lacks this pattern, including earlier builds without the hooks. Immediate revival or a combo that ends on the lethal strike can be valid gameplay and still produce an inconclusive result for this test.
+
 The private recordings are under `Play\Sandfall\Binaries\Win64\ue4ss\Mods\NativeCoop\combat-*.e33trace`. Keep them out of releases. Close the game normally before unmounting. Remove `combat-hooks.txt` with the game closed to disable passive probes on the next run. No hooks are requested before F6. Once bound, callbacks remain dormant between recordings until game exit.
 
 ## Read the result
@@ -43,6 +51,7 @@ Sequence is the order of callback **returns**. Tick is a coarse polling counter,
 * The raw phase returns in the order `dealt → received → active → active → init → final`. The first `active` is a direct call in `ReceiveDamageFromObject`. The second comes from inside `InitFinalDamages`. The checker requires exactly two in this position. Modifier calls outside the raw phase do not count toward that pair.
 * The committed path observes optional shield absorption, listener notification, target clamp, public damage and the death check. A returned damage object closes its own path.
 * At the positive HP guard in `ReceiveDamageFromObject`, an actor with zero or negative HP takes a short path through `Cancel(0)` and a hit animation request. It reports zero damage and false hit, dodge and parry flags. [DamageOrder](Coop/Combat/Order.lean) checks the entire branch against the script. The live checker reports matching cancellation codes separately. The hook alone cannot establish the actual HP at the guard.
+* The successful player parry and dodge branches cancel with codes 2 and 1 respectively. The script can skip the public defense callback depending on the team. When it runs, Lean checks that it precedes cancellation. An enemy's dodge roll also uses code 1. Treat the code alone as insufficient evidence of a player's dodge.
 * `Resurrect` can enqueue a revival or call `ResurrectInternal` immediately. In the immediate case the internal call returns first. In the queued case completion can arrive later. An internal revival can call the actor's `OnResurrected` directly without going through `OnResurrectedPublic`. Counts are shown only for hooks present in the file. Earlier captures have no internal revival or cancellation probes.
 * `D.` and `R.` identify outgoing and incoming passive returns. The optional manifest covers 244 raw methods in 238 classes. Only loaded functions can bind. The checker enforces phase boundaries and uses [Listeners.step](Coop/Combat/Listeners.lean) to check necessary preceding modifier calls for Feint, Soul Eater and the no-AP attack damage weapon effect. A preceding modifier alone cannot establish its author or numeric amount.
 * HP, AP, buffs, shields, death, resurrection and defense callbacks without an unambiguous parent damage ID are chronological context. Their adjacency does not prove causality. The tracer does not infer the order of two callbacks within a phase, a native result, or full gameplay equivalence.
@@ -60,3 +69,16 @@ A second session captured three successive groups of three targets. Its first re
 The next recording contained 2,498 events. All 78 completed paths matched, including 18 shield absorptions. Of 18 other returns, 15 followed a successful parry or dodge on the same target in the same polling interval. Those 15 remain outside the verified damage count because the defense callbacks lack a parent damage ID.
 
 The third recording added 1,190 events, 48 completed paths, seven shield absorptions and seven other returns. Across the three recordings Lean matched 137 completed paths. The 26 other returns remain unverified. The public death hook fired nine times and the public revival hook never fired. A missing public revival callback is insufficient evidence that an actor stayed dead.
+
+## Targeted automatic revival test
+
+The updated tracer captured 328 events in one fight. All 11 completed damage paths matched. All 14 other returns carried cancellation codes. Three parry callbacks were each followed by `Cancel(2)` and the return for that damage object. The other 11 exits occurred in a single queued revival pattern on one actor.
+
+| Event numbers | Observed callback returns |
+|---|---|
+| 262–265 | Revival request, public death, death check and the lethal damage return |
+| 266–287 | Eleven pairs of `Cancel(0)` and damage return for successive damage objects targeting that actor |
+| 288 | Internal revival returned. No public revival return was recorded. |
+| 290–328 | Two more damage objects completed against the revived actor. The second included another public death. |
+
+The player confirmed the automatic passive activation. The recording establishes callback order for this encounter. It cannot identify the initiating passive or prove that all enemy sequences defer revival to the same point. For synchronization, preserve the pending request and wait for the host's completion event before treating the character as alive.
