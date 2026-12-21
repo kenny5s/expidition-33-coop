@@ -19,7 +19,7 @@ def add(keys, trigger, op, amount, scope="owner", limit="always", *, draw=None):
     for key in keys.split():
         if key in RULES:
             raise ValueError("Duplicate rule " + key)
-        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None, draw=draw, hitRule=None, intercept=None, reaction=None)
+        RULES[key] = dict(trigger=trigger, scope=scope, op=op, amount=amount, limit=limit, modifiers=[], perk=None, talent=None, technique=None, draw=draw, hitRule=None, intercept=None, reaction=None, skillRule=None)
 
 
 add("AutoDeath", "battle", "suicide", 1)
@@ -1620,6 +1620,19 @@ HIT_PARENTS = {
     "BP_LU_Perfection_HealMediumOnRankDown": "Perfection_HealLowOnRankDown",
 }
 HIT_SETTINGS = {
+    "AlmightyConsumeBurn_DamageMultiplierPerBurn": "0.02",
+    "AlmightyDoubleBurn_DamageIncreasePerAlmighty": "0.5",
+    "DMG+OnAlternatingPhysicalLight_DamageMultiplier": "0.5",
+    "Stains_DamageBonusDarkStains_Damagebonus": "3",
+    "GradientOvercharge_DamageMultiplier": "3",
+    "SelfBurnButDmg+_BurnSelfDamageMultiplier": "0.05",
+    "SelfBurnButDmg+_DamageIncreasePerBurnStack": "0.1",
+    "SelfBurnButDmg+_Duration": "3",
+    "ShotApplyAttackConsumeForetell_DamageMultiplierPerFortell": "0.5",
+    "Stains_ConsumeFourDarkStainsDMG+OnSkills_DamageMultiplier": "4",
+    "Stains_ElementalCyclingDMG+_DamageIncreasePerDifferentElementalDamage": "0.2",
+    "Stains_GenerateDarkStainRandom_DamageIncreasePerDarkStain": "0.5",
+    "Stains_ThunderSkillConsumeBurn_DamagePerBurnConsume": "0.02",
     "CleasDeath_DamageIncrease": "0.25",
     "EmpoweredHealer_DamageMultiplier": "1.5",
     "ReviveWithRegen_RegenDuration": "2",
@@ -1883,6 +1896,30 @@ def action_evidence(raw, skills):
     return bonuses, observed
 
 
+SKILL_RULES = {
+    "AlmightyConsumeBurn": "maskBurn",
+    "AlmightyDoubleBurn": "almightyFire",
+    "AttackPropagatesBurn": "spreadBurn",
+    "BaseAttackToDarkStain": "toDark",
+    "DMG+OnAlternatingPhysicalLight": "alternate",
+    "DamageBonusDarkStains": "darkBonus",
+    "GradientOvercharge": "overcharge",
+    "InflictMarkIfSkillLess4Ap": "cheapMark",
+    "PhysicalFighter": "physical",
+    "SelfBurnButDmg+": "selfFire",
+    "ShotApplyAttackConsumeForetell": "fateShot",
+    "Stains_AdditionalFire": "extraFire",
+    "Stains_ConsumeFourDarkStainsDMG+OnSkills": "darkCast",
+    "Stains_ElementalCyclingDMG+": "cycling",
+    "Stains_GenerateDarkStainRandom": "drawDark",
+    "Stains_GenerateLightOrDarkStainRandom": "drawEither",
+    "Stains_GenerateLightStainRandom": "drawLight",
+    "ThunderSkillConsumeBurn": "thunderBurn"
+}
+for key, kind in SKILL_RULES.items():
+    add(key, "other", "skillRule", 0)
+    RULES[key]["skillRule"] = kind
+
 LIFE_RULES = {
     "CleasDeath": "clea",
     "EmpoweredHealer": "healer",
@@ -1986,26 +2023,16 @@ def require_trace(keys, note):
 
 
 require_trace("""
-    AlmightyConsumeBurn DamageBonusDarkStains GradientOvercharge ShotApplyAttackConsumeForetell
-    Stains_ConsumeFourDarkStainsDMG+OnSkills ThunderSkillConsumeBurn
-""", "Record the pre-hit resources, amount consumed, beneficiary, damage multiplier and next-hit state.")
-require_trace("""
-    AlmightyDoubleBurn CriticalHavoc DMG+OnAlternatingPhysicalLight DMG+WhenNoDMGTaken Feint
-    Stains_ElementalCyclingDMG+
+    CriticalHavoc DMG+WhenNoDMGTaken Feint
 """, "Trace hit ordinals, bonus activation, reset event and scope across a missed or repeated hit.")
 require_trace("""
-    AttackPropagatesBurn Foretell_ApplyForetellPerChargeOnTwilightSwitch
-    Foretell_DealAOEDamagePerChargeOnTwilightSwitch Foretell_PropagateForetellOnApplication
-    Foretell_PropagationOnApplication Foretell_PropagationOnKill FreeAimDoubleShot
-    TriggerLightningOnCrit
+    Foretell_ApplyForetellPerChargeOnTwilightSwitch Foretell_DealAOEDamagePerChargeOnTwilightSwitch
+    Foretell_PropagateForetellOnApplication Foretell_PropagationOnApplication
+    Foretell_PropagationOnKill FreeAimDoubleShot TriggerLightningOnCrit
 """, "Capture the source, eligible recipients, actual draws, child events and their order.")
 require_trace("""
     BeneficialContamination CharybdeToScylla GainAPOnApplyBuffsDebuffs PowerfulOnGivingAP firstHitApplyMark
 """, "Trace status application, attempted replacement, charges, removal and passive attribution.")
-require_trace("""
-    BaseAttackToDarkStain Stains_AdditionalFire Stains_GenerateDarkStainRandom
-    Stains_GenerateLightOrDarkStainRandom Stains_GenerateLightStainRandom
-""", "Record the stain queue, gain reason, draw, overflow and per-turn gate.")
 require_trace("""
     BigEnergyTint BigHealingTint GreatHealingTint SOSHealingTint
 """, "Capture item use, inventory debit, affected allies and recovery eligibility.")
@@ -2027,7 +2054,7 @@ require_trace("""
     Foretell_DrawFoolOnForetellStacks Foretell_FoolEverySecondTurn Foretell_TryConsumeForDMG+
 """, "Trace the deck, current phase, charge totals, available cards and actual draw.")
 require_trace("""
-    InflictMarkIfSkillLess4Ap OverPowered PhysicalFighter
+    OverPowered
 """, "Capture the action reason, raw values, effective cost, stacking order and final clamp.")
 require_trace("""
     PerfectHeal PerfectReward
@@ -2036,9 +2063,6 @@ require_trace("""
     PerfectionOnDamage Perfection_Perfection+butDMG+ Perfection_PerfectionBaseOnCurrentHP
     Perfection_PerfectionBonusDamageShare Perfection_PerfectionLostOnHeal
 """, "Capture Perfection before and after each change, recipients, rank limits and other listeners.")
-require_trace("""
-    SelfBurnButDmg+
-""", "Trace self-inflicted Burn, stack attribution, duration and damage conversion.")
 require_trace("""
     Debug_Lune Debug_Maelle Debug_Monoco Debug_Sciel Debug_Verso
 """, "Editor-only row. Verify an actual combat use before enabling it.")
@@ -2612,8 +2636,10 @@ def encode(db, raw):
                               markers=markers, points=points, beats=beats))
     review = runpy.run_path(str(Path(__file__).with_name("PassivePaths.py")))["review"]
     owners = {p["id"]: p["asset"].rsplit("/", 1)[-1] for p in passive_rows}
-    checks = review(packages(raw, "passives"), owners, TRACE_REQUESTS.keys() | HIT_RULES.keys() | BUFF_RULES.keys() | LIFE_RULES.keys(),
-                    set(HIT_RULES))
+    passive_assets = dict(packages(raw, "passives"))
+    runpy.run_path(str(Path(__file__).with_name("SkillEvidence.py")))["review"](passive_assets, owners, SKILL_RULES)
+    batch = TRACE_REQUESTS.keys() | HIT_RULES.keys() | BUFF_RULES.keys() | LIFE_RULES.keys() | SKILL_RULES.keys()
+    checks = review(passive_assets.items(), owners, batch, set(HIT_RULES))
     return dict(build=str(build), passiveReview=checks, handlers=functions, skills=skills, passives=passives, pictos=pictos,
                 weapons=weapons, moves=moves, enemies=enemies, clips=clips, sequences=sequences,
                 settings=[dict(family=r["group"], key=r["setting"], decimal=str(r["value"])) for r in settings])
@@ -2658,6 +2684,8 @@ def export_flow(raw, db, output):
 def model(rule):
     if not rule:
         return "needs host"
+    if rule["op"] == "skillRule":
+        return "skill listener"
     if rule["op"] == "lifeRule":
         return "life event"
     if rule["op"] == "buffRule":
@@ -2742,8 +2770,8 @@ if __name__ == "__main__":
     mods = sum(r["op"] == "modifier" for r in RULES.values())
     ranks = sum(r["op"] == "rankRule" for r in RULES.values())
     life = len(LIFE_RULES) + len(REVIVE_VARIANTS)
-    callbacks = len(RULES) - mods - ranks - len(FATE) - len(TECHNIQUES) - 2 - len(HIT_RULES) - len(BUFF_RULES) - life
-    print(f"Exported build {data['build']}: {callbacks} callback, {life} life event, "
+    callbacks = len(RULES) - mods - ranks - len(FATE) - len(TECHNIQUES) - 2 - len(HIT_RULES) - len(BUFF_RULES) - life - len(SKILL_RULES)
+    print(f"Exported build {data['build']}: {callbacks} callback, {life} life event, {len(SKILL_RULES)} skill listener, "
           f"{len(BUFF_RULES)} status interceptor, {len(HIT_RULES)} ordered hit, {mods} modifier, "
           f"{ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance, 2 wheel "
           f"and {len(SKILLS)} skill programs")

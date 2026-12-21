@@ -72,7 +72,7 @@ inductive Signal
   | hitBurning | hitFrozen | hitSkillStunned | brokeShield | healingSkill | gradientCast
   | drawJustice | drawDeath | drawChariot | drawEmpress
   | leftVirtuose | lowLiving
-  | healPre | resetWheel | rankS | belowThirty | atMostThirty | energyTint | buffGiven
+  | skillStains | skillSpend | healPre | resetWheel | rankS | belowThirty | atMostThirty | energyTint | buffGiven
   | rankUp | rankDown | maskChange | stanceChange | lethal | other
   deriving Repr, DecidableEq, FromJson
 
@@ -103,9 +103,37 @@ structure FrameSeries where
   count : Nat := 0
   deriving Repr, DecidableEq
 
+/-- Mid-action listener state. Cast snapshots, turn state and battle-wide
+counters have separate lifetimes. -/
+structure SkillMemory where
+  /-- none means no qualifying hit yet. Zero is a completed first hit. -/
+  thunderSpent : Option Nat := none
+  maskSpent : Option Nat := none
+  maskArmed : Bool := false
+  maskCount : Nat := 0
+  canSpread : Bool := false
+  convertedBase : Bool := false
+  alternateNext : Option Nat := none
+  alternateNow : Option Nat := none
+  overcharged : Bool := false
+  canSun : Bool := true
+  baseFate : Option Nat := none
+  darkSnapshot : Option Nat := none
+  elementsUsed : List Nat := []
+  firstElement : Bool := true
+  updateBonus : Bool := false
+  cycleBonus : Nat := 0
+  drewDark : Bool := false
+  deriving Repr, DecidableEq
+
+def SkillMemory.finish (s : SkillMemory) : SkillMemory :=
+  {s with thunderSpent := none,maskSpent := none,maskArmed := false,
+          convertedBase := false,darkSnapshot := none}
+
 /-- Some listeners count frames within an action, others count every shot.
 Their resets are bound to different events. -/
 structure RawHistory where
+  skills : SkillMemory := {}
   nextNonCrit : Bool := false
   openedOut : Bool := false
   openedIn : Bool := false
@@ -128,7 +156,7 @@ def RawHistory.record (h : RawHistory) : Signal → RawHistory
   | _ => h
 
 def RawHistory.finish (h : RawHistory) : RawHistory :=
-  {h with parries := 0, skillSeries := {}, baseSeries := {}, mixedSeries := {}}
+  {h with skills := h.skills.finish, parries := 0, skillSeries := {}, baseSeries := {}, mixedSeries := {}}
 
 /-- Per wearer, sampled between hits. A prior turn must actually exist before
 a clean-turn recovery can fire. Restore this state on mid-fight joins. -/
@@ -209,6 +237,8 @@ def Fighter.valid (u : Fighter) : Bool := decide (
   0 < u.maxHP ∧ u.hp ≤ u.maxHP ∧ u.ap ≤ u.maxAP ∧
   (u.life = .ready ↔ 0 < u.hp) ∧ (u.life = .queued → u.activeSkill = true) ∧
   u.style.history.boosted ≤ 5 ∧ u.style.history.ordinary * u.style.history.boosted = 0 ∧
+  u.raw.skills.elementsUsed.Nodup ∧ u.raw.skills.darkSnapshot.all (· ≤ 4) ∧
+  u.raw.skills.maskSpent.all (· ≤ 100) ∧ u.raw.skills.thunderSpent.all (· ≤ 100) ∧
   u.style.stains.length ≤ 4 ∧ u.style.charges ≤ u.style.chargeCap.getD 0 ∧
   u.style.wheel.all (fun w => u.style.mask == some w.mask) = true ∧
   u.style.cycle.all Cycle.valid = true ∧ u.style.meter.all Meter.valid = true ∧
@@ -282,6 +312,12 @@ structure Hit where
   establish this. Raw observations refer to the routed recipient. -/
   enteredRaw : Option Bool := none
   baseElement : Option Nat := none
+  /-- The input and final elements can differ after conversion. -/
+  inputElement : Option Nat := none
+  finalElement : Option Nat := none
+  /-- TryRemoveBuffStacks output on each listener's first qualifying hit. -/
+  thunderRemoved : Option Nat := none
+  maskRemoved : Option Nat := none
   lightRoll : Option Bool := none
   /-- Activation result for the three distinct native Burn objects.
   Zero turns means the attempt failed. The light scripts do not set a duration. -/

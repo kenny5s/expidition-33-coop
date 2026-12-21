@@ -32,7 +32,18 @@ inductive Reward
   | plain | harvest | absorb | delay | burn | pool
   deriving Repr, DecidableEq
 
+structure SkillStart where
+  maskComponentSizes : Option (List Nat) := none
+  kindAndCost : Option (Nat × Nat) := none
+  deriving Repr, DecidableEq
+
 inductive Event
+  | preVisit (actor passive : Nat) (facts : SkillStart)
+  | resumeGradient (serial actor elapsedMs : Nat)
+  | selfFire (actor percent turns : Nat)
+  | spreadFire (src target stacks : Nat)
+  | skillBatch (actor : Actor) (made : List Stain)
+  | passiveConsume (actor : Actor) (stains : List Stain)
   | resumeStatus (serial actor elapsedMs : Nat)
   | limitHP (actor cap : Nat) (replaceBase : Bool)
   | recover (src dst hundredths : Nat)
@@ -111,6 +122,12 @@ theorem revival_order_preserved (queue : List Revival) (r : Revival)
   split <;> rfl
 
 structure Arena where
+  pendingGradient : List (Nat × Actor) := []
+  nextGradient : Nat := 0
+  /-- Owner, listener, native RandomBool, resulting stain (if generated). -/
+  stainRolls : List (Actor × Nat × Bool × Option Stain) := []
+  darkSlots : List (Actor × Nat × Nat) := []
+  spreadReports : List (Actor × Actor × Option Actor × Bool) := []
   delayed : List DelayedStatus := []
   nextStatus : Nat := 0
   /-- The One uses a switch expression for both stat selection and SetHP.
@@ -171,6 +188,8 @@ def Arena.members (a : Arena) (team : Team) (life : Life := .ready) : List Actor
     a.roster[i]?.any fun v => v.team == team && v.life == life
 
 def Arena.valid (a : Arena) : Bool :=
+  (a.pendingGradient.map Prod.fst).Nodup && (a.pendingGradient.map Prod.snd).Nodup &&
+  a.pendingGradient.all (fun (n,i) => n < a.nextGradient && i < a.roster.size) &&
   (a.delayed.map DelayedStatus.serial).Nodup && a.delayed.all (fun d =>
     d.serial < a.nextStatus && a.roster[d.actor]?.any (·.equipped.contains d.passive)) &&
   a.processingKill.isNone && (a.revivals.map Revival.actor).Nodup &&
@@ -525,9 +544,49 @@ def rawPhase (book : Book) (a : Arena) (s : Strike) (todo : List (DamageSide × 
   let next := Event.rawPhase s rest capture
   return (a.put i {u with raw := state},changes.map (Event.rawAction i j rule) ++ [next])
 
+/-- Native queue insertion after ConsumeStainAtIndex and CreateStainByType
+is reported for each changed slot. The loop reads the queue again at every index. -/
+def replaceStains (a : Arena) (i : Actor) : Expansion := do
+  let u ← a.get i
+  let mut stains := u.style.stains
+  let mut slots := a.darkSlots
+  for index in [:stains.length] do
+    let some s := stains[index]? | throw .stale
+    if s == .dark then continue
+    let (actor,removed,inserted) :: rest := slots | throw .missingBranch
+    if actor != i || removed != index || inserted ≥ stains.length then throw .stale
+    let left := stains.eraseIdx index
+    stains := left.take inserted ++ [.dark] ++ left.drop inserted
+    slots := rest
+  return (({a with darkSlots := slots}).put i {u with style.stains := stains},[])
+
+/-- The random victim excludes the initially attacked enemy. Only the
+outer ActivateBuff success pin closes the gate until the next turn. -/
+def propagateBurn (a : Arena) (i target count : Nat) : Expansion := do
+  let u ← a.get i
+  let v ← a.get target
+  let (actor,fromTarget,recipient,success) :: rest := a.spreadReports | throw .missingBranch
+  if actor != i || fromTarget != target || count != min 100 (v.stacks .burning) then throw .stale
+  let b := {a with spreadReports := rest}
+  let choices := (a.members v.team).erase target
+  if choices.isEmpty then
+    if recipient.isSome || success then throw .stale
+    return (b,[])
+  let some other := recipient | throw .missingBranch
+  if !choices.contains other then throw .invalidTarget
+  if !success then return (b,[])
+  return (b.put i {u with raw.skills.canSpread := false},[.spreadFire i other count])
+
 def applyRaw (a : Arena) (i j : Actor) (change : RawChange) : Expansion := do
   let u ← a.get i
   match change with
+  | .spread count => propagateBurn a i j count
+  | .convertStains => replaceStains a i
+  | .clearStains => return (a.put i {u with style.stains := []},[])
+  | .putFate => return (a,[.effect i j .foretell 1])
+  | .spendFate count => return (a,[.collect i j (some count) .plain])
+  | .sun => return (a,[.effect i i .sun 1])
+  | .moon => return (a,[.effect i i .moon 1])
   | .spendAP n =>
     let some v := u.pay n | throw .invalidCost
     return (a.put i v,[])
@@ -943,6 +1002,83 @@ def recoverHP (book : Book) (a : Arena) (src i base : Nat) (secondary : Bool) : 
     children := Event.recover j j (amount*percent/100) :: children
   return ({next with healReports := rest},changed ++ children.reverse ++ signal)
 
+/-- The three skill-start handlers read different native fields. In
+particular the mask test checks the size of a component list. -/
+def preVisit (book : Book) (a : Arena) (i id : Nat) (facts : SkillStart) : Expansion := do
+  let u ← a.get i
+  let some r := book[id]?.join | throw .unverified
+  if !u.equipped.contains id then throw .stale
+  match r.skillRule with
+  | some .maskBurn =>
+    let some sizes := facts.maskComponentSizes | throw .missingBranch
+    return (a.put i {u with raw.skills.maskArmed := u.raw.skills.maskArmed || sizes.contains 1},[])
+  | some .cheapMark =>
+    let some (skillType,cost) := facts.kindAndCost | throw .missingBranch
+    if skillType != 1 || cost > 3 then return (a,[])
+    return (a,(a.members .enemy).map fun j => .effect i j .mark 1)
+  | some .darkCast =>
+    return (a.put i {u with raw.skills.darkSnapshot := some (u.style.stains.count .dark)},[])
+  | _ => throw .unverified
+
+def SkillRule.pre : SkillRule → Bool
+  | .maskBurn | .cheapMark | .darkCast => true
+  | _ => false
+
+def startListeners (book : Book) (u : Fighter) (i : Actor) (tag : Option Bool)
+    (facts : SkillStart) : Except Err (List Event) := do
+  let mut events := []
+  for id in u.equipped do
+    let some r := book[id]?.join | throw .unverified
+    if r.skillRule.any SkillRule.pre then events := Event.preVisit i id facts :: events
+    if r.reaction == some .healer || r.reaction == some .cure then
+      let some heal := tag | throw .missingBranch
+      if heal then events := Event.callback i i .healPre id :: events
+  return events.reverse
+
+def skillListener (a : Arena) (i id : Nat) (sig : Signal) (rule : SkillRule) : Expansion := do
+  let u ← a.get i
+  if !u.alive then return (a,[])
+  let s := u.raw.skills
+  if sig == .turn then
+    let b := a.put i {u with raw.skills := s.start rule}
+    if rule == .selfFire then return (b,[.selfFire i 5 3])
+    if rule != .overcharge then return (b,[])
+    if a.pendingGradient.any (·.2 == i) then throw .pending
+    let some gauge := a.gauge | throw .missingBranch
+    let some paid := gauge.spend 3 | return (b,[])
+    let queue := (a.nextGradient,i) :: a.pendingGradient
+    return ({b with gauge := some paid,pendingGradient := queue,nextGradient := a.nextGradient+1},
+      List.replicate 3 (.signal i i .gradientSpent))
+  if sig == .almighty && rule == .almightyFire then
+    let b := a.put i {u with raw.skills.maskCount := s.maskCount+1}
+    return (b,(a.members .enemy).map fun j => .effect i j .doubleBurn 1)
+  if sig == .skillStains && rule == .extraFire then return (a,[.generateStain i .fire])
+  if sig == .skillSpend && [SkillRule.drawDark,.drawLight,.drawEither].contains rule then
+    let (actor,passive,rolled,chosen) :: rest := a.stainRolls | throw .missingBranch
+    if actor != i || passive != id then throw .stale
+    let b := {a with stainRolls := rest}
+    if !rolled || (rule == .drawDark && s.drewDark) then
+      if chosen.isSome then throw .stale
+      return (b,[])
+    let some stain := chosen | throw .missingBranch
+    if (stain != .light && stain != .dark) || (rule == .drawDark && stain != .dark) ||
+        (rule == .drawLight && stain != .light) then throw .stale
+    let b := if rule == .drawDark then b.put i {u with raw.skills.drewDark := true} else b
+    return (b,[.generateStain i stain])
+  return (a,[])
+
+def resumeGradient (book : Book) (a : Arena) (serial i ms : Nat) : Expansion := do
+  if ms < 1000 || !a.pendingGradient.contains (serial,i) then throw .stale
+  let u ← a.get i
+  if !u.alive || !hasSkillRule book u .overcharge then throw .unverified
+  let b := {a with pendingGradient := a.pendingGradient.erase (serial,i)}
+  return (b.put i {u with raw.skills.overcharged := true},[])
+
+theorem early_gradient_blocked (book a serial i ms) (early : ms < 1000) :
+    resumeGradient book a serial i ms = .error .stale := by
+  simp [resumeGradient,early]
+  <;> rfl
+
 def lifeCallback (book : Book) (a : Arena) (i target id : Actor) (sig : Signal)
     (rule : LifeRule) : Expansion := do
   let u ← a.get i
@@ -1136,7 +1272,7 @@ def applyEffect (book : Book) (a : Arena) (src i : Actor) (op : Op) (n : Nat) : 
   | .defiantCost =>
     let hp := afterDefiant u.hp
     return (a.put i {u with hp},hpChange i u.hp hp)
-  | .modifier | .rankRule | .hitRule | .buffRule | .lifeRule => throw .unverified
+  | .modifier | .rankRule | .hitRule | .buffRule | .lifeRule | .skillRule => throw .unverified
   | .setRank | .raiseRank | .lowerRank =>
     let some m := u.style.meter | throw .missingBranch
     if op == .setRank then
@@ -1223,7 +1359,7 @@ theorem aureole_consumed {u v} (success : tryAureole u true = .ok v) :
   subst v
   simp [tryAureole]
 
-def spendStains (book : Book) (a : Arena) (i : Actor) (stains : List Stain) (last : Bool) :
+def spendStains (book : Book) (a : Arena) (i : Actor) (stains : List Stain) (last : Bool) (skill := true) :
     Expansion := do
     let u ← a.get i
     if stains.isEmpty || !u.alive then throw .invalidCost
@@ -1244,7 +1380,9 @@ def spendStains (book : Book) (a : Arena) (i : Actor) (stains : List Stain) (las
     let burns := if fire > 0 && u.equipped.any (fun id =>
       (book[id]?.join).any (·.op == .burnDraw)) then [Event.effect i i .burnDraw fire] else []
     let spent := List.replicate stains.length (Event.signal i i .stainSpent)
-    return (a.put i {u with style.stains := rest},.signal i i .stainUse :: (more ++ burns ++ spent))
+    let hooks := if skill && [SkillRule.drawDark,.drawLight,.drawEither].any (hasSkillRule book u)
+      then [Event.signal i i .skillSpend] else []
+    return (a.put i {u with style.stains := rest},.signal i i .stainUse :: (more ++ burns ++ spent ++ hooks))
 
 def stanceOp : Stance → Op
   | .none => .stanceless | .offensive => .offensive
@@ -1258,6 +1396,22 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     let key :: rest := a.buffChain | throw .stale
     if key != (i,id) then throw .stale
     return ({a with buffChain := rest},[])
+  | .preVisit i id facts => preVisit book a i id facts
+  | .resumeGradient serial i ms => resumeGradient book a serial i ms
+  | .selfFire i percent turns => do
+    if percent != 5 || turns != 3 then throw .stale
+    return ← applyEffect book a i i .timedBurn turns
+  | .spreadFire i j n => do
+    if n == 0 || n > 100 then throw .stale
+    let changes ← adjustments book .burnStacks (← a.get i) (← a.get j) {mode := .other}
+    let stacks ← scaled n changes a.stacking
+    return ← beginBuff book a
+      {src := i,dst := j,effect := ⟨.burning,stacks,some 3⟩,stack := true,signals := [.appliedBurn]}
+  | .skillBatch i made => do
+    let u ← a.get i
+    let hooks := if !made.isEmpty && hasSkillRule book u .extraFire then [Event.signal i i .skillStains] else []
+    return (a,made.map (Event.generateStain i ·) ++ hooks)
+  | .passiveConsume i stains => spendStains book a i stains false false
   | .resumeStatus serial i elapsed => resumeStatus book a serial i elapsed
   | .recover src i amount => recoverHP book a src i amount true
   | .thaw i => do
@@ -1436,6 +1590,9 @@ def expand (book : Book) (a : Arena) : Event → Expansion
     else beginBuff book a {src,dst := i,effect := condition,stack}
   | .effect src i op n => applyEffect book a src i op n
   | .signal i target sig => do
+    -- The dark-stain reset graph has no IsBuffTarget test.
+    let a := if sig == .turn then
+      {a with roster := a.roster.map fun v => {v with raw.skills.drewDark := false}} else a
     let u ← a.get i
     let a := if sig == .turn && u.windup == some .charging && u.alive then
       a.put i {u with windup := some .ready} else a
@@ -1462,7 +1619,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
       else if shield && sig == .turn then [.removeShields i i u.shields] else []
     let dark := sig == .base && u.style.stains.contains .dark && u.equipped.any (fun id =>
       (book[id]?.join).any (fun r => r.modifiers.any (·.units == .darkAttack)))
-    let debit := if dark then [Event.consume i [.dark]] else []
+    let debit := if dark then [Event.passiveConsume i [.dark]] else []
     let events := personal ++ bonus ++ debit ++ u.equipped.map (.callback i target sig ·)
     let (a,events) ← if sig == .death && u.aureole then do
       let (actor,index,canRevive) :: rest := a.aureoleChecks | throw .missingBranch
@@ -1478,6 +1635,7 @@ def expand (book : Book) (a : Arena) : Event → Expansion
   | .callback i target sig id => do
     let u ← a.get i
     let some (some r) := book[id]? | throw (.unknownPassive id)
+    if let some rule := r.skillRule then return ← skillListener a i id sig rule
     if let some rule := r.reaction then return ← lifeCallback book a i target id sig rule
     if r.intercept.isSome then return (a,[])
     if let some hook := r.hitRule then return ← rawListener a i id hook sig
@@ -1534,10 +1692,11 @@ def expand (book : Book) (a : Arena) : Event → Expansion
   | .finishSkill i => do
     let u ← a.get i
     let (v,died) := finish u
-    return (a.put i {v with killer := none}, if died then deathEvents i u.killer else [])
+    return (a.put i {v with killer := none,raw.skills.darkSnapshot := none}, if died then deathEvents i u.killer else [])
   | .endTurn i => do
     let u ← a.get i
     if u.activeSkill then throw .wrongPhase
+    if a.pendingGradient.any (·.2 == i) then throw .pending
     return (a.put i u.turnEnd,[])
 
 /-- The budget is an event count, not milliseconds. Exhaustion rejects the
@@ -1583,12 +1742,17 @@ def Arena.pendingAureole (a : Arena) :=
   a.roster.any (fun u => u.life == .dead && u.aureole)
 
 def outcome (a : Arena) : Outcome :=
-  if !a.revivals.isEmpty || !a.pendingMarks.isEmpty || a.fields.any (·.pending > 0) || a.pendingRevives > 0 || a.pendingAureole || a.roster.any (·.life == .queued) then .wait
+  if !a.pendingGradient.isEmpty || !a.revivals.isEmpty || !a.pendingMarks.isEmpty ||
+      a.fields.any (·.pending > 0) || a.pendingRevives > 0 || a.pendingAureole ||
+      a.roster.any (·.life == .queued) then .wait
   else match (a.members .expedition).isEmpty, (a.members .enemy).isEmpty with
     | false,false => .fighting
     | false,true => .victory
     | true,false => .defeat
     | true,true => .simultaneous
+
+theorem gradient_dependency_blocks (a : Arena) (pending : a.pendingGradient.isEmpty = false) :
+    outcome a = .wait := by simp [outcome,pending]
 
 theorem revival_queue_blocks (a : Arena) (pending : a.revivals.isEmpty = false) :
     outcome a = .wait := by simp [outcome,pending]

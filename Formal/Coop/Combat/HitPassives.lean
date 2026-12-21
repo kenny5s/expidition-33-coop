@@ -14,6 +14,8 @@ def HitRule.listens (side : DamageSide) : HitRule → Bool
   | _ => side == .dealt
 
 inductive RawChange
+  | spread (stacks : Nat)
+  | convertStains | clearStains | putFate | sun | moon | spendFate (count : Nat)
   | factor (numerator denominator : Nat)
   | bonus (percent : Nat)
   | spendAP (count : Nat)
@@ -91,6 +93,109 @@ private def require {α : Type} : Option α → Except Err α
   | some x => .ok x
   | none => .error .missingBranch
 
+/-- On the first eligible hit, store the removal result, including zero.
+Later targets cannot replenish or change the stored bonus. -/
+def burnResult (old : Option Nat) (stacks : Nat) (observed : Option Nat) :
+    Except Err (Nat × List RawChange) := do
+  if let some paid := old then
+    if observed.isSome then throw .stale
+    return (paid,if paid > 0 then [.bonus (2*paid)] else [])
+  if stacks == 0 then
+    if observed.isSome then throw .stale
+    return (0,[])
+  let some n := observed | throw .missingBranch
+  if n > min stacks 100 then throw .stale
+  return (n,[.spendBurn n] ++ if n > 0 then [.bonus (2*n)] else [])
+
+theorem burn_debit_before_bonus (n stacks : Nat) (positive : n > 0) (ok : n ≤ min stacks 100) :
+    burnResult none stacks (some n) = .ok (n,[.spendBurn n,.bonus (2*n)]) := by
+  have nonzero : stacks ≠ 0 := by omega
+  simp [burnResult,nonzero,positive,show ¬n > min stacks 100 by omega]
+  <;> rfl
+
+theorem later_burn_independent (paid a b : Nat) :
+    burnResult (some paid) a none = burnResult (some paid) b none := by rfl
+
+def SkillMemory.start (s : SkillMemory) : SkillRule → SkillMemory
+  | .alternate => {s with alternateNow := s.alternateNext <|> s.alternateNow}
+  | .cycling =>
+    let bonus := if s.updateBonus then 20*s.elementsUsed.length else s.cycleBonus
+    {s with firstElement := true,updateBonus := false,cycleBonus := bonus}
+  | .spreadBurn => {s with canSpread := true}
+  | .fateShot => {s with canSun := true,baseFate := none}
+  | .overcharge => {s with overcharged := false}
+  | _ => s
+
+def cycleHit (s : SkillMemory) (element : Nat) : SkillMemory × List RawChange :=
+  if s.firstElement then
+    if s.elementsUsed.contains element then
+      ({s with firstElement := false,elementsUsed := [],updateBonus := false,cycleBonus := 0},[])
+    else
+      ({s with firstElement := false,elementsUsed := element :: s.elementsUsed,updateBonus := true},
+        [.bonus s.cycleBonus])
+  else (s,if s.elementsUsed.contains element then [.bonus s.cycleBonus] else [])
+
+theorem repeated_element_resets (s : SkillMemory) (e : Nat) (first : s.firstElement = true)
+    (used : e ∈ s.elementsUsed) :
+    (cycleHit s e).1.elementsUsed = [] ∧ (cycleHit s e).2 = [] := by
+  simp [cycleHit,first,used]
+
+def skillRaw (rule : SkillRule) (u v : Fighter) (h : Hit) :
+    Except Err (SkillMemory × List RawChange) := do
+  let s := u.raw.skills
+  let dark := u.style.stains.count .dark
+  match rule with
+  | .thunderBurn | .maskBurn =>
+    let thunder := rule == .thunderBurn
+    let removed := if thunder then h.thunderRemoved else h.maskRemoved
+    let skill := (← require h.reason) == 1
+    let eligible ← if !skill then pure false else if thunder then do
+      pure ((← require h.finalElement) == 4)
+    else pure s.maskArmed
+    if !eligible then
+      if removed.isSome then throw .stale
+      return (s,[])
+    let cached := if thunder then s.thunderSpent else s.maskSpent
+    let (n,actions) ← burnResult cached (v.stacks .burning) removed
+    return (if thunder then {s with thunderSpent := some n} else {s with maskSpent := some n},actions)
+  | .almightyFire => return (s,if s.maskCount > 0 then [.bonus (50*s.maskCount)] else [])
+  | .spreadBurn =>
+    if (← require h.reason) != 4 || !s.canSpread || !v.has .burning then return (s,[])
+    return (s,[.spread (min 100 (v.stacks .burning))])
+  | .toDark =>
+    if (← require h.reason) != 4 || s.convertedBase then return (s,[])
+    return ({s with convertedBase := true},[.convertStains])
+  | .alternate =>
+    if (← require h.reason) != 1 then return (s,[])
+    let element ← require h.inputElement
+    let next := if element == 1 then some 7 else if element == 7 then some 1 else s.alternateNext
+    return ({s with alternateNext := next},if s.alternateNow == some element then [.bonus 50] else [])
+  | .darkBonus =>
+    let eligible := [1,4].contains (← require h.reason) && dark == 4
+    return (s,if eligible then [.factor 300 100,.clearStains] else [])
+  | .overcharge => return (s,if s.overcharged then [.factor 300 100] else [])
+  | .selfFire =>
+    let excluded := [2,6].contains (← require h.reason)
+    return (s,if excluded then [] else [.bonus (10*u.stacks .burning)])
+  | .fateShot =>
+    let reason ← require h.reason
+    if reason == 3 then return ({s with canSun := false},[.putFate] ++ if s.canSun then [.sun] else [])
+    if reason != 4 then return (s,[])
+    let count := s.baseFate.getD (v.stacks .foretell)
+    let first := if s.baseFate.isNone then [RawChange.spendFate count,.moon] else []
+    return ({s with baseFate := some count},first ++ [.factor (100+50*count) 100])
+  | .darkCast =>
+    if (← require h.reason) != 1 then return (s,[])
+    let count ← require s.darkSnapshot
+    return (s,if count == 4 then [.clearStains,.factor 400 100] else [])
+  | .cycling =>
+    if (← require h.reason) != 1 then return (s,[])
+    return cycleHit s (← require h.inputElement)
+  | .drawDark | .drawEither =>
+    if dark == 0 || (rule == .drawDark && dark == 4) then return (s,[])
+    return (s,if (← require h.reason) == 1 then [.factor (100+50*dark) 100] else [])
+  | .cheapMark | .extraFire | .physical | .drawLight => throw .unverified
+
 /-- u is always the wearer, v the other fighter. Explicit reason codes
 are those in the selected Blueprint path, not the skill's display type. -/
 def rawChanges (rule : HitRule) (side : DamageSide) (u v : Fighter) (h : Hit) :
@@ -99,6 +204,9 @@ def rawChanges (rule : HitRule) (side : DamageSide) (u v : Fighter) (h : Hit) :
   let history := u.raw
   let unchanged := fun (xs : List RawChange) => (history,xs)
   match rule with
+  | .skill kind =>
+    let (memory,changes) ← skillRaw kind u v h
+    return ({history with skills := memory},changes)
   | .initiative | .cheater => throw .stale
   | .steal => return unchanged []
   | .gradientCounter =>

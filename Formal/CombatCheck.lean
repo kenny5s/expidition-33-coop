@@ -1,5 +1,5 @@
 import Coop.Combat.Operands
-import Coop.Combat.LifePaths
+import Coop.Combat.SkillPaths
 
 /-! Reconcile the typed model against every row of the pinned local build.
 Run only on the private JSON produced by Encode.py. -/
@@ -51,7 +51,7 @@ def sizes (c : Catalog) : IO Unit := do
   IO.println s!"Lean checked {c.build}, {c.enemies.size} enemies, {damage.size} handlers with damage calls."
   let modeled := (links.filter (fun slot => (book[slot.2]?.join).isSome)).size
   let pictos := (c.pictos.filter fun p => p.passive.any (fun i => (book[i]?.join).isSome)).size
-  ensure (modeled == 309 && pictos == 257) "modeled equipment links"
+  ensure (modeled == 324 && pictos == 259) "modeled equipment links"
   IO.println s!"Mapped {modeled}/{links.size} weapon slots and {pictos}/{c.pictos.size} Pictos to modeled rules."
 
 def hero : Fighter := {team := .expedition,hp := 10,maxHP := 100,ap := 9}
@@ -551,6 +551,13 @@ def rawLabel (rule : HitRule) : RawChange → String
   | .bonus _ | .factor .. => "AddDamageModifier"
   | .spendAP _ => if rule == .defensiveMode then "TryConsumeAP" else "ReduceAP"
   | .gauge _ => "ChangeGradientGauge"
+  | .spread _ => "ActivateBuff"
+  | .convertStains => "ConsumeStainAtIndex"
+  | .clearStains => "ConsumeAllStains"
+  | .putFate => "ApplyForetell"
+  | .spendFate _ => "ConsumeForetell"
+  | .sun => "AddSunCharges"
+  | .moon => "AddMoonCharges"
   | .gainAP _ => "GainAP"
   | .strip .. => "TryConsumeShieldPoints"
   | .spendBurn _ => "TryRemoveBuffStacks"
@@ -600,7 +607,7 @@ def checkHitRule (book : Book) (id : Nat) (key : String) (rule : HitRule) : IO (
   let x ← expect (b.get 0)
   let y ← expect (b.get 2)
   let xs : List RawChange := match rule with
-    | .cleaBuff | .healerBuff | .frozenWard | .gradientCounter => []
+    | .skill _ | .cleaBuff | .healerBuff | .frozenWard | .gradientCounter => []
     | .cheater | .initiative | .steal => []
     | .opening | .gradientPlus | .excessAP => [.factor 150 100]
     | .alternating => [.bonus 100]
@@ -998,7 +1005,178 @@ def healChecks (c : Catalog) : IO Unit := do
     ensure (actions == [first,!first]) "cross-actor public listener order"
   IO.println "22 life rules passed recovery, revival, threshold, dodge, and damage tests."
 
+def burnChecks (c : Catalog) : IO Unit := do
+  let book := c.book
+  let find := fun name => lookup c.passives (·.key == name)
+  let thunder ← find "ThunderSkillConsumeBurn"
+  let mask ← find "AlmightyConsumeBurn"
+  let twice ← find "AlmightyDoubleBurn"
+  let spread ← find "AttackPropagatesBurn"
+  let self ← find "SelfBurnButDmg+"
+  let actor := fun slots => {hero with equipped := slots}
+  let burnt := fun n => {enemy with statuses := [⟨.burning,n,some 3⟩]}
+  let run := fun a events => resolve book 400 a events
+  let flame := fun (a : Arena) i => (expect (a.get i)).map (·.stacks .burning)
+  let turn := Event.signal 0 0 .turn
+  let fire := fun target amount removed =>
+    Event.hit ⟨0,target,
+      {amount,reason := some 1,finalElement := some 4,enteredRaw := some true,thunderRemoved := removed}⟩
+  let a : Arena := {roster := #[actor [thunder],burnt 132,burnt 8]}
+  ensure ((run a [fire 1 1 none]).toOption.isNone && (run a [fire 1 1 (some 101)]).toOption.isNone &&
+    (run a [fire 2 1 (some 9)]).toOption.isNone) "removal requires an output bounded by both limits"
+  let hit ← expect (run a [fire 1 1 (some 73),fire 2 1 none])
+  ensure (rawTrace hit == [.spendBurn 73,.bonus 146,.bonus 146] && (← flame hit 1) == 59 &&
+    (← flame hit 2) == 8 && (run hit [fire 2 1 (some 1)]).toOption.isNone) "first target debit only"
+  let again ← expect (run hit [.endTurn 0,turn,fire 2 1 (some 8)])
+  ensure ((← flame again 2) == 0 && (rawTrace again).drop 3 == [.spendBurn 8,.bonus 16])
+    "Burn listener reset at turn end"
+  let miss ← expect (run a [fire 2 0 (some 0),fire 1 0 none])
+  let dry ← expect (run (a.put 1 enemy) [fire 1 1 none,fire 2 1 none])
+  ensure (rawTrace miss == [.spendBurn 0] && (rawTrace dry).isEmpty && (← flame dry 2) == 8)
+    "a zero result is cached"
+  let wrongElement := Event.hit ⟨0,1,
+    {amount := 1,reason := some 1,enteredRaw := some true,inputElement := some 4,finalElement := some 7}⟩
+  let delayed ← expect (run a [wrongElement,fire 2 1 (some 3)])
+  ensure (rawTrace delayed == [.spendBurn 3,.bonus 6]) "final element selects the first eligible hit"
+  let dual := a.put 0 (actor [mask,thunder])
+  let pre := Event.preVisit 0 mask {maskComponentSizes := some [2,1]}
+  let both := Event.hit ⟨0,2,
+    {amount := 1,reason := some 1,enteredRaw := some true,finalElement := some 4,
+     maskRemoved := some 6,thunderRemoved := some 2}⟩
+  let combined ← expect (run dual [pre,both])
+  ensure ((← flame combined 2) == 0 &&
+    rawTrace combined == [.spendBurn 6,.bonus 12,.spendBurn 2,.bonus 4]) "competing Burn listeners"
+  ensure ((run dual [both]).toOption.isNone && (run dual [.preVisit 0 mask {}]).toOption.isNone &&
+    (run dual [.preVisit 0 mask {maskComponentSizes := some [2]},both]).toOption.isNone &&
+    (run combined [.endTurn 0,both]).toOption.isNone) "mask component and reset"
+  let enter := Event.signal 0 0 .almighty
+  let stacks ← expect (run (a.put 0 (actor [twice])) [enter,enter,wrongElement])
+  ensure ((← flame stacks 1) == 528 && (← flame stacks 2) == 32 && rawTrace stacks == [.bonus 100])
+    "Almighty doubles stacks and accumulates bonus"
+  let swing := Event.hit ⟨0,1,{amount := 0,enteredRaw := some true,reason := some 4}⟩
+  let victims := (a.put 0 (actor [spread])).put 2 enemy
+  ensure ((run victims [turn,swing]).toOption.isNone &&
+    (run {victims with spreadReports := [(0,1,some 1,true)]} [turn,swing]).toOption.isNone)
+    "propagation excludes original victim"
+  let spreadOut ← expect (run {victims with spreadReports := [(0,1,some 2,false),(0,1,some 2,true)]}
+    [turn,swing,swing,swing])
+  ensure ((← flame spreadOut 1) == 132 && (← flame spreadOut 2) == 100 &&
+    rawTrace spreadOut == [.spread 100,.spread 100]) "failed activation preserves propagation"
+  let ignited ← expect (run (a.put 0 (actor [self])) [turn,swing,
+    .hit ⟨0,1,{amount := 1,reason := some 2,enteredRaw := some true}⟩])
+  ensure ((← flame ignited 0) == 1 && ignited.trace.contains (.selfFire 0 5 3) &&
+    rawTrace ignited == [.bonus 10]) "self Burn duration, multiplier and reason exclusion"
+  IO.println "Burn consumption, mask snapshots, doubling and spread checks passed."
+
+def elementChecks (c : Catalog) : IO Unit := do
+  let book := c.book
+  let find := fun name => lookup c.passives (·.key == name)
+  let alt ← find "DMG+OnAlternatingPhysicalLight"
+  let cycle ← find "Stains_ElementalCyclingDMG+"
+  let physical ← find "PhysicalFighter"
+  let cheap ← find "InflictMarkIfSkillLess4Ap"
+  let overload ← find "GradientOvercharge"
+  let shot ← find "ShotApplyAttackConsumeForetell"
+  let equip := fun ids => scene.put 0 {hero with equipped := ids}
+  let run := fun a events => resolve book 500 a events
+  let turn := Event.signal 0 0 .turn
+  let hit := fun reason element =>
+    Event.hit ⟨0,2,{amount := 1,reason := some reason,enteredRaw := some true,inputElement := some element}⟩
+  let t := hit 1
+  let changes ← expect (run (equip [alt]) [turn,t 1,t 7,turn,t 1,t 1,turn,t 7])
+  ensure (rawTrace changes == [.bonus 50,.bonus 50,.bonus 50]) "alternate activates on next turn"
+  let history ← expect (run (equip [cycle]) [turn,t 2,turn,t 7,t 7,t 4,turn,t 2,t 2,turn,t 2])
+  ensure (rawTrace history == [.bonus 0,.bonus 20,.bonus 20,.bonus 0]) "repeated element clears history"
+  let fighter := {hero with equipped := [physical]}
+  ensure ((← expect (converted book fighter enemy .skill .fire)) == .physical &&
+    (← expect (converted book fighter enemy .base .physical)) == .physical) "physical conversion"
+  let dead := {enemy with hp := 0,life := .dead}
+  let enemies : Arena := {roster := #[{hero with equipped := [cheap]},enemy,dead,enemy]}
+  let prepare := fun kind cost => Event.preVisit 0 cheap {kindAndCost := some (kind,cost)}
+  let no ← expect (run enemies [prepare 2 1,prepare 1 4])
+  let tagged ← expect (run no [prepare 1 3])
+  ensure (no.roster.all (!·.has .mark) && (← expect (tagged.get 1)).has .mark &&
+    !(← expect (tagged.get 2)).has .mark && (← expect (tagged.get 3)).has .mark &&
+    (run enemies [.preVisit 0 cheap {}]).toOption.isNone) "cost ceiling, native type and living targets"
+  let a := equip [overload]
+  let pending ← expect (run a [turn])
+  ensure (pending.gauge.any (·.points == 0) && pending.pendingGradient == [(0,0)] &&
+    outcome pending == .wait && (start pending 2 0 0 [0]).toOption.isNone &&
+    (run pending [.resumeGradient 0 0 999]).toOption.isNone &&
+    (run pending [.resumeGradient 0 1 1000]).toOption.isNone &&
+    (run pending [.endTurn 0]).toOption.isNone) "overcharge delay"
+  let b ← expect (run pending [.resumeGradient 0 0 1000,t 2,.endTurn 0,turn,t 2])
+  ensure (rawTrace b == [.factor 300 100] && (run b [.resumeGradient 0 0 1000]).toOption.isNone)
+    "overcharge expires next turn"
+  let fate := scene.put 0 {sciel with equipped := [shot,← find "Foretell_HealSelfOnConsume"]}
+  let result ← expect (run fate [turn,hit 3 0,hit 3 0,hit 4 0,hit 4 0])
+  let u ← expect (result.get 0)
+  ensure (u.style.sun == 1 && u.style.moon == 1 && u.hp == 14 && !(← expect (result.get 2)).has .foretell &&
+    rawTrace result == [.putFate,.sun,.putFate,.spendFate 2,.moon,.factor 200 100,.factor 200 100])
+    "two shots, one Sun and a single Moon conversion before repeated bonuses"
+  IO.println "Element history, skill cost, Gradient delay and Foretell shot checks passed."
+
+def stainListenerChecks (c : Catalog) : IO Unit := do
+  let book := c.book
+  let find := fun name => lookup c.passives (·.key == name)
+  let dark ← find "Stains_GenerateDarkStainRandom"
+  let light ← find "Stains_GenerateLightStainRandom"
+  let either ← find "Stains_GenerateLightOrDarkStainRandom"
+  let fire ← find "Stains_AdditionalFire"
+  let convert ← find "BaseAttackToDarkStain"
+  let snapshot ← find "Stains_ConsumeFourDarkStainsDMG+OnSkills"
+  let live ← find "DamageBonusDarkStains"
+  let equip := fun ids xs => scene.put 0 {hero with equipped := ids,style.stains := xs}
+  let run := fun a events => resolve book 500 a events
+  let stains := fun (a : Arena) => (expect (a.get 0)).map (·.style.stains)
+  let base := Event.hit ⟨0,2,{amount := 1,reason := some 4,enteredRaw := some true}⟩
+  let skill := Event.hit ⟨0,2,{amount := 1,reason := some 1,enteredRaw := some true}⟩
+  let spend := Event.consume 0 [.fire,.ice]
+  let batch := Event.skillBatch 0 [.ice,.fire]
+  let a := equip [dark,light,either,fire] [.fire,.ice]
+  ensure ((run a [spend]).toOption.isNone &&
+    (run {a with stainRolls := [(0,light,true,some .light)]} [spend]).toOption.isNone &&
+    (run {a with stainRolls := [(0,dark,true,some .fire)]} [spend]).toOption.isNone)
+    "reject missing, reordered and impossible stain results"
+  let rolls := [(0,dark,true,some Stain.dark),(0,light,false,none),(0,either,true,some .light)]
+  let added ← expect (run {a with stainRolls := rolls} [spend,skill])
+  ensure ((← stains added) == [.dark,.light] && added.stainRolls.isEmpty &&
+    rawTrace added == [.factor 150 100,.factor 150 100]) "random branch once per consumed map"
+  let used := Event.consume 0 [.light]
+  let again := [(0,dark,true,none),(0,light,true,some Stain.light),(0,either,false,none)]
+  let gated ← expect (run {added with stainRolls := again} [used])
+  ensure ((← stains gated) == [.dark,.light] && gated.stainRolls.isEmpty) "one Dark generation per turn"
+  let next ← expect (run {gated with stainRolls := rolls} [.signal 1 1 .turn,used])
+  ensure ((← stains next) == [.dark,.dark,.light]) "unguarded reset on another actor's turn"
+  let one ← expect (run (equip [fire] []) [batch,.skillBatch 0 []])
+  ensure ((← stains one) == [.ice,.fire,.fire]) "one extra Fire per nonempty batch, no recursion"
+  let src := equip [convert] [.fire,.light,.dark]
+  ensure ((run src [base]).toOption.isNone &&
+    (run {src with darkSlots := [(0,0,3)]} [base]).toOption.isNone) "host stain queue position"
+  let swapped ← expect (run {src with darkSlots := [(0,0,0),(0,1,1)]} [base,base])
+  ensure ((← stains swapped) == [.dark,.dark,.dark] && swapped.darkSlots.isEmpty &&
+    rawTrace swapped == [.convertStains]) "only first base hit converts"
+  let reordered ← expect (run {src with darkSlots := [(0,0,2)]} [base])
+  ensure ((← stains reordered) == [.light,.dark,.dark]) "re-read queue after each replacement"
+  let allDark := List.replicate 4 Stain.dark
+  let atStart := Event.preVisit 0 snapshot {}
+  let noSnapshot := equip [snapshot] allDark
+  ensure (run noSnapshot [skill]).toOption.isNone "no inferred pre-execution dark count"
+  let prior ← expect (run (equip [snapshot,live] allDark) [atStart,skill,skill])
+  let other ← expect (run (equip [live,snapshot] allDark) [atStart,skill])
+  ensure (run prior [.finishSkill 0,skill]).toOption.isNone "expired pre-execution snapshot"
+  ensure ((← stains prior).isEmpty && rawTrace prior ==
+      [.clearStains,.factor 400 100,.clearStains,.factor 400 100] &&
+    rawTrace other == [.factor 300 100,.clearStains,.clearStains,.factor 400 100])
+    "snapshot and live count with opposite modifier order"
+  let mixed ← expect (run (equip [dark,either] allDark) [skill])
+  ensure (rawTrace mixed == [.factor 300 100]) "four Dark excludes only the Dark-only listener"
+  IO.println "Stain batch, activation gates, dynamic queue and four-Dark order checks passed."
+
 def rules (c : Catalog) : IO Unit := do
+  stainListenerChecks c
+  burnChecks c
+  elementChecks c
   lifeChecks c
   healChecks c
   revivalChecks c
@@ -1012,6 +1190,7 @@ def rules (c : Catalog) : IO Unit := do
   let mut ranks := 0
   let mut fates := 0
   let mut techniques := 0
+  let mut skillCount := 0
   let mut lifeCount := 0
   let mut buffCount := 0
   let mut hitCount := 0
@@ -1022,6 +1201,9 @@ def rules (c : Catalog) : IO Unit := do
       ensure (p.contractOf.unresolved && !supported book (scene.put 0 {hero with equipped := [i]})) p.key
       continue
     for m in r.modifiers do witness book i p.key m
+    if r.skillRule.isSome then
+      skillCount := skillCount+1
+      continue
     if r.reaction.isSome then
       lifeCount := lifeCount+1
       continue
@@ -1136,8 +1318,8 @@ def rules (c : Catalog) : IO Unit := do
   let charged ← expect (resolve book 60 (scene.put 0 {hero with ap := 0,equipped := [moon,bonus]})
     [.signal 0 2 .base,.spendCharge 0 false])
   ensure (charged.roster[0]?.any fun u => u.style.moon == 0 && u.ap == 1) "moon charge"
-  ensure (buffCount == 13 && hitCount == 34 && techniques == 7 && wheelRules == 2 && count == 275 && lifeCount == 22 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
-  IO.println s!"Lean exercised {count} callbacks, {lifeCount} life events, {hitCount} ordered hit rules, {buffCount} status interceptors, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
+  ensure (buffCount == 13 && hitCount == 34 && techniques == 7 && wheelRules == 2 && count == 275 && skillCount == 18 && lifeCount == 22 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
+  IO.println s!"Lean exercised {count} callbacks, {lifeCount} life events, {skillCount} skill listeners, {hitCount} ordered hit rules, {buffCount} status interceptors, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
 
 def modifierChains (c : Catalog) : IO Unit := do
   let book := c.book
@@ -2309,6 +2491,15 @@ def guestSkill (c : Catalog) : IO Unit := do
   let boost ← lookup c.passives (·.key == "EmpoweredHealer")
   let ready := a.put 1 {caster with equipped := [perk,cure,boost]}
   ensure (run ready [first,second]).toOption.isNone "missing pre-execution skill tag"
+  let cheap ← lookup c.passives (·.key == "InflictMarkIfSkillLess4Ap")
+  let equipped := ready.put 1 {caster with equipped := [cure,cheap,boost]}
+  let start := {cast with healingTag := some true,skillStart.kindAndCost := some (1,3)}
+  let (_,marked,_) ← expect (playSkill c sk equipped start s {} windows [first,second] 160)
+  let hooks := marked.trace.reverse.filterMap fun e => match e with
+    | .callback _ _ .healPre id | .preVisit _ id _ => some id
+    | _ => none
+  ensure (hooks == [cure,cheap,boost] && (← expect (marked.get 2)).has .mark)
+    "guest skill listeners follow reported order"
   let (_,tagged,_) ← expect (playSkill c sk ready {cast with healingTag := some true}
     s {} windows [first,second] 150)
   let observed ← expect (tagged.get 1)
@@ -2456,6 +2647,18 @@ def engineOrder (lib : Flow.Library) : IO Unit := do
     pure f
   let stats := get "AC_jRPG_CharacterBattleStats"
   let manager := get "AC_jRPG_BattleManager"
+  for w in SkillPaths.witnesses do
+    let f ← get w.owner w.handler
+    ensure (w.matches f) s!"{w.owner} {w.handler} entry {w.start} guards {w.guards}"
+  for thunder in [true,false] do
+    let first := SkillPaths.burn thunder true true true
+    let f ← get first.owner first.handler
+    let (debit,bonus) := if thunder then (753,1207) else (562,1012)
+    let swapped := {f with body := f.body.map fun s =>
+      if s.pc == debit then {s with pc := bonus} else if s.pc == bonus then {s with pc := debit} else s}
+    ensure (!first.matches swapped && !(SkillPaths.burn thunder false false true).matches swapped)
+      "reject a bonus before removal or a repeated removal"
+  IO.println s!"Lean checked {SkillPaths.witnesses.length} skill listener paths."
   for w in Recovery.witnesses do
     let f ← get w.owner w.handler
     ensure (w.matches f) s!"{w.owner} {w.handler} entry {w.start} guards {w.guards}"

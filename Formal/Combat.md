@@ -25,15 +25,15 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
 | 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 165 ability and 9 item projections. Six Tints require explicit confirmation of an ally target. |
-| 657 passives | Event folders, handlers, effects and settings | 575 projections include 275 event callbacks (23 with observed draws), 22 life event rules, 34 ordered hit and turn rules, 13 status interceptors, 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 82 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
-| 342 Pictos | 288 explicit links, 54 unresolved | 257 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 309 point to projected rules. 82 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
+| 657 passives | Event folders, handlers, effects and settings | 593 projections include 275 event callbacks (23 with observed draws), 22 life event rules, 18 skill listeners, 34 ordered hit and turn rules, 13 status interceptors, 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 64 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
+| 342 Pictos | 288 explicit links, 54 unresolved | 259 point to a projected rule. A missing link blocks the loadout. |
+| 117 weapons | 351 effect slots | 324 point to projected rules. 94 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
 | 7,538 functions and 1,015 shared event graphs | 178,052 statements, 12,668 conditional jumps, 5,239 graph entries and 2,831 latent continuations | Stack, jumps, address-matched guard answers, dispatch and delayed work. Most expression operands and native calls require runtime evidence. |
 
-Of the 82 unprojected passives, 61 have an explicit weapon or Picto link. The other 21 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
+Of the 64 unprojected passives, 45 have an explicit weapon or Picto link. The other 19 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
 
 ```powershell
 Import-Csv .\dist\combat-lean\coverage.csv |
@@ -45,14 +45,15 @@ Counts describe this scan, which includes variants and test content. A linked as
 
 ### Passive order review
 
-Of the 148 IDs in this review, 66 now participate in combat replay. The categories below are disjoint.
+Of the 148 IDs in this review, 84 now participate in combat replay. The categories below are disjoint.
 
 | IDs | What Lean checks | What still needs the host |
 |---:|---|---|
 | 34 | [HitPassives](Coop/Combat/HitPassives.lean) and [Effects](Coop/Combat/Effects.lean) replay combat changes. Each activating example is compared with the ordered effect calls on its corresponding script path. | Guard results, engine frames, native outcomes and final damage |
 | 13 | [BuffOrder](Coop/Combat/BuffOrder.lean) replays status interception, including nested replacements. All 31 paths through these handlers are compared with the extracted scripts. | Component verdicts, ordered listeners, duration switches and reference outcomes |
 | 19 | [LifePaths](Coop/Combat/LifePaths.lean) checks selected script paths for healing, death, revival, dodge and damage reactions. Replay checks cover the resulting state changes. | Native eligibility, listener order, random draws, delayed resumption and opaque switches |
-| 68 | [PassiveOrder](Coop/Combat/PassiveOrder.lean) maps observed branches to ordered calls, field writes and continuations, including paths with no tagged changes. | Argument semantics and resulting state transitions |
+| 18 | [SkillPaths](Coop/Combat/SkillPaths.lean) checks Burn, Stains, elements, Foretell, Mark and Gradient callbacks. | Branch inputs, removal amounts, mask component sizes, queue positions and timer completion |
+| 50 | [PassiveOrder](Coop/Combat/PassiveOrder.lean) maps observed branches to ordered calls, field writes and continuations, including paths with no tagged changes. | Argument semantics and resulting state transitions |
 | 14 | No linked passive-specific handler was found. These IDs stay blocked. | An implementation or evidence that the record is unused |
 
 Run the atlas check above, then inspect the private report locally. Keep the CSV out of Git and release packages.
@@ -104,6 +105,26 @@ These checks assume stable participation for the duration of each reported broad
 * In Medias Res grants three shields before capping HP at half of `Fighter.baseHP`, rounded to the nearest integer. The One requires a living target and observed maximum and current HP of one in `Arena.oneChecks` because the native switch expressions are opaque. Both projections hold when an HP threshold listener could distinguish a manual HP broadcast from the one associated with the write.
 
 These checks apply to the selected paths on this build. They assume the supplied listener order, observed guard choices, hundredth-HP arithmetic and the declared active loadout. They do not establish the timing of other native listeners or capture observations from a running session.
+
+### Skill listeners, Burn and Stains
+
+[SkillPaths](Coop/Combat/SkillPaths.lean) checks 73 control-flow paths for 18 passives. [SkillEvidence.py](SkillEvidence.py) checks the referenced settings, operands, damage modifier types and delegate bindings in the local scan. [HitPassives](Coop/Combat/HitPassives.lean) computes the ordered requests. [Effects](Coop/Combat/Effects.lean) replays them before the next listener runs.
+
+| Mechanic | Observed ordering and replay inputs |
+|---|---|
+| Thunder and Almighty Burn consumption | The first qualifying hit requests up to 100 stacks. Report the amount actually removed in `Hit.thunderRemoved` or `Hit.maskRemoved` if stacks were present. Each listener remembers its own result, including zero, until turn end. Later hits reuse the 2% bonus per stack even on another target. Thunder reads the final element. Almighty checks whether a skill component's mask list has length one. |
+| Almighty Double Burn | A reported Almighty mask event increments the cumulative count and doubles Burn on living enemies. Each activation adds a 50% damage bonus. |
+| Burn propagation and self Burn | The original enemy is excluded from the draw. Report the recipient and the outer activation result in `Arena.spreadReports`. Failure leaves another attempt available. Self Burn requests a 5% multiplier for three turns. Its outgoing bonus uses 10% per active stack and excludes reasons 2 and 6. |
+| Physical and Light alternation | The last eligible input element selects the opposite boost for the next turn. Physical Fighter requests a Physical conversion when the input differs. Competing destinations require a host decision. |
+| Elemental Cycling | Turn start computes 20% per element in the accumulated list when an update is pending. Repeating an element on the first skill hit clears the list and bonus. Later hits test membership separately. |
+| Four Dark Stains | The snapshot variant records the count before execution and requests a clear before the 4× factor. The alternate variant reads the live count, requests 3×, then clears. Listener order can change which factors fire. |
+| Generation and conversion | The skill's nonempty stain gain contributes one extra Fire per batch. `Arena.stainRolls` records actor, passive, roll and selected stain for consumption callbacks. The Dark-only variant suppresses its bonus at four Dark Stains and resets its generation flag on the turn broadcast. Base-attack conversion reads the queue again after each replacement. Report each removed and inserted index in `Arena.darkSlots`. |
+| Foretell shots | Shots add one Foretell and the first shot also adds Sun. The first base hit stores the pre-consumption count, consumes it and adds Moon. Subsequent base hits reuse the stored count for the multiplier. |
+| Mark and Gradient | Mark checks native skill type 1 and cost at most 3 before visiting living enemies. Gradient Overcharge pays three available charges, then waits for the host's `resumeGradient serial actor elapsedMs`. Lean rejects a resume before 1,000 ms. Settlement, attack start and counters wait for this dependency. |
+
+Supply the native skill type and cost or mask component lengths through `Cast.skillStart` when required. `Hit.inputElement` and `Hit.finalElement` are separate observations. For example, an input Lightning hit converted to Light can affect the element history without consuming Burn. If a qualifying hit consumes 73 of 132 stacks, the next target receives the same 146% bonus and keeps its own stacks. The model still uses host-supplied final damage.
+
+The projections assume the active listener list, living roster order, a compact stain queue, and one skill-origin notification per supplied batch. They model passive-origin clearing separately. Burn is aggregated for stack operations. Per-instance tick damage, native switch results, queue positions and callback timing still require host observations.
 
 ### Character coverage
 

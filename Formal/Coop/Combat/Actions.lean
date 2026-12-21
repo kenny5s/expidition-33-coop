@@ -75,6 +75,7 @@ structure Pool where
 inductive Forced | prepare | release | cancel deriving DecidableEq, Repr
 
 structure Cast where
+  skillStart : SkillStart := {}
   healingTag : Option Bool := none
   forced : Option Forced := none
   /-- Native boss and archetype decisions for execution skills. -/
@@ -200,7 +201,7 @@ def resources (book : Book) (u : Fighter) (sk : Skill) (c : Cast) : Except Err (
       if !c.overcharge || !sk.evidence.calls.contains "TryConsumeOverchargeStainsFromSkill" then
         throw .stale
       pre := [.consume i used]
-    post := made.map (Event.generateStain i ·)
+    post := if made.isEmpty then [] else [.skillBatch i made]
     if sk.program == .electrify && c.overcharge then post := .generateStain i .light :: post
     if !used.isEmpty && [.light,.revitalize,.rebirth].contains sk.program then
       post := post ++ [.signal i i .overchargedHeal]
@@ -581,7 +582,8 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
     let some selected := c.itemRecipient | throw .missingBranch
     if sk.cost != .item || c.targets != [selected] || ![30,65,100].contains sk.value then throw .stale
   else if c.itemRecipient.isSome then throw .stale
-  if !a.revivals.isEmpty || a.pendingRevives > 0 || a.pendingAureole || a.fields.any (·.pending > 0) then throw .pending
+  if !a.pendingGradient.isEmpty || !a.revivals.isEmpty || a.pendingRevives > 0 ||
+      a.pendingAureole || a.fields.any (·.pending > 0) then throw .pending
   if !sk.qte && q != 0 then throw .unmatchedPrompt
   let u ← a.get c.actor
   if a.fields.any (fun f => f.holder == c.actor && f.kind == .rage) then throw .wrongPhase
@@ -640,10 +642,7 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
   let healing := [.light,.revitalize,.tree,.recovery,.versoRecovery].contains sk.program
   let castSignals := if sk.cost == .gradient then [Event.signal c.actor c.actor .gradientCast] else []
   let afterCast := if healing then [Event.signal c.actor c.actor .healingSkill] else []
-  let tags ← if hasLifeRule book u .cure || hasLifeRule book u .healer then do
-    let some tagged := c.healingTag | throw .missingBranch
-    pure (if tagged then [Event.signal c.actor c.actor .healPre] else [])
-  else pure []
+  let tags ← startListeners book u c.actor c.healingTag c.skillStart
   let settled ← resolve book fuel {start with gauge}
     (spent ++ gradient ++ tags ++ pre ++ effects ++ post ++ override ++ switch ++ castSignals ++ afterCast ++ [.finishSkill c.actor])
   if sk.wheel.isSome || sk.program == .mighty then

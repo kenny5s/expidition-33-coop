@@ -8,4 +8,4 @@ import Coop.Shadow
 import Coop.Presentation
 import Coop.Survival
 import Coop.Combat.Operands
-import Coop.Combat.LifePaths
+import Coop.Combat.SkillPaths

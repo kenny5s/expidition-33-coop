@@ -117,7 +117,7 @@ def luneProgram (a : Arena) (sk : Skill) (src : Actor) (targets : List Actor)
       if p == .trick then
         let some crit := h.hit.criticalHit | throw .missingBranch
         let some element := h.hit.stainElement | throw .missingBranch
-        if crit then events := .generateStain src element :: events
+        if crit then events := .skillBatch src [element] :: events
       if p == .immolation then
         let target ← a.get h.target
         events := .effect src h.target .burn (if target.has .mark then 5 else 3) :: events

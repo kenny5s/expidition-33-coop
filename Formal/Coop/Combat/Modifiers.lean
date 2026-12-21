@@ -57,7 +57,18 @@ inductive LifeRule
   | drainHigh | drainMedium | drainLow | reviveRegen | revivePower | reviveRush | reviveShell
   deriving Repr, DecidableEq, FromJson
 
+inductive SkillRule
+  | maskBurn | almightyFire | spreadBurn | toDark | alternate | darkBonus
+  | overcharge | cheapMark | physical | selfFire | fateShot | extraFire
+  | darkCast | cycling | drawDark | drawEither | drawLight | thunderBurn
+  deriving Repr, DecidableEq, FromJson
+
+def SkillRule.raw : SkillRule → Bool
+  | .cheapMark | .physical | .extraFire | .drawLight => false
+  | _ => true
+
 inductive HitRule
+  | skill (rule : SkillRule)
   | alternating | sacrifice | firstExposed | burnMark | steal | cheater
   | consume | successive | defensiveMode | faster | opening | initiative
   | frenzy | frenzyBase | fullEnergy | gradientPlus | stunReplay | lightCrit
@@ -68,7 +79,7 @@ inductive HitRule
   deriving Repr, DecidableEq, FromJson
 
 inductive Op
-  | hitRule | buffRule | lifeRule
+  | hitRule | buffRule | lifeRule | skillRule
   | wheelDraw | maskOnBase | parrySpin | almightyAP | sunMoon
   | invert | stun | linkedPower | linkedRush | linkedShell
   | cleanHeal | precision | freeze | spinOne | startB | doubleBurn | timedBurn
@@ -106,6 +117,7 @@ structure Rule where
   hitRule : Option HitRule := none
   intercept : Option BuffOrder.Rule := none
   reaction : Option LifeRule := none
+  skillRule : Option SkillRule := none
   deriving Repr, DecidableEq, FromJson
 
 abbrev Book := Array (Option Rule)
@@ -119,9 +131,14 @@ def lifeRules (book : Book) (u : Fighter) : List (Nat × LifeRule) :=
 def hasLifeRule (book : Book) (u : Fighter) (rule : LifeRule) : Bool :=
   (lifeRules book u).any (·.2 == rule)
 
+def hasSkillRule (book : Book) (u : Fighter) (rule : SkillRule) : Bool :=
+  u.equipped.any fun id => ((book[id]?.join).bind Rule.skillRule) == some rule
+
 def hitRules (book : Book) (u : Fighter) : List HitRule :=
   let equipped := u.equipped.filterMap fun id => do
     let r ← book[id]?.join
+    if let some skill := r.skillRule then
+      if skill.raw then return HitRule.skill skill else none
     match r.reaction with
     | some .counterCharge => some HitRule.gradientCounter
     | some .freezeWard => some .frozenWard
@@ -428,9 +445,9 @@ inductive Affinity | neutral | weak | resistant | blocked | absorbed deriving Re
 def converted (book : Book) (u v : Fighter) (mode : Mode) (input : Element) :
     Except Err Element := do
   let ctx : Context := {mode,tags.element := some input}
-  let mut choices := []
+  let mut choices := if input != .physical && hasSkillRule book u .physical then [Element.physical] else []
   for (axis,element) in [(Axis.convertDark,Element.dark),(.convertVoid,.void),(.convertPhysical,.physical)] do
-    if !(← adjustments book axis u v ctx).isEmpty then choices := element :: choices
+    if !(← adjustments book axis u v ctx).isEmpty && !choices.contains element then choices := element :: choices
   match choices with
   | [] => return input
   | [out] => return out
