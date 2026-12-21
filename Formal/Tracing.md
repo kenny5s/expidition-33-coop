@@ -2,7 +2,40 @@
 
 Use the Steam overlay from this checkout on build **23765773**. F6 works in singleplayer or co-op and does not arm sync. Both players need the same bridge for multiplayer. Each PC records locally, with no trace data in the game packets. Use a disposable private checkpoint because gameplay can autosave.
 
-## Capture
+## Record a series of battles
+
+Prepare a [private overlay](../NativeCoop/START-HERE.md) with this bridge. In PowerShell 7 at the repository root, point `$View` to its Play folder. Run the command before launching or while exploring. Leave the window open for Lean to check each finalized recording.
+
+```powershell
+$View = 'C:\path\to\Play'
+.\Formal\TraceSession.ps1 -View $View -Mode Auto -Detail Effects -Probe stats.SetHP,manager.RegisterPendingResurrect -Watch
+```
+
+Play normally. Keep the game open between battles. The battle manager opens a file and its `StopBattleSystems` return closes it. Each actor's `OnTurnStart` and `OnTurnEnded` returns, manager turn callbacks, attack sequences and action effects share the same timeline. This keeps queued events and extra turns by the same actor visible. A world poll or a late hook can also open a recording.
+
+Use `-RequireBattle` to require manager start and stop markers around at least one turn. The strict check pairs each actor turn start with a manager return, checks manager identity and requires the same actor to end that turn before the next one starts. The final turn may go straight into battle cleanup. A different order makes the battle check inconclusive. The default check still examines complete damage paths in partial battles. Neither check can detect two entirely unobserved callbacks.
+
+In another PowerShell 7 window, set the same `$View` and choose a new set of probes. Each command replaces the previous selection.
+
+```powershell
+.\Formal\TraceSession.ps1 -View $View -Mode Auto -Detail Passives -Probe stats.TryParryHitFromCharacter,stats.TryDodgeHitFromCharacter
+.\Formal\TraceSession.ps1 -View $View -Mode Status
+```
+
+The bridge polls the local control file about once per second. Between battles a change takes effect when read. Mid-battle it waits for the next turn or battle. Compare the requested revision with the last bridge report. The trace records each hook selection in a `scope` block. The UE4SS log names missing functions. A new scope replaces the active hook set without resetting damage IDs. Callbacks no longer selected go dormant. Only local observer names are accepted. A new observer cannot execute Lua or change a return value.
+
+| Setting | What it records |
+|---|---|
+| Core | Damage phases, cancellations and battle, turn and sequence markers |
+| Effects | Core plus health, AP, buffs, shields, death, revival and defense signals |
+| Passives | Effects plus loaded raw passive callbacks from the local atlas. Run the atlas scan first. |
+| Probe | Up to 16 additional function names per selection, 64 distinct extra registrations per launch. Use `stats`, `actor`, `manager`, `damage` or `buffs` followed by a dot and a simple Blueprint method name. |
+
+Extra probes record return order and a recording-local subject ID. They do not read arbitrary arguments or infer which passive caused a change. Adding new parameter decoding or a different class family still requires updating the bridge. The Lean checker can change and replay finished files while the game runs.
+
+Ctrl+C stops the watcher. The in-game setting persists in the private view. Use `-Mode Manual` to return to F6 between fights or `-Mode Off` to stop immediately and mark an open file incomplete. Run `-CheckAll` to recheck finished files once. Close the game normally before unmounting.
+
+## Capture manually
 
 1. Prepare a fresh [overlay](../NativeCoop/START-HERE.md). Keep the view outside the Steam installation. Use the same view in both commands below.
 2. For individual passive returns, run [the atlas scan](../Tools/CombatAtlas/README.md) and generate the optional hook list from the repository root. Without the list you can still check the phases of each hit.
@@ -28,7 +61,7 @@ pwsh -NoProfile -File .\Formal\VerifyTrace.ps1 -View $View -RequireQueuedRevival
 
 This option requires one actor to have a `Resurrect` return, a public death return, at least one completed `Cancel(0)` exit and then a `ResurrectInternal` return in that order. The checker tracks actors separately and excludes overlapping requests from the match. It returns exit 2 if the recording lacks this pattern, including earlier builds without the hooks. Immediate revival or a combo that ends on the lethal strike can be valid gameplay and still produce an inconclusive result for this test.
 
-The private recordings are under `Play\Sandfall\Binaries\Win64\ue4ss\Mods\NativeCoop\combat-*.e33trace`. Keep them out of releases. Close the game normally before unmounting. Remove `combat-hooks.txt` with the game closed to disable passive probes on the next run. No hooks are requested before F6. Once bound, callbacks remain dormant between recordings until game exit.
+The private recordings are under `Play\Sandfall\Binaries\Win64\ue4ss\Mods\NativeCoop\combat-*.e33trace`. Keep them out of releases. A fresh view defaults to manual recording with no hooks requested until F6. Switch to Effects to disable passive probes.
 
 ## Read the result
 
@@ -82,3 +115,9 @@ The updated tracer captured 328 events in one fight. All 11 completed damage pat
 | 290–328 | Two more damage objects completed against the revived actor. The second included another public death. |
 
 The player confirmed the automatic passive activation. The recording establishes callback order for this encounter. It cannot identify the initiating passive or prove that all enemy sequences defer revival to the same point. For synchronization, preserve the pending request and wait for the host's completion event before treating the character as alive.
+
+## Two battles in one launch
+
+On build 23765773, automatic capture opened two files on `StartBattleNEW` and closed both on `StopBattleSystems`. The first contained 772 events and five turns. The second contained 1,932 events and 22 turns. All 27 actor starts paired with manager returns. In both battles the final turn reached cleanup without a separate actor end. Both captures included callbacks after the start of the battle ending flow, so closing at that earlier signal would have cut off the lethal hit.
+
+The first file recorded 16 `stats.SetHP` calls. Between battles the session switched to defense, shield and pending-revival probes. All four fired in the second battle, with no further `stats.SetHP` events. The bridge enabled `stats.AddBreakBarDamage` after event 523 at a turn boundary and recorded 29 returns. Lean matched 53 completed damage paths. Another 22 returns carried cancellation codes 0, 2 or 3. These counts do not validate numerical effect amounts, RNG, or a universal order for all encounters.

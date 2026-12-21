@@ -14,6 +14,15 @@ def test(filename, text, code, message, *flags):
 
 good = Path(sys.argv[1]).read_text(encoding="ascii")
 dest = Path(sys.argv[1]).with_suffix(".invalid.e33trace")
+session = Path(sys.argv[1]).with_suffix(".session.e33trace").read_text(encoding="ascii")
+test(dest, session, 0, "turn.start 2", "--require-battle")
+test(dest, session.replace("battle.stop 0", "battle.ending 0"), 2, "Partial battle coverage", "--require-battle")
+test(dest, session.replace("turn.manager 0", "turn.skip 0", 1), 2, "Partial battle coverage", "--require-battle")
+test(dest, session.replace("turn.end 0 0 2", "turn.end 0 0 4"), 2, "Partial battle coverage", "--require-battle")
+test(dest, session.replace("probe.manager.RegisterPendingResurrect 0", "probe.stats.SetHP 0"),
+     2, "Unregistered hook")
+test(dest, session.replace("scope 0 ", "scope 1 "), 2, "Invalid hook scope")
+test(dest, session.replace("turn.start 0 0 ", "turn.start 1 0 "), 1, "invalid boundary")
 test(dest, good.replace("13 20 clamp", "13 20 public").replace("15 20 public", "15 20 clamp"),
      1, "damage 5 (finish)")
 test(dest, good.replace("8 20 active", "8 20 modifier"), 1, "damage 5 (finish)")

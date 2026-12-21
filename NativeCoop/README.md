@@ -83,7 +83,7 @@ This moves the managed loader and proxy into an inactive, uniquely named directo
 
 ## Architecture and limits
 
-For local diagnostics, **F6** starts and stops a [combat trace](../Formal/Tracing.md) for the Lean order checker. It works independently of F8. Start and stop at quiet turns in the same battle.
+For local diagnostics, **F6** starts and stops a [combat trace](../Formal/Tracing.md) independently of F8. Developers can also [record consecutive battles](../Formal/Tracing.md#record-a-series-of-battles) and change probes while the game stays open.
 
 - The server accepts one peer over TCP with TLS, an invitation-pinned certificate and a random session secret. Only private IPv4 or loopback addresses are accepted. Both sides send bounded input and state frames with monotonic timestamps. There is no video stream or remote script execution.
 - A local UE4SS Lua bridge samples gameplay on the game thread about every 50 ms. The companion polls XInput on an 8 ms timer and mirrors each physical controller into its own virtual slot on the other PC. A separate watchdog releases held controls on stale data. Local physical controllers also feed their own game directly.

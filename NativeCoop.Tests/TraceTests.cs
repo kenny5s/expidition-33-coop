@@ -2,13 +2,18 @@ using MoonSharp.Interpreter;
 
 internal static class TraceTests
 {
-    public static string Capture()
+    public static string Capture(string? sessionFile = null)
     {
         var vm = new Script();
         var dir = AppContext.BaseDirectory;
         vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
         vm.Globals["tracer"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "combat_trace.lua")));
-        return vm.DoString("""
+        string Run(string script)
+        {
+            try { return vm.DoString(script).String; }
+            catch (ScriptRuntimeException e) { throw new InvalidOperationException(e.DecoratedMessage, e); }
+        }
+        var manual = Run("""
             Key.F6=6
             local files, hooks, paths={}, {}, {}
             local missing=true
@@ -24,7 +29,7 @@ internal static class TraceTests
                     if not text then return end
                     return {read=function() return text end,close=function() end}
                 end
-                assert(mode=="wb" and not files[path])
+                assert(mode=="wb" and (not files[path] or path==folder.."combat-status.txt"))
                 files[path]=""
                 return {write=function(_,s) files[path]=files[path]..s return true end,
                     flush=function() return true end,close=function() return true end}
@@ -123,7 +128,61 @@ internal static class TraceTests
             for i=1,2050 do event("InitFinalDamages",a) end
             tracer.poll()
             assert(file(4):find("overflow"))
+            local function command(c,opts)
+                files[folder.."combat-control.txt"]=string.rep(c,32).." "..opts.."\n"
+                for i=1,20 do tracer.poll() end
+            end
+            actor.AC_jRPG_CharacterStats=hero
+            local manager=pc.AC_jRPG_BattleManager
+            command("a","auto effects\nstats.SetHP")
+            assert(hooks.SetHP and not file(5))
+            event("StartBattle",manager)
+            event("StartBattleNEW",manager)
+            pc.fight=true
+            tracer.world(pc)
+            event("OnTurnStart",actor)
+            event("StartCharacterTurn",manager)
+            tracer.poll()
+            event("SetHP",hero)
+            event("OnBattleSequenceStarts",actor)
+            event("ProcessDealtRawDamages",stats,a)
+            closeHit(a,false)
+            event("OnBattleSequenceFinished",actor)
+            command("b","auto core\nmanager.RegisterPendingResurrect")
+            assert(not hooks.RegisterPendingResurrect)
+            event("OnTurnEnded",actor)
+            event("OnTurnStart",actor) -- extra turn, same actor
+            event("StartCharacterTurn",manager)
+            tracer.poll()
+            event("SetHP",hero) -- old registration is dormant
+            event("RegisterPendingResurrect",manager)
+            event("StopBattleSystems",manager)
+            tracer.world(pc) -- stale true must not reopen the battle
+            assert(file(5):find(" ok\n$") and not file(6),file(5))
+            local _,count=file(5):gsub("probe.stats.SetHP","")
+            assert(count==2 and file(5):find("probe.manager.RegisterPendingResurrect"),file(5))
+            automatic=file(5)
+            pc.fight=false
+            tracer.world(pc)
+            command("c","auto effects\nstats.Invalid/Path")
+            assert(files[folder.."combat-status.txt"]:find("rejected"))
+            event("StartBattle",manager)
+            event("OnTurnStart",actor)
+            event("ProcessDealtRawDamages",stats,b)
+            closeHit(b,false)
+            event("StopBattleSystems",manager)
+            assert(file(6):find(" ok\n$") and automatic==file(5))
+            command("d","off core")
+            event("StartBattle",manager)
+            assert(not file(7))
+            command("e","auto effects")
+            pc.fight=true
+            tracer.world(pc)
+            tracer.leave()
+            assert(file(7):find("map%-change"))
             return good
-            """).String;
+            """);
+        if (sessionFile != null) File.WriteAllText(sessionFile, vm.Globals.Get("automatic").String);
+        return manual;
     }
 }

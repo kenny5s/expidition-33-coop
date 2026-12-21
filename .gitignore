@@ -9,3 +9,6 @@ JsonAsAsset
 /dist/
 *.e33trace
 combat-hooks.txt
+combat-control.txt
+combat-status.txt
+combat-control-*.tmp

@@ -4,6 +4,7 @@ param(
     [string]$Recording,
     [switch]$ShowEvents,
     [switch]$RequireQueuedRevival,
+    [switch]$RequireBattle,
     [string]$LeanBin
 )
 $ErrorActionPreference = 'Stop'
@@ -22,9 +23,10 @@ if ($Recording) {
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 }
 if (!$file -or $file.Extension -ne '.e33trace') { throw 'No recording found. Press F6 to start and again to finish.' }
-# Previous v1 observers lack the optional cancellation and revival probes.
+# Known v1 observers are still readable without automatic battle markers.
 $installed = (Get-FileHash -LiteralPath "$dir\Scripts\combat_trace.lua").Hash
-$prior = @('39B3DFCE6233D1699E77F21537861F55F922DB92E6DD469F9DC6B7FFB1D950E6',
+$prior = @('97CF02E6B7A588A1F829265A6F73A7593116FDC18DC08358F65712195540D53F',
+           '39B3DFCE6233D1699E77F21537861F55F922DB92E6DD469F9DC6B7FFB1D950E6',
            'B2AAAE0F698D5527577C192F20D85E3F7C545F3245695008303B1202E90C7E91')
 if ($installed -notin $prior -and
     $installed -ne (Get-FileHash -LiteralPath "$root\NativeCoop\Bridge\combat_trace.lua").Hash) {
@@ -45,6 +47,7 @@ try {
     $flags = @()
     if ($ShowEvents) { $flags += '--verbose' }
     if ($RequireQueuedRevival) { $flags += '--require-queued-revival' }
+    if ($RequireBattle) { $flags += '--require-battle' }
     & lake env lean -DwarningAsError=true --run CheckTrace.lean $file.FullName @flags
     $result = $LASTEXITCODE
 } finally {

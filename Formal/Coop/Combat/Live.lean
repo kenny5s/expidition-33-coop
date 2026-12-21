@@ -11,6 +11,43 @@ def core := ["dealt","received","active","init","final","absorb","notify","clamp
 def notes := ["ReduceHP","RecoverHP","ActivateBuff","GainAP","AddShieldPoints","Resurrect","ResurrectInternal",
   "OnDeathPublic","OnResurrectedPublic","OnHealedPublic","OnParrySuccess","OnDodgeSuccess"]
 
+def boundaries := ["battle.start","battle.new","battle.trigger","battle.ready","battle.ending",
+  "battle.stop","turn.manager","turn.skip","turn.start","turn.end","sequence.start","sequence.end","sequence.effect"]
+
+/-- Conservative coverage check. The manager returns after the acting
+character's OnTurnStart. A battle can end without a final OnTurnEnded.
+Other patterns remain available for per-damage checks. -/
+inductive TurnCoverage where
+  | idle | opening (actor : Nat) | active (actor : Nat) | ended | incomplete
+  deriving DecidableEq, Repr
+
+def TurnCoverage.step (s : TurnCoverage) (tag : String) (subject : Nat) : TurnCoverage :=
+  match tag, s with
+  | "turn.start", .idle => .opening subject
+  | "turn.manager", .opening actor => .active actor
+  | "turn.end", .active actor => if actor == subject then .idle else .incomplete
+  | "turn.start", _ | "turn.manager", _ | "turn.end", _ => .incomplete
+  | "battle.stop", .idle | "battle.stop", .active _ => .ended
+  | "battle.stop", _ => .incomplete
+  | _, _ => s
+
+theorem matching_turn_end (actor subject : Nat) :
+    (TurnCoverage.active actor).step "turn.end" subject = .idle ↔ actor = subject := by
+  simp [TurnCoverage.step]
+
+theorem consecutive_turns_same_actor (actor manager : Nat) :
+    (((TurnCoverage.active actor).step "turn.end" actor).step "turn.start" actor).step
+      "turn.manager" manager = .active actor := by
+  simp [TurnCoverage.step]
+
+def extraProbe (tag : String) : Bool :=
+  match tag.splitOn "." with
+  | ["probe", owner, name] =>
+      ["stats","actor","manager","damage","buffs"].contains owner &&
+      name.length ≤ 96 && name.toList.head?.any Char.isAlpha &&
+      name.toList.all (fun c => c.isAlphanum || c == '_')
+  | _ => false
+
 def rawLabels := [(10828,"dealt"),(10895,"received"),(10954,"active"),(10990,"init"),(11026,"final")]
 def tailLabels := [(16167,"absorb"),(17502,"notify"),(16240,"clamp"),(17447,"public"),(17362,"deathcheck")]
 
@@ -195,6 +232,10 @@ def observeExit (a : Audit) (s : Segment) (r : Row) : Audit := Id.run do
 def observe (a : Audit) (r : Row) : Except String Audit := do
   if r.seq != a.count+1 || r.tick < a.tick then throw "gap, duplicate or decreasing tick"
   let next := {a with count := r.seq, tick := r.tick}
+  if boundaries.contains r.tag || extraProbe r.tag then
+    if r.key != 0 || r.source != 0 || r.target == 0 || r.slot != 0 || r.reason != 0 || r.crit then
+      throw "invalid boundary or probe identity"
+    return next
   if notes.contains r.tag then
     if r.key != 0 || r.target == 0 || r.slot != 0 then throw "invalid actor observation"
     return observeLife next r

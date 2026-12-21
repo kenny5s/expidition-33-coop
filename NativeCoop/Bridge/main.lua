@@ -114,6 +114,7 @@ local function capture()
     local address = world:GetAddress()
     if worldId and worldId ~= address then
         -- Fallback for world replacements that didn't go through LoadMap.
+        Trace.leave()
         if armed then loads = loads + 1 end
         invalidate()
     end
@@ -132,6 +133,9 @@ local function capture()
         end
     end
     local label = map .. " " .. name(controller:GetClass())
+    if not loading and name(controller:GetClass())=="BP_jRPG_Controller_World_C" then
+        pcall(Trace.world,controller)
+    end
     if not armed then return nil, "standby " .. label end
     if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) then
         return {mode="M", map=map, reason="pause"}

@@ -6,7 +6,7 @@ using RemotePlay;
 
 if (args is ["--trace-fixture", var traceFile])
 {
-    File.WriteAllText(traceFile, TraceTests.Capture());
+    File.WriteAllText(traceFile, TraceTests.Capture(Path.ChangeExtension(traceFile, ".session.e33trace")));
     return;
 }
 

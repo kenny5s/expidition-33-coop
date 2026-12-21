@@ -1,12 +1,19 @@
--- F6 is a local diagnostic. All /Game/ hooks are post callbacks. Never
--- return a value to Unreal or retain a UObject or RemoteUnrealParam.
+-- Local read-only trace. All /Game/ hooks are post callbacks. Do not
+-- return values to Unreal or retain UObjects or RemoteUnrealParams.
 local Trace = {}
-local current, directory
-local installed, hooks = {}, {}
-local tick, fileIndex = 0, 0
-local function add(tag, asset, fn, mode)
+local current, directory, pending
+local installed, hooks, reserved = {}, {}, {}
+local tick, fileIndex, dynamicCount = 0, 0, 0
+local profile={rev="default",mode="manual",detail="passives",extra={}}
+local lastCommand, primed, retry, blocked, worldBattle = nil, false, 0, false, false
+local function hook(tag,asset,fn,mode)
     local cls=asset:match("([^/]+)$")
-    hooks[#hooks+1]={tag=tag,path=asset.."."..cls.."_C:"..fn,mode=mode}
+    return {tag=tag,path=asset.."."..cls.."_C:"..fn,mode=mode}
+end
+local function add(tag,asset,fn,mode)
+    local h=hook(tag,asset,fn,mode)
+    reserved[h.path:lower()]=true
+    hooks[#hooks+1]=h
 end
 
 local damage="/Game/Gameplay/Battle/BP_BattleDamages"
@@ -37,28 +44,78 @@ for _,name in ipairs({"OnDeathPublic","OnResurrectedPublic","OnHealedPublic","On
     add(name,actor,name,"actor")
 end
 
--- Developer-only manifest from the pinned local atlas. It can only select
--- Lumina classes and the two raw damage methods. No arbitrary Lua or paths.
-local regularHooks=#hooks
-local function manifest()
-    local f=io.open(directory.."combat-hooks.txt","rb")
+-- Keep these markers in every profile. Turn owners use the same stats
+-- identities as damage events. These are callback returns, not frame times.
+local manager="/Game/jRPGTemplate/Blueprints/Components/AC_jRPG_BattleManager"
+local groups={stats=stats,actor=actor,manager=manager,damage=damage,buffs=buffs}
+local milestones={
+    {"battle.start","StartBattle"},{"battle.new","StartBattleNEW"},
+    {"battle.trigger","TriggerBattleStartEvents"},{"battle.ready","OnAllBattleStartEventsTriggered"},
+    {"battle.ending","StartBattleEndFlow"},{"battle.stop","StopBattleSystems"},
+    {"turn.manager","StartCharacterTurn"},{"turn.skip","OnTurnSkipped"}
+}
+local markers=#hooks+1
+for _,pair in ipairs(milestones) do add(pair[1],manager,pair[2],"marker") end
+add("turn.start",actor,"OnTurnStart","actor")
+add("turn.end",actor,"OnTurnEnded","actor")
+add("sequence.start",actor,"OnBattleSequenceStarts","actor")
+add("sequence.end",actor,"OnBattleSequenceFinished","actor")
+add("sequence.effect",actor,"ActivateActionEffect","actor")
+
+-- The control file selects data observers only. No evaluation, file paths,
+-- object writes, or calls to game functions supplied by the operator.
+local function read(name,limit)
+    local f=io.open(directory..name,"rb")
     if not f then return end
-    local data=f:read(65537) or ""
+    local data=f:read(limit+1) or ""
     f:close()
-    assert(#data<=65536 and data:sub(-1)=="\n")
+    return data
+end
+local function parse(data)
+    assert(#data<=4096 and data:sub(-1)=="\n")
+    local rev,mode,detail,rest=data:match("^(%x+) (%l+) (%l+)\n(.*)$")
+    assert(rev and #rev==32 and (mode=="auto" or mode=="manual" or mode=="off"))
+    assert(detail=="core" or detail=="effects" or detail=="passives")
+    local spec={rev=rev,mode=mode,detail=detail,extra={}}
     local seen={}
+    for name in rest:gmatch("[^\n]+") do
+        local group,fn=name:match("^(%l+)%.([%a][%w_]*)$")
+        assert(group and groups[group] and #fn<=96 and #spec.extra<16)
+        assert(not fn:lower():find("^executeubergraph") and not fn:lower():find("delegatesignature"))
+        local h=hook("probe."..name,groups[group],fn,group=="actor" and "actor" or "marker")
+        local key=h.path:lower()
+        assert(not reserved[key] and not seen[key])
+        seen[key]=true
+        spec.extra[#spec.extra+1]=h
+    end
+    return spec
+end
+local function manifest()
+    local data=read("combat-hooks.txt",65536)
+    if not data then return {} end
+    assert(#data<=65536 and data:sub(-1)=="\n")
+    local seen,result={},{}
     for row in data:gmatch("[^\r\n]+") do
         local side,asset=row:match("^([DR]) (/Game/Gameplay/Lumina/[%w_+/%-]+)$")
         local name=asset and (asset:match("/(BP_[%w_+%-]+)$") or asset:match("/(Foretell_FreeAimShotsConsumeForDMG%+)$"))
-        assert(name and #asset<=240 and #hooks<300)
+        assert(name and #asset<=240 and #result<244)
         local tag=side.."."..name
         assert(not seen[tag])
         seen[tag]=true
-        add(tag,asset,side=="D" and "ProcessDealtRawDamages" or "ProcessReceivedRawDamages",1)
+        result[#result+1]=hook(tag,asset,side=="D" and "ProcessDealtRawDamages" or "ProcessReceivedRawDamages",1)
     end
+    return result
 end
 
 local function say(s) print("[NativeCoop] trace "..s.."\n") end
+local function report(message)
+    if profile.rev=="default" and not lastCommand then return end
+    pcall(function()
+        local f=assert(io.open(directory.."combat-status.txt","wb"))
+        f:write(profile.rev.." "..profile.mode.." "..profile.detail.." "..message.."\n")
+        f:close()
+    end)
+end
 local function emit(s,line)
     if #s.lines>=2048 then s.failure="overflow" return end
     s.lines[#s.lines+1]=line.."\n"
@@ -82,7 +139,7 @@ local function stop(status)
     if not ok then
         pcall(function() s.file:close() end)
         say("write failed, discard "..s.name)
-    else say(reason.." "..s.name.." ("..s.count.." events)") end
+    else report(reason.." "..s.name.." events="..s.count) say(reason.." "..s.name.." ("..s.count.." events)") end
 end
 
 local function address(obj)
@@ -107,7 +164,7 @@ local function record(s,h,ctx,...)
     if s.count>=50000 then s.failure="limit" return end
     local self=param(ctx)
     local key,src,dst,reason,critical,instance=0,0,0,0,0,0
-    if h.mode=="stats" or h.mode=="actor" then
+    if h.mode=="stats" or h.mode=="actor" or h.mode=="marker" then
         if h.mode=="actor" then dst=id(s,self.AC_jRPG_CharacterStats)
         else dst=id(s,self) end
         assert(dst>0)
@@ -140,24 +197,27 @@ local function record(s,h,ctx,...)
         key,src,dst,reason,critical,instance))
 end
 
+local onHook
 local function bind(h)
-    if installed[h.tag] then return true end
+    local path=h.path:lower()
+    if installed[path] then return installed[path]==h.tag end
+    local extra=h.tag:sub(1,6)=="probe."
+    if extra and dynamicCount>=64 then return false end
     if StaticFindObject then
         local fn=StaticFindObject(h.path)
         if not fn or not fn:IsValid() then return false end
     end
     local pre,post=RegisterHook(h.path,function(...)
-        local s=current
-        if s and s.ready and not s.failure and s.bound[h.tag] then
-            if not pcall(record,s,h,...) then s.failure="unreadable-"..h.tag end
+        if (current or profile.mode=="auto") and not pcall(onHook,h,...) then
+            if current then current.failure="unreadable-"..h.tag end
         end
     end)
     if type(pre)~="number" and type(post)~="number" then return false end
-    installed[h.tag]=true
+    installed[path]=h.tag
+    if extra then dynamicCount=dynamicCount+1 end
     return true
 end
--- Missing StaticFindObject lookups are expensive on a large map. Discover
--- instances once at the quiet turn. Never rescan during an attack.
+-- Discover equipped classes at a boundary, never every few seconds.
 local function loadedPassives()
     local active={}
     local any=false
@@ -170,40 +230,59 @@ local function loadedPassives()
     end
     if any then return active end
 end
-local function tryBind(s,h)
-    if s.bound[h.tag] then return true end
-    local ok,found=pcall(bind,h)
-    if not ok or not found then return false end
-    s.bound[h.tag]=true
-    emit(s,"hook "..h.tag)
-    return true
-end
-local function scan(s)
-    -- Core hooks come first in the list. A late load must not cause
-    -- expensive optional discovery before the battle classes exist.
-    local missing
+local function prepare(spec,discover)
+    local result={tags={},bound={},missing={},ready=true}
+    local function selectHook(h)
+        local ok,found=pcall(bind,h)
+        if ok and found then
+            result.tags[#result.tags+1]=h.tag
+            result.bound[h.tag]=true
+            return true
+        end
+        result.missing[#result.missing+1]=h.tag
+        return false
+    end
     for i=1,core do
-        local h=hooks[i]
-        if not tryBind(s,h) then missing=missing or h.tag end
+        if not selectHook(hooks[i]) then result.ready=false end
     end
-    if missing then
-        if s.missing~=missing then say("waiting for "..missing.." to load") end
-        s.missing=missing
-        return
+    -- The transition markers must be available before the first encounter.
+    for i=markers,#hooks do selectHook(hooks[i]) end
+    if not result.ready then return result end
+    for i=core+1,markers-1 do
+        if spec.detail~="core" or hooks[i].tag=="cancel" then selectHook(hooks[i]) end
     end
-    for i=core+1,regularHooks do tryBind(s,hooks[i]) end
-    if #hooks>regularHooks then
+    for _,h in ipairs(spec.extra) do selectHook(h) end
+    if discover and spec.detail=="passives" and #spec.passives>0 then
         local ok,loaded=pcall(loadedPassives)
-        for i=regularHooks+1,#hooks do
-            local h=hooks[i]
-            if not ok or not loaded or loaded[h.tag:sub(3)] then tryBind(s,h) end
+        -- A manual request may do a one-off exhaustive lookup. Do not
+        -- stall a live battle if class discovery is unavailable.
+        local all=spec.mode=="manual" and (not ok or not loaded)
+        if not all and (not ok or not loaded) then
+            result.missing[#result.missing+1]="passive-discovery"
+        else
+            for _,h in ipairs(spec.passives) do
+                if all or loaded[h.tag:sub(3)] then selectHook(h) end
+            end
         end
     end
+    return result
+end
+
+local function activate(s,p,origin)
+    if not p or not p.ready then return end
+    local initial=not s.ready
+    s.bound=p.bound
+    emit(s,"scope "..s.count.." "..profile.mode.." "..profile.detail.." "..origin.." "..#p.missing)
+    for _,tag in ipairs(p.tags) do emit(s,"hook "..tag) end
     emit(s,"ready")
     s.ready=true
-    say("recording "..s.name.." (F6 to finish)")
+    if #p.missing>0 then say("unavailable "..table.concat(p.missing,",")) end
+    if initial then say("recording "..s.name.." (F6 to finish)") end
+    report("recording "..s.name.." "..origin.." hooks="..#p.tags.." missing="..#p.missing)
 end
-local function start()
+
+local function start(origin)
+    if current then return end
     local name
     repeat
         fileIndex=fileIndex+1
@@ -213,45 +292,145 @@ local function start()
         exists:close()
     until false
     local file=assert(io.open(directory..name,"wb"))
-    current={file=file,name=name,start=tick,ids={},last=0,lines={},count=0,bound={}}
-    emit(current,"E33TRACE 1 23765773")
-    scan(current)
+    current={file=file,name=name,start=tick,ids={},last=0,lines={},count=0,bound={},
+        auto=origin~="manual",turns=0,seenWorld=worldBattle}
+    emit(current,"E33TRACE 2 23765773")
+    activate(current,primed,origin)
+    if not current.ready then say("waiting for required hooks") end
     flush(current)
+end
+
+local function finish(status)
+    if current and current.auto then blocked=true end
+    stop(status)
+end
+
+onHook=function(h,...)
+    local tag=h.tag
+    local beginning=tag=="battle.start" or tag=="battle.new" or tag=="battle.trigger"
+    if profile.mode=="auto" and not current and
+        (beginning or (not blocked and (tag=="battle.ready" or tag=="turn.start"))) then
+        start(beginning and "manager" or "late")
+    end
+    local s=current
+    if not s then return end
+    if s.ready and not s.failure and s.bound[tag] then record(s,h,...) end
+    if tag=="turn.start" then
+        s.turns=s.turns+1
+        s.boundary=true
+        if s.auto and s.turns==1 then s.discover=true end
+    elseif tag=="battle.ready" then
+        if s.auto then s.discover=true end
+    elseif tag=="battle.stop" and s.auto then
+        finish("ok")
+    end
+end
+
+local function configure(spec)
+    spec.passives=spec.detail=="passives" and manifest() or {}
+    return spec
+end
+
+local function controls()
+    local data=read("combat-control.txt",4096)
+    if not data or lastCommand==data then return end
+    lastCommand=data
+    local ok,spec=pcall(function() return configure(parse(data)) end)
+    if not ok then say("invalid trace configuration") report("rejected") return end
+    if spec.mode=="off" then
+        pending=nil
+        if current then finish("disabled") end
+        profile,primed,worldBattle,blocked=spec,false,false,false
+        report("off")
+    elseif current then
+        pending=spec
+        report("pending "..spec.rev.." until next turn or battle")
+    else
+        profile,primed,retry=spec,false,0
+        report("configured")
+    end
+end
+
+local function step()
+    if tick==1 or tick%20==0 then controls() end
+    local s=current
+    if s and s.failure then finish(s.failure) return end
+    if pending and (not s or s.boundary) then
+        local p=prepare(pending,s~=nil)
+        if p.ready or not s then
+            profile,primed,pending=pending,p,nil
+            if s then
+                s.discover=false
+                activate(s,p,"change")
+            else report("configured") end
+        end
+    end
+    if not s then
+        if profile.mode=="auto" and (not primed or not primed.ready) and tick>=retry then
+            primed=prepare(profile,false)
+            retry=tick+40
+            report(primed.ready and "armed" or "waiting")
+        end
+        return
+    end
+    if not s.ready and (tick-s.start)%20==0 then
+        primed=prepare(profile,true)
+        activate(s,primed,"late")
+    elseif s.ready and s.discover and profile.detail=="passives" then
+        local p=prepare(profile,true)
+        if p.ready then primed=p activate(s,p,"discovery") end
+    end
+    s.boundary,s.discover=nil,nil
+    flush(s)
 end
 
 function Trace.poll()
     tick=tick+1
-    local s=current
-    if not s then return end
-    if s.failure then stop(s.failure) return end
-    local ok=pcall(function()
-        if not s.ready and (tick-s.start)%20==0 then scan(s) end
-        flush(s)
-    end)
-    if not ok then stop("io-error") end
+    if not pcall(step) then
+        if current then finish("io-error") end
+        say("could not update trace")
+    end
+end
+
+-- Independent of F8 and co-op state. A polling fallback is labelled so a
+-- late attachment cannot masquerade as a manager-observed battle start.
+function Trace.world(pc)
+    if profile.mode~="auto" and not (current and current.auto) then return end
+    local active=pc:IsInBattle()
+    if active~=true and active~=false then return end
+    worldBattle=active
+    if active then
+        if not current and not blocked then start("world") end
+        if current then current.seenWorld=true current.away=nil end
+    else
+        blocked=false
+        local s=current
+        if s and s.auto and s.seenWorld then
+            s.away=(s.away or 0)+1
+            if s.away>=20 then finish("world-exit") blocked=false end
+        end
+    end
 end
 
 function Trace.install(folder)
     directory=folder
     if not Key.F6 then return end
-    local loaded=false
     RegisterKeyBind(Key.F6,function()
         ExecuteInGameThread(function()
-            if current then stop("ok") return end
-            if not loaded then
-                if not pcall(manifest) then
-                    while #hooks>regularHooks do table.remove(hooks) end
-                    say("invalid combat-hooks.txt")
-                    return
-                end
-                loaded=true
-            end
-            if not pcall(start) then stop("io-error") say("could not start") end
+            if current then finish("ok") return end
+            if profile.mode=="off" then return end
+            local ok=pcall(function()
+                profile=configure(profile)
+                primed=prepare(profile,true)
+                start("manual")
+            end)
+            if not ok then finish("io-error") say("could not start") end
         end)
     end)
 end
 
 function Trace.leave()
-    if current then stop("map-change") end
+    if current then finish("map-change") end
+    worldBattle,blocked,primed,retry=false,false,false,0
 end
 return Trace

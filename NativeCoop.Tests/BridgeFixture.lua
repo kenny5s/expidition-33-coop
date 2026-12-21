@@ -76,6 +76,7 @@ end
 -- In-memory bridge. No file or OS access from the script under test.
 os={time=function() return 1000 end}
 io={open=function(path,mode)
+    if path=="combat-control.txt" then return end
     if mode=="wb" then
         if path=="choice.txt" then return {write=function(_,...) choice=table.concat({...}) end,close=function() end} end
         assert(path=="state.txt")
