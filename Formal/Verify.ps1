@@ -97,6 +97,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Companion regression tests failed.' }
     & dotnet $dll --paired-lobby
     if ($LASTEXITCODE -ne 0) { throw 'Two-process lobby test failed.' }
+    & dotnet $dll --paired-lobby --latency 40/80 --jitter 15 --seed 42 --pause 800
+    if ($LASTEXITCODE -ne 0) { throw 'Delayed lobby or interruption recovery failed.' }
+    & dotnet $dll --paired-lobby --latency 600
+    if ($LASTEXITCODE -ne 0) { throw 'Excessive latency did not suspend remote controls.' }
 } finally {
     $env:PATH = $oldPath
     $env:DOTNET_ROOT = $oldDotNet

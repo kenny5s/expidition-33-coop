@@ -105,7 +105,8 @@ internal static class Launcher
         }
     }
 
-    public static async Task Run(string? path, CancellationToken ct, string? role = null, string? source = null)
+    public static async Task Run(string? path, CancellationToken ct, string? role = null, string? source = null,
+        NetworkSimulation? simulation = null)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The Steam launcher requires Windows.");
         var view = Path.GetFullPath(path ?? Path.Combine(AppContext.BaseDirectory, "Play"));
@@ -152,7 +153,7 @@ internal static class Launcher
                     await soloGame.WaitForExitAsync(ct);
                     return;
                 }
-                await using var lobby = new Lobby(new LobbyDevices(bridge), build, campaign);
+                await using var lobby = new Lobby(new LobbyDevices(bridge), build, campaign, simulation);
                 mailbox.Publish(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), lobby);
                 await Overlay("Launch", view, campaign?.UserDir);
                 using var game = Process.GetProcessesByName("SandFall-Win64-Shipping").Single();

@@ -7,7 +7,7 @@ using RemotePlay;
 // routing and Lua. Replace Unreal objects and hardware with the test fixtures.
 internal static class PairedLobby
 {
-    static Process Guest()
+    static Process Guest(string[] options)
     {
         var exe = Environment.ProcessPath!;
         var info = new ProcessStartInfo(exe)
@@ -17,19 +17,32 @@ internal static class PairedLobby
         if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet",StringComparison.OrdinalIgnoreCase))
             info.ArgumentList.Add(typeof(PairedLobby).Assembly.Location);
         info.ArgumentList.Add("--paired-guest");
+        foreach (string option in options) info.ArgumentList.Add(option);
         return Process.Start(info) ?? throw new InvalidOperationException("Could not launch guest fixture");
     }
 
-    public static async Task Run(bool host)
+    public static async Task Run(bool host, string[] options)
     {
+        int pause = 0;
+        var settings = options;
+        if (options is [.., "--pause", var ms])
+        {
+            if (!int.TryParse(ms, out pause) || pause is < 600 or > 4000)
+                throw new ArgumentException("Use --pause 600 to 4000 at the end of the command.");
+            settings = options[..^2];
+        }
+        var simulation = NetworkSimulation.Parse(settings);
+        if (pause > 0 && (simulation == null || simulation.Down + simulation.Up + 2 * simulation.Jitter > 400))
+            throw new ArgumentException("Use --pause with a nonzero delay and at most 400 ms RTT including jitter.");
+        if (host && simulation != null) Console.WriteLine(simulation);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         var token = timeout.Token;
         var vm = BattleTests.Named(host, false);
         var first = new PadState(0x100,0,0,0,0,0,0);
         var second = new PadState(0x200,0,0,0,0,0,0);
         var devices = new TestDevices(first);
-        await using var lobby = new Lobby(devices, new byte[32]);
-        using var child = host ? Guest() : null;
+        await using var lobby = new Lobby(devices, new byte[32], simulation: host ? null : simulation);
+        using var child = host ? Guest(options) : null;
         var input = host ? child!.StandardOutput : Console.In;
         var output = host ? child!.StandardInput : Console.Out;
         async Task Send(string text)
@@ -63,6 +76,8 @@ internal static class PairedLobby
         while (lobby.Page!="paired")
         {
             await lobby.Advance();
+            if (lobby.Page is not ("listen" or "dial" or "paired") || child?.HasExited == true)
+                throw new IOException($"Pairing stopped. {lobby.Note}");
             await Task.Delay(10,token);
         }
         if (lobby.RosterSettings!="R132/Expedition/Ken/Will/Sam|") throw new InvalidDataException("Roster mismatch");
@@ -70,6 +85,27 @@ internal static class PairedLobby
         var mail = new MenuMailbox(folder.FullName);
         try
         {
+            var times = new List<long>();
+            LinkStatus? prior = null;
+            bool expectStall = simulation?.MinimumRtt > 500;
+            var player = devices.Player!;
+            async Task Tick()
+            {
+                try { await Task.Delay(10,token); }
+                catch (OperationCanceledException)
+                {
+                    throw new TimeoutException($"No progress in {lobby.Page}. {lobby.Note}");
+                }
+                await lobby.Advance();
+                if (lobby.Page != "paired") throw new IOException($"Disconnected. {lobby.Note}");
+                vm.DoString("tick()");
+                player.Scene=BattleTests.Read(vm);
+                var sample = lobby.Status;
+                if (sample?.RoundTripMs is long rtt && !ReferenceEquals(prior,sample)) times.Add(rtt);
+                prior = sample;
+                if (expectStall && (player.Outputs != default || player.Update != null))
+                    throw new InvalidDataException("Input or state applied during excessive latency");
+            }
             foreach (var (kind, script, hint) in new[]
             {
                 ('t',"turn()","Sam (P3) chooses"),
@@ -88,20 +124,60 @@ internal static class PairedLobby
                 var observed = BattleTests.Read(vm);
                 if (observed.Battle?.Cue!=kind || !vm.DoString("return battle.hint").String.Contains(hint))
                     throw new InvalidDataException($"No matching {kind} HUD");
-                var player=devices.Player!;
                 player.Scene=observed;
+                if (expectStall)
+                {
+                    while (lobby.Status?.Phase != "stalled") await Tick();
+                    for (int i=0; i<20; i++) await Tick();
+                    if (lobby.Status?.Phase != "stalled") throw new InvalidDataException("Unstable stall");
+                    await Send("stalled");
+                    if (await Receive()!="stalled") throw new InvalidDataException("Peer did not stall");
+                    if (host) Console.WriteLine("Both peers stalled as expected. No remote inputs or corrections.");
+                    break;
+                }
                 var expected = kind is 't' or 'q' ? (host ? new Pads(default,second) : default)
                     : (host ? default : new Pads(first));
-                while (player.Outputs != expected || !lobby.Note.StartsWith("Live") ||
-                    !lobby.Note.Contains("ms RTT") || !host && player.Update?.Battle?.Cue!=kind)
+                // A previous phase can have the same buttons. Exercise the
+                // running clocks and wait for fresh samples before advancing.
+                int start = times.Count;
+                while (times.Count - start < 12 || player.Outputs != expected ||
+                    lobby.Status?.Phase != "live" || !host && player.Update?.Battle?.Cue!=kind)
                 {
-                    await Task.Delay(10,token);
-                    vm.DoString("tick()");
-                    player.Scene=BattleTests.Read(vm);
+                    await Tick();
                 }
                 await Send(kind.ToString());
                 if (await Receive()!=kind.ToString()) throw new InvalidDataException("Unmatched phase");
                 if (host) Console.WriteLine($"Paired {kind}: {hint}, {lobby.Note}");
+            }
+            if (!expectStall)
+            {
+                times.Sort();
+                // Windows TickCount64 can quantize an interval by a system tick.
+                if (times[0] + 16 < simulation?.MinimumRtt)
+                    throw new InvalidDataException($"Observed {times[0]} ms below configured RTT floor");
+                string report = $"RTT over {times.Count} samples (ms)  min {times[0]}  median {times[times.Count/2]}  " +
+                    $"p95 {times[(times.Count*95-1)/100]}  max {times[^1]}";
+                if (host)
+                {
+                    Console.WriteLine($"Host  {report}");
+                    Console.WriteLine($"Guest {await Receive()}");
+                }
+                else await Send(report);
+                if (pause > 0)
+                {
+                    // Both sides have already seen the group defender's held
+                    // input routed to the guest. No controller is disconnected.
+                    if (!host) simulation!.Pause(pause);
+                    while (lobby.Status?.Phase != "stalled" || player.Outputs != default || player.Update != null)
+                        await Tick();
+                    await Send("released");
+                    if (await Receive() != "released") throw new InvalidDataException("Peer failed to release");
+                    while (lobby.Status?.Phase != "live" || player.Outputs != (host ? default : new Pads(first)) ||
+                           !host && player.Update?.Battle?.Cue != 'g') await Tick();
+                    await Send("recovered");
+                    if (await Receive() != "recovered") throw new InvalidDataException("Peer failed to recover");
+                    if (host) Console.WriteLine($"Both peers released controls during the {pause} ms interruption and resumed without reconnecting.");
+                }
             }
             if (host)
             {

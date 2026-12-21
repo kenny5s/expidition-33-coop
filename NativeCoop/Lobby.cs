@@ -93,7 +93,8 @@ internal sealed class LobbyDevices(Bridge bridge) : ILobbyDevices
 
 // Advance the lobby on the companion thread. Network and gamepad I/O during
 // play stays on the session tasks. Await their exit before releasing a pad.
-internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? campaign = null) : IAsyncDisposable
+internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? campaign = null,
+    NetworkSimulation? simulation = null) : IAsyncDisposable
 {
     IPlayer? player;
     Roster? roster;
@@ -105,6 +106,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     SslStream? peer;
     Task? play;
     volatile LinkStatus? link;
+    internal LinkStatus? Status => link;
     CampaignLink? campaignLink;
     long testing, until;
     string? message;
@@ -311,7 +313,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 case "connect":
                     if (pendingInvite == null) { Show("Paste an invite first"); break; }
                     stop = new();
-                    handshake = roster!.Exchange(Server.Join(pendingInvite, build, stop.Token), stop.Token);
+                    handshake = roster!.Exchange(Server.Join(pendingInvite, build, stop.Token, simulation: simulation), stop.Token);
                     Page = "dial";
                     break;
             }

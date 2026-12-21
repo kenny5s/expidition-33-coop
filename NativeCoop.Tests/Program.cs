@@ -4,9 +4,14 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
-if (args is ["--paired-lobby" or "--paired-guest"])
+if (args is ["--paired-lobby" or "--paired-guest", ..])
 {
-    await PairedLobby.Run(args[0] == "--paired-lobby");
+    try { await PairedLobby.Run(args[0] == "--paired-lobby", args[1..]); }
+    catch (Exception e)
+    {
+        Console.Error.WriteLine($"Paired test failed ({args[0]}). {e.Message}");
+        Environment.ExitCode = 1;
+    }
     return;
 }
 
@@ -637,6 +642,7 @@ ShadowTests.Run(Check, Bad);
 await BattleTests.Run(Check, Bad);
 Check(TraceTests.Capture().Contains("D.BP_LU_Feint"), "read-only combat trace, nested hits, late hooks and loss detection");
 await CampaignTests.Run(Check);
+await NetworkSimulationTests.Run(Check, Bad);
 Console.WriteLine($"Passed {count} checks.");
 
 sealed class TestDevices(PadState pad) : ILobbyDevices

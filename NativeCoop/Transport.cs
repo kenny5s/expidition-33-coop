@@ -112,9 +112,10 @@ internal sealed class Server : IDisposable
     }
 
     public static async Task<SslStream> Join(Invite invite, byte[] build, CancellationToken ct,
-        Action<string>? progress = null, int timeoutMs = 10000)
+        Action<string>? progress = null, int timeoutMs = 10000, NetworkSimulation? simulation = null)
     {
         var client = new TcpClient { NoDelay = true };
+        Stream? transport = null;
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timer.CancelAfter(timeoutMs);
         string stage = "connecting to the host over TCP";
@@ -123,7 +124,9 @@ internal sealed class Server : IDisposable
             await client.ConnectAsync(invite.Endpoint, timer.Token);
             stage = "waiting for the host to complete TLS setup";
             progress?.Invoke("TCP connected. Waiting for the secure connection.");
-            var tls = new SslStream(client.GetStream(), false, (_, remote, _, _) =>
+            transport = client.GetStream();
+            if (simulation != null) transport = new LatencyStream(transport, simulation);
+            var tls = new SslStream(transport, false, (_, remote, _, _) =>
                 remote != null && CryptographicOperations.FixedTimeEquals(invite.Pin, remote.GetCertHash(HashAlgorithmName.SHA256)));
             await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
@@ -141,11 +144,13 @@ internal sealed class Server : IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && timer.IsCancellationRequested)
         {
+            transport?.Dispose();
             client.Dispose();
             throw new TimeoutException($"Timed out {stage}.");
         }
         catch
         {
+            transport?.Dispose();
             client.Dispose();
             throw;
         }

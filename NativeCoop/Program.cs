@@ -17,6 +17,10 @@ if (args.Contains("--help"))
         NativeCoop observe <game folder> [seconds]
         NativeCoop compare host <game folder> [private IPv4] [port]
         NativeCoop compare join <game folder>
+        Guest test mode for play, campaign join, join or compare join
+          Append --latency RTT [--jitter MS] [--seed N] or use --latency DOWN/UP in ms.
+          Example: NativeCoop campaign join --latency 120 --jitter 15
+          Adds delay to the existing connection. Hosting is unaffected.
         Defaults to loopback port 3334. Join prompts for the private invite.
         Use the same host+guest pad counts on both PCs. Default is 1+1.
         Compare sends game state only. Both players must use the same mode.
@@ -31,6 +35,18 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 var ct = stop.Token;
 try
 {
+    NetworkSimulation? simulation = null;
+    int latency = Array.IndexOf(args, "--latency");
+    if (latency >= 0)
+    {
+        simulation = NetworkSimulation.Parse(args[latency..]);
+        args = args[..latency];
+        if (args is not (["play"] or ["play", _] or ["campaign", "join"] or ["join", _, ..] or ["compare", "join", _]))
+            throw new ArgumentException("Use --latency after play, campaign join, join or compare join.");
+        if (simulation != null) Console.WriteLine($"Guest network simulation enabled. {simulation}");
+    }
+    if (args.Contains("--jitter") || args.Contains("--seed"))
+        throw new ArgumentException("Specify --latency before --jitter or --seed.");
     if (args is ["singleplayer", _] or ["singleplayer", _, _])
     {
         await Launcher.Run(args.Length == 3 ? args[2] : null, ct, "singleplayer", args[1]);
@@ -38,12 +54,12 @@ try
     }
     if (args is ["campaign", "host" or "join"] or ["campaign", "host", _])
     {
-        await Launcher.Run(null, ct, args[1], args.Length == 3 ? args[2] : null);
+        await Launcher.Run(null, ct, args[1], args.Length == 3 ? args[2] : null, simulation);
         return 0;
     }
     if (args is [] or ["play"] or ["play", _])
     {
-        await Launcher.Run(args.Length == 2 ? args[1] : null, ct);
+        await Launcher.Run(args.Length == 2 ? args[1] : null, ct, simulation: simulation);
         return 0;
     }
     if (args is ["observe", _] or ["observe", _, _])
@@ -150,7 +166,7 @@ try
                     throw new FormatException("Join this group-defense invite through Multiplayer > Join in the game menu.");
                 if (invite.Layout != layout)
                     throw new FormatException($"Layout mismatch. Restart join with --pads {invite.Layout.Code}.");
-                using var peer = await Server.Join(invite, build, ct, Console.WriteLine);
+                using var peer = await Server.Join(invite, build, ct, Console.WriteLine, simulation: simulation);
                 await new Session(false, game, Console.WriteLine).Run(peer, ct);
                 break;
             }

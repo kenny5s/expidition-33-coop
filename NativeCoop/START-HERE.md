@@ -175,6 +175,22 @@ $Game = 'D:\SteamLibrary\steamapps\common\Expedition 33'
 2. Load matching **disposable checkpoints** with the same party order, gear and controller assignments. Both games can autosave to your normal profiles. Combat and progress can diverge.
 3. Press **F8 once** in each focused game. Check for `Live`. Press **START** to hand off exploration. See [pause diagnostics](README.md#diagnosing-a-pause) if needed.
 
+## Optional latency test
+
+For a two-PC playtest, the host starts normally. On the guest PC, open PowerShell in the extracted folder and run **one** of these commands. Use a disposable checkpoint.
+
+```powershell
+# Private guest campaign
+.\NativeCoop.exe campaign join --latency 120 --jitter 15 --seed 42
+
+# In-game menu with independent saves
+.\NativeCoop.exe play --latency 40/80 --jitter 15 --seed 42
+```
+
+Choose **Multiplayer → Join** as usual. The first command adds 60 ms each way. The second adds 40 ms from host to guest and 80 ms back. Both vary the delays by up to 15 ms each way. The displayed RTT includes your existing connection and game polling. Only this guest connection is affected. Close the session and start normally to restore the direct connection.
+
+High latency can suspend input or time out a transfer. For ordinary play, leave these options off.
+
 ## Finish every session
 
 For menu sessions, quit normally and wait for the launcher to finish. For manual CLI sessions, both players press **F8** again, quit normally, then press **Ctrl+C** in the companion. If the view is still mounted, run the following in your package folder and approve the Windows prompt.
