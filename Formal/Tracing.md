@@ -12,7 +12,7 @@ Use the Steam overlay from this checkout on build **23765773**. F6 works in sing
    python -I -X utf8 .\Formal\TraceHooks.py $View
    ```
 
-3. Launch the private view. Enter battle and wait for a turn where no attack is running. Press **F6 once** with the game focused. Look for `[NativeCoop] trace recording` in the private `Sandfall\Binaries\Win64\ue4ss\UE4SS.log`. The tracer waits for all 12 required hooks. If the log says it is waiting, check again after the first attack.
+3. Launch the private view. Enter battle and wait for a turn where no attack is running. Press **F6 once** with the game focused. Look for `[NativeCoop] trace recording` in the private `Sandfall\Binaries\Win64\ue4ss\UE4SS.log`. The tracer waits for all 12 required hooks. If the log says it is waiting, check again after the first attack. Once those hooks are available, it checks for optional passives once per recording. This step may briefly pause the game. Start a fresh recording after a loadout change to pick up newly loaded passives.
 4. Play a full attack. A multi-hit sequence, a shield break or a passive-triggered secondary hit is particularly useful. Wait for the next quiet turn, including delayed effects, and press **F6 again** before leaving the battle or changing maps.
 5. From the repository root with Lean installed, check the latest recording. Add `-ShowEvents` to print each record and `-Recording <path>` to select an older file.
 
@@ -40,9 +40,13 @@ Sequence is the order of callback **returns**. Tick is a coarse polling counter,
 
 [Live.lean](Coop/Combat/Live.lean) projects [the raw script sites](Coop/Combat/PassiveOrder.lean) and [committed damage routes](Coop/Combat/Order.lean) onto the observable hooks. Nested hits can interleave because each damage object has its own pending record.
 
-* Raw callbacks finish in attacker, defender, active modifiers, final initialization and final callback order. The engine also applies modifiers outside this block. The verifier counts the one within it.
+* The raw phase returns in the order `dealt → received → active → active → init → final`. The first `active` is a direct call in `ReceiveDamageFromObject`. The second comes from inside `InitFinalDamages`. The checker requires exactly two in this position. Modifier calls outside the raw phase do not count toward that pair.
 * The committed path observes optional shield absorption, listener notification, target clamp, public damage and the death check. A returned damage object closes its own path.
 * `D.` and `R.` identify outgoing and incoming passive returns. The optional manifest covers 244 raw methods in 238 classes. Only loaded functions can bind. The checker enforces phase boundaries and uses [Listeners.step](Coop/Combat/Listeners.lean) to check necessary preceding modifier calls for Feint, Soul Eater and the no-AP attack damage weapon effect. A preceding modifier alone cannot establish its author or numeric amount.
 * HP, AP, buffs, shields, death, resurrection and defense callbacks without an unambiguous parent damage ID are chronological context. Their adjacency does not prove causality. The tracer does not infer the order of two callbacks within a phase, a native result, or full gameplay equivalence.
 
 [UE4SS RegisterHook](https://docs.ue4ss.com/dev/lua-api/global-functions/registerhook.html) exposes post callbacks for these Blueprint paths. An unobserved function might be unloaded, bypassed or missing from the hook surface. Treat a mismatch as a reason to investigate before changing the combat rules.
+
+## First live check on build 23765773
+
+The first capture contained 348 events. All nine hits completed both the raw and committed paths. Each hit returned the same 17 outgoing passive callbacks in the same order, for 153 returns in total. The capture exposed the nested modifier call, which the script confirms at offset 5 of `InitFinalDamages`. The corrected model accepted the unchanged recording. This sample did not exercise shield absorption, incoming passive callbacks, death or resurrection. It does not establish a universal order across loadouts.

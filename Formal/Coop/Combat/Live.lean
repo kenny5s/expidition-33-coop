@@ -14,7 +14,11 @@ def notes := ["ReduceHP","RecoverHP","ActivateBuff","GainAP","AddShieldPoints",
 def rawLabels := [(10828,"dealt"),(10895,"received"),(10954,"active"),(10990,"init"),(11026,"final")]
 def tailLabels := [(16167,"absorb"),(17502,"notify"),(16240,"clamp"),(17447,"public"),(17362,"deathcheck")]
 
-def raw := PassiveOrder.rawSites.filterMap fun (pc,_) => rawLabels.lookup pc
+/-- UE4SS reports returns. Inside the call at 10990, BP_BattleDamages
+unconditionally invokes ApplyActiveModifiers on self at offset 5, before
+reading its base input. ListenerEvidence checks this nested entry. -/
+def raw := PassiveOrder.rawSites.flatMap fun (pc,_) =>
+  (if pc == 10990 then ["active"] else []) ++ (rawLabels.lookup pc).toList
 def tail (shield : Bool) :=
   (DamageOrder.Route.expected ⟨true,shield,true,false⟩).filterMap (fun pc => tailLabels.lookup pc)
 
@@ -66,7 +70,7 @@ structure Segment where
   deriving Repr
 
 /-- ApplyActiveModifiers also runs before and after the raw block. Only
-the call within the observed raw block occupies the modeled slot. -/
+the direct and nested returns between received and init are modeled. -/
 def advance (s : Segment) (r : Row) : Except String Segment := do
   let tag := r.tag
   if s.source != r.source || s.target != r.target then throw "damage object changed actors"
@@ -80,8 +84,9 @@ def advance (s : Segment) (r : Row) : Except String Segment := do
     return {s with rawSeen := true}
   if tag == "active" && (s.phases.isEmpty || s.phases.contains "final") then return s
   if tag == "finish" then return s
-  if s.phases.contains tag then throw s!"duplicate phase {tag}"
-  if s.phases.length ≥ 10 then throw "unexpected extra phase"
+  let nested := tag == "active" && s.phases == ["dealt","received","active"]
+  if !nested && s.phases.contains tag then throw s!"duplicate phase {tag}"
+  if s.phases.length ≥ 11 then throw "unexpected extra phase"
   return {s with
     phases := s.phases ++ [tag], rawSeen := s.rawSeen || raw.contains tag,
     committed := s.committed || (tail true).contains tag}
@@ -98,8 +103,20 @@ theorem accepted_order (s : Segment) (ok : agrees s = true) :
   exact eq_of_beq (Bool.and_eq_true_iff.mp ok).2
 
 theorem reversed_raw_rejected :
-    agrees ⟨1,2,1,["received","dealt","active","init","final"],true,false,0⟩ = false := by
+    agrees ⟨1,2,1,["received","dealt","active","active","init","final"],true,false,0⟩ = false := by
   decide
+
+theorem exactly_two_modifier_returns (n : Nat) :
+    agrees ⟨1,2,1,["dealt","received"] ++ List.replicate n "active" ++
+      ["init","final"],true,false,0⟩ = true ↔ n = 2 := by
+  constructor
+  · intro h
+    have lengths := congrArg List.length (accepted_order _ h)
+    change (["dealt","received"] ++ List.replicate n "active" ++ ["init","final"]).length = 6 at lengths
+    simp at lengths
+    omega
+  · rintro rfl
+    decide
 
 structure Audit where
   pending : Std.HashMap Nat Segment := {}

@@ -274,6 +274,7 @@ ORDERS = [
 
 # Consumers and shared parent helpers outside the individual passive classes.
 CONSUMERS = {
+    ("BP_BattleDamages", "InitFinalDamages"): "38b42ca9dcfd190efa7604071b0386af",
     ("BP_BattleDamages", "ApplyClamp"): "cf6429c3d27d62ae0f2974961841457e",
     ("BP_PerfectionMechanicComponent", "OverridePerfectionGainReasons"): "61b75508586b02b850edb2e5739961ee",
     ("BP_PerfectionMechanicComponent", "OverridePerfectionLossReasons"): "58d4f3fca311d72586c50748b6733e2f",
@@ -290,6 +291,10 @@ def fingerprint(rows):
 
 
 def review(assets, support, owners, settings, checks):
+    init, = [f for f in support["BP_BattleDamages"] if f["name"] == "InitFinalDamages"]
+    if ([s[:2] for s in init["steps"][:2]] != [[0, "PushExecutionFlow"], [5, "LocalVirtualFunction"]]
+            or init["operands"]["5"] != ["call", "ApplyActiveModifiers", []]):
+        raise ValueError("Review nested modifier return in InitFinalDamages")
     for key, expected in BALANCE.items():
         if float(settings[key]) != expected:
             raise ValueError("Review listener setting " + key)

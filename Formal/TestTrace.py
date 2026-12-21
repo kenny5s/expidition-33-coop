@@ -14,12 +14,14 @@ def test(filename, text, code, message):
 
 good = Path(sys.argv[1]).read_text(encoding="ascii")
 dest = Path(sys.argv[1]).with_suffix(".invalid.e33trace")
-test(dest, good.replace("6 20 received", "6 20 init").replace("8 20 init", "8 20 received"),
+test(dest, good.replace("13 20 clamp", "13 20 public").replace("15 20 public", "15 20 clamp"),
      1, "damage 5 (finish)")
+test(dest, good.replace("8 20 active", "8 20 modifier"), 1, "damage 5 (finish)")
+test(dest, good.replace("9 20 init", "9 20 active"), 1, "duplicate phase active")
 test(dest, good.replace("2 20 modifier", "2 20 active"),
      1, "missing preceding AddDamageModifier")
 test(dest, good.replace("4 20 dealt", "3 20 dealt"), 1, "gap")
 test(dest, good.replace("hook deathcheck\n", ""), 2, "Missing core hook")
-test(dest, good.split("end 27")[0], 2, "Not finalized")
-test(dest, good.split("17 20 R.")[0] + "end 16 ok\n", 2, "Unfinished damage 1")
+test(dest, good.split("end 29")[0], 2, "Not finalized")
+test(dest, good.split("18 20 R.")[0] + "end 17 ok\n", 2, "Unfinished damage 1")
 print("Combat trace mutations rejected, including reversal inside a nested hit.")

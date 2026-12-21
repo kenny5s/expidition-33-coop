@@ -4,29 +4,28 @@ local Trace = {}
 local current, directory
 local installed, hooks = {}, {}
 local tick, fileIndex = 0, 0
-local core = 0
-local function add(tag, asset, fn, mode, required)
+local function add(tag, asset, fn, mode)
     local cls=asset:match("([^/]+)$")
-    hooks[#hooks+1]={tag=tag,path=asset.."."..cls.."_C:"..fn,mode=mode,required=required}
-    if required then core=core+1 end
+    hooks[#hooks+1]={tag=tag,path=asset.."."..cls.."_C:"..fn,mode=mode}
 end
 
 local damage="/Game/Gameplay/Battle/BP_BattleDamages"
 local buffs="/Game/Gameplay/Buffs/BP_BattleBuffComponent"
 local stats="/Game/jRPGTemplate/Blueprints/Components/AC_jRPG_CharacterBattleStats"
 local actor="/Game/jRPGTemplate/Blueprints/Basics/BP_jRPG_Character_Battle_Base"
-add("dealt",buffs,"ProcessDealtRawDamages",1,true)
-add("received",buffs,"ProcessReceivedRawDamages",1,true)
-add("active",damage,"ApplyActiveModifiers",0,true)
-add("init",damage,"InitFinalDamages",0,true)
-add("final",buffs,"ProcessFinalDamages",1,true)
-add("absorb",damage,"SetAbsorbedByShield",0,true)
-add("notify",damage,"NotifyListeners",0,true)
-add("clamp",damage,"ApplyTargetClampAndRounding",0,true)
-add("public",actor,"OnDamageReceivedPublic",1,true)
-add("deathcheck",stats,"CheckForDeath",1,true)
-add("finish",stats,"ReceiveDamageFromObject",7,true)
-add("modifier",damage,"AddDamageModifier",0,true)
+add("dealt",buffs,"ProcessDealtRawDamages",1)
+add("received",buffs,"ProcessReceivedRawDamages",1)
+add("active",damage,"ApplyActiveModifiers",0)
+add("init",damage,"InitFinalDamages",0)
+add("final",buffs,"ProcessFinalDamages",1)
+add("absorb",damage,"SetAbsorbedByShield",0)
+add("notify",damage,"NotifyListeners",0)
+add("clamp",damage,"ApplyTargetClampAndRounding",0)
+add("public",actor,"OnDamageReceivedPublic",1)
+add("deathcheck",stats,"CheckForDeath",1)
+add("finish",stats,"ReceiveDamageFromObject",7)
+add("modifier",damage,"AddDamageModifier",0)
+local core=#hooks
 -- These observations have no unambiguous parent damage parameter.
 for _,name in ipairs({"ReduceHP","RecoverHP","ActivateBuff","GainAP","AddShieldPoints"}) do
     add(name,stats,name,"stats")
@@ -37,6 +36,7 @@ end
 
 -- Developer-only manifest from the pinned local atlas. It can only select
 -- Lumina classes and the two raw damage methods. No arbitrary Lua or paths.
+local regularHooks=#hooks
 local function manifest()
     local f=io.open(directory.."combat-hooks.txt","rb")
     if not f then return end
@@ -152,26 +152,52 @@ local function bind(h)
     installed[h.tag]=true
     return true
 end
-local function scan(s)
-    local missing
-    for _,h in ipairs(hooks) do
-        if not s.bound[h.tag] then
-            local ok,found=pcall(bind,h)
-            if ok and found then
-                s.bound[h.tag]=true
-                emit(s,"hook "..h.tag)
-                if h.required then s.ncore=s.ncore+1 end
-            elseif h.required then missing=missing or h.tag end
+-- Missing StaticFindObject lookups are expensive on a large map. Discover
+-- instances once at the quiet turn. Never rescan during an attack.
+local function loadedPassives()
+    local active={}
+    local any=false
+    for _,obj in ipairs(FindAllOf("BP_BattleBuffInstance_C") or {}) do
+        if obj:IsValid() then
+            local cls=obj:GetClass():GetFName():ToString():gsub("_C$","")
+            if cls:match("^BP_LU_") then any=true end
+            active[cls]=true
         end
     end
-    if not s.ready and s.ncore==core then
-        emit(s,"ready")
-        s.ready=true
-        say("recording "..s.name.." (F6 to finish)")
-    elseif missing and s.missing~=missing then
-        say("waiting for "..missing.." to load")
-        s.missing=missing
+    if any then return active end
+end
+local function tryBind(s,h)
+    if s.bound[h.tag] then return true end
+    local ok,found=pcall(bind,h)
+    if not ok or not found then return false end
+    s.bound[h.tag]=true
+    emit(s,"hook "..h.tag)
+    return true
+end
+local function scan(s)
+    -- Core hooks come first in the list. A late load must not cause
+    -- expensive optional discovery before the battle classes exist.
+    local missing
+    for i=1,core do
+        local h=hooks[i]
+        if not tryBind(s,h) then missing=missing or h.tag end
     end
+    if missing then
+        if s.missing~=missing then say("waiting for "..missing.." to load") end
+        s.missing=missing
+        return
+    end
+    for i=core+1,regularHooks do tryBind(s,hooks[i]) end
+    if #hooks>regularHooks then
+        local ok,loaded=pcall(loadedPassives)
+        for i=regularHooks+1,#hooks do
+            local h=hooks[i]
+            if not ok or not loaded or loaded[h.tag:sub(3)] then tryBind(s,h) end
+        end
+    end
+    emit(s,"ready")
+    s.ready=true
+    say("recording "..s.name.." (F6 to finish)")
 end
 local function start()
     local name
@@ -183,7 +209,7 @@ local function start()
         exists:close()
     until false
     local file=assert(io.open(directory..name,"wb"))
-    current={file=file,name=name,start=tick,ids={},last=0,lines={},count=0,bound={},ncore=0}
+    current={file=file,name=name,start=tick,ids={},last=0,lines={},count=0,bound={}}
     emit(current,"E33TRACE 1 23765773")
     scan(current)
     flush(current)
@@ -195,7 +221,7 @@ function Trace.poll()
     if not s then return end
     if s.failure then stop(s.failure) return end
     local ok=pcall(function()
-        if (tick-s.start)%(s.ready and 100 or 20)==0 then scan(s) end
+        if not s.ready and (tick-s.start)%20==0 then scan(s) end
         flush(s)
     end)
     if not ok then stop("io-error") end
@@ -204,14 +230,13 @@ end
 function Trace.install(folder)
     directory=folder
     if not Key.F6 then return end
-    local base=#hooks
     local loaded=false
     RegisterKeyBind(Key.F6,function()
         ExecuteInGameThread(function()
             if current then stop("ok") return end
             if not loaded then
                 if not pcall(manifest) then
-                    while #hooks>base do table.remove(hooks) end
+                    while #hooks>regularHooks do table.remove(hooks) end
                     say("invalid combat-hooks.txt")
                     return
                 end

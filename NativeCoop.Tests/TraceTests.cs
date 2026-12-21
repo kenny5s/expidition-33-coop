@@ -12,9 +12,11 @@ internal static class TraceTests
             Key.F6=6
             local files, hooks, paths={}, {}, {}
             local missing=true
+            local scans=0
             local folder="private/"
             local manifest="D /Game/Gameplay/Lumina/Passives/BP_LU_Feint\n"..
-              "R /Game/Gameplay/Lumina/Passives/BP_LU_DamageShare\n"
+              "R /Game/Gameplay/Lumina/Passives/BP_LU_DamageShare\n"..
+              "D /Game/Gameplay/Lumina/Passives/BP_LU_Unloaded\n"
             function io.open(path,mode)
                 assert(path:sub(1,#folder)==folder)
                 if mode=="rb" then
@@ -26,6 +28,14 @@ internal static class TraceTests
                 files[path]=""
                 return {write=function(_,s) files[path]=files[path]..s return true end,
                     flush=function() return true end,close=function() return true end}
+            end
+            function FindAllOf(cls)
+                assert(cls=="BP_BattleBuffInstance_C")
+                scans=scans+1
+                local function passive(name)
+                    return {IsValid=function() return true end, GetClass=function() return object(41,name.."_C") end}
+                end
+                return {passive("BP_LU_Feint"),passive("BP_LU_DamageShare")}
             end
             function RegisterHook(path,fn)
                 local name=path:match(":(%w+)$")
@@ -54,6 +64,7 @@ internal static class TraceTests
             local function closeHit(d,shield)
                 event("ProcessReceivedRawDamages",stats,d)
                 event("ApplyActiveModifiers",d)
+                event("ApplyActiveModifiers",d) -- nested inside InitFinalDamages
                 event("InitFinalDamages",d)
                 event("ProcessFinalDamages",stats,d)
                 if shield then event("SetAbsorbedByShield",d) end
@@ -69,10 +80,10 @@ internal static class TraceTests
             tracer.poll()
             assert(not next(files) and not next(hooks))
             keys[6]()
-            assert(file(1) and not file(1):find("ready"))
+            assert(file(1) and not file(1):find("ready") and scans==0)
             missing=false
             for i=1,20 do tracer.poll() end
-            assert(file(1):find("ready"))
+            assert(file(1):find("ready") and scans==1)
             assert(paths.ProcessDealtRawDamages:find("BP_BattleBuffComponent_C:"))
             event("ApplyActiveModifiers",a)
             event("AddDamageModifier",a)
@@ -83,11 +94,15 @@ internal static class TraceTests
             event("BP_LU_DamageShare",actor,a)
             tracer.poll()
             closeHit(a,false)
+            for i=1,220 do tracer.poll() end
+            assert(scans==1 and not hooks.BP_LU_Unloaded)
             keys[6]()
             local good=file(1)
-            assert(good:find("end 27 ok") and not good:find("100003"),good)
+            assert(good:find("end 29 ok") and not good:find("100003"),good)
             event("InitFinalDamages",a)
+            FindAllOf=nil -- fall back to one manifest scan on the next capture
             keys[6]()
+            assert(hooks.BP_LU_Unloaded)
             event("ProcessDealtRawDamages",stats,a)
             tracer.leave()
             assert(file(2):find("map%-change") and good==file(1))

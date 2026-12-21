@@ -21,8 +21,10 @@ if ($Recording) {
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 }
 if (!$file -or $file.Extension -ne '.e33trace') { throw 'No recording found. Press F6 to start and again to finish.' }
-if ((Get-FileHash -LiteralPath "$dir\Scripts\combat_trace.lua").Hash -ne
-    (Get-FileHash -LiteralPath "$root\NativeCoop\Bridge\combat_trace.lua").Hash) {
+# The original v1 observer uses the same schema and polls for late hooks.
+$installed = (Get-FileHash -LiteralPath "$dir\Scripts\combat_trace.lua").Hash
+if ($installed -ne '39B3DFCE6233D1699E77F21537861F55F922DB92E6DD469F9DC6B7FFB1D950E6' -and
+    $installed -ne (Get-FileHash -LiteralPath "$root\NativeCoop\Bridge\combat_trace.lua").Hash) {
     throw 'Trace bridge differs from this checkout. Use the matching version.'
 }
 $previous = $env:PATH

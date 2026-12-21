@@ -83,7 +83,9 @@ The scanner records the reviewed literal arrays, switch arms, defaults, delegate
 
 #### What happens during a hit
 
-The checked segment of `ReceiveDamageFromObject` visits `ProcessDealtRawDamages`, `ProcessReceivedRawDamages`, `ApplyActiveModifiers`, `InitFinalDamages` and `ProcessFinalDamages` in that order. The theorem `dealt_before_received` covers arbitrary ordered loadouts. Each listener sees the previous listener's changes. The host supplies listener order within each side and whether the hit entered the raw callbacks, even when it later misses. The model records factors and bonuses and debits the final host amount once.
+The checked segment of `ReceiveDamageFromObject` visits `ProcessDealtRawDamages`, `ProcessReceivedRawDamages`, `ApplyActiveModifiers`, `InitFinalDamages` and `ProcessFinalDamages` in that order. Inside `InitFinalDamages`, the game calls `ApplyActiveModifiers` again. The [live checker](Tracing.md) requires both modifier returns before the initialization return.
+
+The theorem `dealt_before_received` covers arbitrary ordered loadouts. Each listener sees the previous listener's changes. The host supplies listener order within each side and whether the hit entered the raw callbacks, even when it later misses. The model records factors and bonuses and debits the final host amount once.
 
 * Mark Break Shields can expose a target before Defensive Mode checks its shields. Defensive Mode requires a confirmed AP change. Consuming Attack adds its modifier before removing up to 100 Burn stacks.
 * Can Steal Shield samples the defender at its own callback. If the defender also has Shield Affinity, the order of the damage listeners matters. Starting with three shields and losing one on impact, the attacker can steal one or three. The replay requires the host's ordering and broadcast result.
