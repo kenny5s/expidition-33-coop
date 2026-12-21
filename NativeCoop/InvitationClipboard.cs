@@ -3,7 +3,7 @@ using System.Text;
 
 namespace NativeCoop;
 
-// Invoked only for an explicit Copy Invite or Paste Invite in the local menu.
+// Invoked only for explicit clipboard actions in the local menu.
 internal static class InvitationClipboard
 {
     const uint UnicodeText = 13;
@@ -26,7 +26,8 @@ internal static class InvitationClipboard
         if (owner == 0 || !OpenClipboard(owner)) throw Busy();
     }
 
-    public static Invite Paste()
+    public static Invite Paste() => Invite.Parse(ReadText());
+    internal static string ReadText()
     {
         Open();
         try
@@ -40,7 +41,7 @@ internal static class InvitationClipboard
                 var text = Marshal.PtrToStringUni(p, (int)GlobalSize(h) / 2);
                 int end = text.IndexOf('\0');
                 if (end < 0 || end > 256) throw new FormatException();
-                return Invite.Parse(text[..end]);
+                return text[..end];
             }
             finally { GlobalUnlock(h); }
         }

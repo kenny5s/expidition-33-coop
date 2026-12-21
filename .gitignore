@@ -8,6 +8,9 @@ JsonAsAsset
 /.local/
 /dist/
 SingleplayerBackups/
+DualRuns/
+DualBackup/
+DualBackup-*/
 *.e33trace
 combat-hooks.txt
 combat-control.txt

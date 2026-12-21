@@ -93,6 +93,20 @@ internal static class LeanDecisions
                     Expect((layout.Mask(true) & (1 << N(2))) != 0, 3);
                     Expect((layout.Mask(false) & (1 << N(2))) != 0, 4);
                     break;
+                case ("Y", 6):
+                    var marker = new PadState(1,0,0,0,0,0,0);
+                    var routed = PadLayout.Parse(p[1]).Route(B(2), N(3)+1, new(marker,marker));
+                    Expect(routed[N(4)] == marker,5);
+                    break;
+                case ("L", 4):
+                    var seats = PadLayout.Parse(p[1]);
+                    var roster = new Roster(seats,false);
+                    var names = seats.Host == 1 ? "Ann" : "Ann|Bo";
+                    bool accepted = true;
+                    try { roster.Accept(System.Text.Encoding.ASCII.GetBytes($"R1|Test|{p[2]}|{names}")); }
+                    catch (InvalidDataException) { accepted = false; }
+                    Expect(accepted,3);
+                    break;
                 case ("M", 4):
                     Expect(states[N(1)].Matches(states[N(2)]), 3);
                     Expect(script.Call(script.Globals["compare"], states[N(1)].Text, states[N(2)].Text).Boolean, 3);
@@ -134,13 +148,14 @@ internal static class LeanDecisions
             }
             counts[p[0]] = counts.GetValueOrDefault(p[0]) + 1;
         }
-        if (!end || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
+        if (!end || counts.GetValueOrDefault("Y") != 48 || counts.GetValueOrDefault("L") != 192 ||
+            states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
             counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
             counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
             throw new InvalidDataException("Incomplete Lean decision set");
         Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
             $"{counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
-            $"{counts["R"]} session steps, {counts["T"]} combat timings).");
+            $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes).");
     }
 }

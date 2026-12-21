@@ -205,12 +205,12 @@ local function update()
         publish("idle waiting for campaign")
         return
     end
-    local defense=Battle.groupDefense(frame,armed and launcher and launcher.defense,function()
+    local defense=Battle.controls(frame,armed and launcher and launcher.defense,function()
         return Helpers.GetGameplayStatics():GetPlayerController(controller:GetWorld(),1)
-    end,tick)
+    end,tick,Helpers.GetGameInstance)
     if defense==false then
         lastApplied=tick
-        publish("idle waiting for valid group defense observations")
+        publish("idle waiting for valid combat observations")
         return
     end
     if not frame then

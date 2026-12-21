@@ -166,6 +166,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                         throw new InvalidDataException("Wrong combat sender");
                     if (result.Defender != 0 && result.Defender != defender)
                         throw new InvalidDataException("Wrong group defender");
+                    if (result.Seat > layout.Total)
+                        throw new InvalidDataException("Combat controller outside negotiated layout");
                     // Many pad reports can refer to one game-thread observation.
                     // They may neither change that snapshot nor refresh its age.
                     if (lastBattle?.Battle is { } prior && result.Revision <= prior.Revision)
@@ -219,6 +221,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             else if (!compare && local.State.Battle is { } battle && battle.Host != host) reason = "Wrong local combat role";
             else if (local.State.Battle is { Defender: > 0 } active && active.Defender != defender)
                 reason = "Wrong local group defender";
+            else if (local.State.Battle?.Seat > layout.Total) reason = "Wrong local combat controller";
             else if (!host && !compare && remote.State.Battle != null && !timing.Fresh(now, remote.Tick))
                 reason = "Waiting for fresh combat result";
             else
@@ -228,11 +231,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 {
                     input = new(first.Sample(now, local.State, remote.State, remote.Pads.First),
                         layout.Count(!host) == 2 ? second.Sample(now, local.State, remote.State, remote.Pads.Second) : default);
-                    if (local.State.Battle?.Defender > 0)
-                    {
-                        int selected = defender - 1 - layout.First(!host);
-                        input = new(selected == 0 ? input.First : default, selected == 1 ? input.Second : default);
-                    }
+                    if (local.State.Battle is { Seat: > 0 } cue)
+                        input = layout.Route(!host, cue.Seat, input);
                     // A simultaneous request from opposite PCs reaches each game
                     // in reverse order. Let the host side win close START races.
                     if (host && layout.Multi && local.State.Position != null)
@@ -249,7 +249,13 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 reason = synchronized ? "Live" : repairing ? "Reconciling host combat result" :
                     local.State.WaitingForLife(remote.State) ? "Waiting for KO or revive effects" :
                     local.State.Battle is { } here && remote.State.Battle is { } there && here.SameBattle(there) &&
-                    !here.SameDefense(there) ? "Waiting for group defense" :
+                    !here.SameCue(there) ? (here.Cue != there.Cue || here.Seat != there.Seat ?
+                        "Waiting for matching combat controls" : here.Cue switch
+                        {
+                            'q' => "Waiting for attack QTE",
+                            's' => "Waiting for defense",
+                            _ => "Waiting for group defense"
+                        }) :
                     "Paused. " + local.State.Difference(remote.State);
             }
 
@@ -261,6 +267,9 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     "Reconciling host combat result" => "combat",
                     "Waiting for KO or revive effects" => "life",
                     "Waiting for group defense" => "defense",
+                    "Waiting for matching combat controls" => "cue",
+                    "Waiting for attack QTE" => "qte",
+                    "Waiting for defense" => "single",
                     "Link stalled" => "stalled",
                     "Waiting for peer" => "waiting",
                     "Waiting for peer controllers" => "controllers",

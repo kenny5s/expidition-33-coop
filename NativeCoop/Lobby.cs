@@ -7,8 +7,8 @@ using System.Text;
 
 namespace NativeCoop;
 
-// A single writer on each side. There is no invite, user-supplied text or
-// network-supplied command in either file, including after a crash.
+// A single writer on each side. The launcher passes bounded display labels.
+// Invitations and network-supplied commands never enter the mailbox.
 internal sealed class MenuMailbox(string folder)
 {
     internal string Id { get; } = Guid.NewGuid().ToString("N");
@@ -43,17 +43,17 @@ internal sealed class MenuMailbox(string folder)
         ("home", "single" or "multi") or ("single", "back") => true,
         ("main", "host" or "join" or "controllers" or "back") or ("pads", "host" or "join" or "back") => true,
         ("layout", "pair" or "twohost" or "twoguest" or "back") or ("invite", "paste" or "back") => true,
-        ("p1", "open" or "test" or "defense" or "back") or ("p2", "connect" or "paste" or "test" or "back") => true,
+        ("p1", "open" or "test" or "players" or "defense" or "back") or ("p2", "connect" or "test" or "players" or "paste" or "back") => true,
         ("defense", "one" or "individual" or "back") => true,
         ("duo" or "trio", "seat1" or "seat2" or "back") or ("trio", "seat3") => true,
         ("listen", "copy" or "test" or "back") or ("dial" or "paired", "back") => true,
         ("campaignhost", "load" or "back") or ("campaignjoin", "back") => true,
-        _ => false
+        _ => Roster.Allowed(page,action)
     };
 
     internal void Publish(long now, Lobby lobby)
     {
-        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.Note}\n";
+        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.RosterSettings}{lobby.Note}\n";
         File.WriteAllText(Path.Combine(folder, "lobby.txt"), text, Encoding.ASCII);
     }
 }
@@ -65,6 +65,7 @@ internal interface ILobbyDevices
     IPEndPoint Bind();
     void Copy(Invite invitation);
     Invite Paste();
+    string PasteName();
 }
 
 internal sealed class LobbyDevices(Bridge bridge) : ILobbyDevices
@@ -74,6 +75,7 @@ internal sealed class LobbyDevices(Bridge bridge) : ILobbyDevices
     static string Slot(uint i) => WindowsPads.Connected(i) ? "Connected" : "Free";
     public void Copy(Invite invite) => InvitationClipboard.Copy(invite);
     public Invite Paste() => InvitationClipboard.Paste();
+    public string PasteName() => InvitationClipboard.ReadText();
 
     public IPEndPoint Bind()
     {
@@ -94,6 +96,8 @@ internal sealed class LobbyDevices(Bridge bridge) : ILobbyDevices
 internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? campaign = null) : IAsyncDisposable
 {
     IPlayer? player;
+    Roster? roster;
+    public string RosterSettings => Page is "paired" or "campaignhost" or "campaignjoin" ? roster!.Prefix : "";
     Invite? pendingInvite;
     Server? server;
     CancellationTokenSource? stop;
@@ -117,8 +121,9 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
         {
             if (player == null || Page is not ("paired" or "campaignhost" or "campaignjoin")) return "";
             var layout = player.Layout;
-            bool local = (Defender <= layout.Host) == (Role == "host");
-            int delay = Defender == 0 || local ? 0 : link?.LeadMs ?? 0;
+            // The game resolves the active hero on each sequence. A guest can own
+            // an attack even when the party defender is on the host.
+            int delay = link?.LeadMs ?? 0;
             return $"D{Defender}.{layout.Host}.{layout.Total}.{delay} ";
         }
     }
@@ -132,6 +137,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             if (campaign != null && Page is "home" or "main")
                 return campaign.Host ? "Private campaign    /    Choose Multiplayer then Host" : "Private guest    /    Choose Multiplayer then Join";
             if (Page == "pads") return devices.Pads;
+            if (roster is { Page.Length: > 0 }) return now < testing ? player!.ActivePads : roster.Note;
             if (Page == "layout") return "Connect only host pads    /    3 players maximum";
             if (Page == "invite") return "Unplug guest pads first. Copy your host's invite";
             if (Page is "defense" or "duo" or "trio") return $"{DefenseLabel}    /    Multi-target attacks only";
@@ -142,7 +148,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             if (campaign is { Started: false } && (Page is "p1" or "p2" || campaignLink != null) && !campaign.Isolated)
                 return "Private profile unconfirmed. Check Steam launch options";
             if (campaignLink != null && !campaignLink.Ready)
-                return campaignLink.Status;
+                return link?.RoundTripMs is long ms ? $"{campaignLink.Status}    {ms} ms RTT" : campaignLink.Status;
             var layout = player.Layout;
             return Page switch
             {
@@ -165,6 +171,9 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             "combat" => "Syncing host combat",
             "life" => "Paused  /  KO or revival effects",
             "defense" => "Waiting for group defense",
+            "cue" => "Waiting for matching combat controls",
+            "qte" => "Waiting for attack QTE",
+            "single" => "Waiting for defense",
             "paused" => "Paused or loading",
             "peer" => "Waiting for peer",
             "controllers" => "Waiting for peer controllers",
@@ -187,6 +196,13 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
         if (!MenuMailbox.Allowed(Page, action)) return;
         message = null;
         testing = 0;
+        if (roster is { Page.Length: > 0 })
+        {
+            if (action == "test") { testing = Environment.TickCount64 + 6000; return; }
+            if (roster.Choose(action, devices.PasteName) is string note) Show(note);
+            Page = roster.Page == "" ? (Role == "host" ? "p1" : "p2") : roster.Page;
+            return;
+        }
         if (campaign != null)
         {
             if (action == "single" || action == "join" && campaign.Host || action == "host" && !campaign.Host)
@@ -205,6 +221,10 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             case "single": Page = "single"; return;
             case "multi": Page = "main"; return;
             case "controllers": Page = "pads"; return;
+            case "players":
+                roster!.Open(player!.NameButtons);
+                Page = roster.Page;
+                return;
             case "host": Page = "layout"; return;
             case "join": Page = "invite"; return;
             case "defense": Page = "defense"; return;
@@ -219,6 +239,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 await CloseLink();
                 player?.Dispose();
                 player = null;
+                roster = null;
                 pendingInvite = null;
                 Defender = 1;
                 Role = "idle";
@@ -237,6 +258,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 try
                 {
                     var invite = host ? null : devices.Paste();
+                    if (invite is { Defender: null }) { Show("Ask the host for a new in-game lobby invite"); return; }
                     var layout = action switch
                     {
                         "pair" => PadLayout.Pair,
@@ -250,6 +272,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                         return;
                     }
                     player ??= devices.Reserve(host, layout);
+                    roster ??= new Roster(layout, host);
                     pendingInvite = invite;
                     Defender = host ? 1 : invite!.Defender ?? 0;
                     Role = host ? "host" : "join";
@@ -278,7 +301,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 case "open":
                     server = new Server(devices.Bind(), player.Layout, Defender);
                     stop = new();
-                    handshake = server.Accept(build, stop.Token);
+                    handshake = roster!.Exchange(server.Accept(build, stop.Token), stop.Token);
                     Page = "listen";
                     break;
                 case "copy":
@@ -288,7 +311,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 case "connect":
                     if (pendingInvite == null) { Show("Paste an invite first"); break; }
                     stop = new();
-                    handshake = Server.Join(pendingInvite, build, stop.Token);
+                    handshake = roster!.Exchange(Server.Join(pendingInvite, build, stop.Token), stop.Token);
                     Page = "dial";
                     break;
             }
@@ -300,6 +323,11 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
 
     public async Task Advance()
     {
+        if (roster is { Page.Length: > 0 })
+        {
+            roster.Poll(player!.NameButtons);
+            if (roster.Page != Page) { Page = roster.Page; message = null; }
+        }
         if (handshake?.IsCompleted != true && play?.IsCompleted != true) return;
         try
         {
@@ -330,7 +358,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             if (server != null && handshake != null)
             {
                 // An incomplete TCP probe must not invalidate the host invitation.
-                handshake = server.Accept(build, stop!.Token);
+                handshake = roster!.Exchange(server.Accept(build, stop!.Token), stop.Token);
                 return;
             }
         }

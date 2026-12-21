@@ -11,6 +11,7 @@ internal interface IPlayer : IGame, IDisposable
     PadLayout Layout { get; }
     PadCheck Check { get; }
     string ActivePads { get; }
+    int NameButtons { get; }
     void Recheck();
 }
 
@@ -185,6 +186,19 @@ internal sealed class WindowsGame : IPlayer
 
     public PadLayout Layout { get; }
     public PadCheck Check => controllers.Poll().Check;
+    public int NameButtons
+    {
+        get
+        {
+            if (!Focused()) return 0;
+            var sample = controllers.Poll();
+            if (!sample.Check.Ready) return 0;
+            var buttons = 0;
+            for (int i=0; i<Layout.Count(host); i++)
+                if ((sample.Local[i].Buttons & 0x8000) != 0) buttons |= 1 << (Layout.First(host)+i);
+            return buttons;
+        }
+    }
     public void Recheck() => controllers.Recheck();
     public string ActivePads
     {

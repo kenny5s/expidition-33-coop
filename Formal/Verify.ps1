@@ -95,6 +95,8 @@ try {
     }
     & dotnet $dll
     if ($LASTEXITCODE -ne 0) { throw 'Companion regression tests failed.' }
+    & dotnet $dll --paired-lobby
+    if ($LASTEXITCODE -ne 0) { throw 'Two-process lobby test failed.' }
 } finally {
     $env:PATH = $oldPath
     $env:DOTNET_ROOT = $oldDotNet

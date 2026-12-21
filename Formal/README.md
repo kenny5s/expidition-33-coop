@@ -8,7 +8,7 @@ This project contains a Lean 4 model of those decisions, an executable compariso
 
 Run `lake build` and then `lake env lean --run LobbyDemo.lean` in this folder. The [walkthrough](LobbyDemo.lean) uses synthetic saves, six PCs and seven named controllers. Two players on one guest PC share a character and Party. Try changing the second controller's PC to see the cross-PC grant rejected.
 
-This is an executable specification. The live companion still has a two-PC transport, up to three controllers and a single designated seat for group defense. The additional lobby screens, named seats, save backups, QTE synchronization and HUD described below are modeled in Lean. The walkthrough does not access Steam, the network or any real save.
+The [live lobby](../NativeCoop/START-HERE.md#players-and-controls) has two PCs, up to three named controllers, a named room, host-assigned party positions and an optional designated group defender. The relay proofs check the unique sender and port of a selected seat. The oracle tests every supported layout against the roster decoder and pad filter. The larger specification also models six PCs, shared grants, mode transitions, synchronized QTE windows and deferred presentation. These remain broader than the live implementation. The walkthrough does not access Steam, the network or any real save.
 
 | Stage | Rule checked in Lean |
 | --- | --- |
@@ -203,6 +203,8 @@ The rest of that module proposes a host decision log. A player sends a skill ID 
 
 ## Evidence and limits
 
-The current cross-check has 11,674 generated cases. It compares 1,944 combat snapshot decisions, 3,276 counter combinations, 12 pad assignments, 400 scene pairs in both C# and Lua, 3,480 session decisions, 60 combat timings and 2,502 whole-centimetre movement gaps. A disagreement fails the command with its input row. [BattleTests.cs](../NativeCoop.Tests/BattleTests.cs) also exercises separate Lua VMs and simulated target arrays, attacks, queued deaths, passives and revivals.
+The current cross-check has 18,826 generated cases. It compares 6,912 shadow cases, 1,944 combat snapshots, 3,276 counter combinations, 12 pad assignments, 192 party rosters, 48 input routes, 400 scene pairs in both C# and Lua, 3,480 session decisions, 60 combat timings and 2,502 whole-centimetre movement gaps. A disagreement fails the command with its input row. [BattleTests.cs](../NativeCoop.Tests/BattleTests.cs) also exercises separate Lua VMs and simulated target arrays, attacks, queued deaths, passives and revivals.
+
+For a [two-process lobby test](../NativeCoop.Tests/Testing.md), run the companion tests with `--paired-lobby`. This exercises the actual lobby and Lua bridge with simulated controllers and actors. The separate Steam test requires two simultaneous native menu reports.
 
 The proofs concern mathematical state transitions. Their connection to C# and Lua is tested on finite inputs. They assume reliable identity for a verified file pair, successful private-path checks, trustworthy engine notifications and serialized decisions. The abstract ticket bundles facts that the implementation obtains across the connection and local mailboxes. Invalid events stutter in the safety model. The implementation can instead terminate a session. The model omits interleavings between threads, partial writes, native game code, floating-point rounding, physical controller passthrough and hidden engine state. The live two-PC test remains necessary.

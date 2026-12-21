@@ -85,6 +85,12 @@ This moves the managed loader and proxy into an inactive, uniquely named directo
 
 ## Architecture and limits
 
+The [lobby guide](START-HERE.md#players-and-controls) covers naming controllers, assigning party positions and choosing a group defender. After the TLS and build checks, each PC sends names for its authenticated pad range. Only the host supplies the lobby title and party positions. Both sides validate the bounded roster before starting checkpoint or input traffic. Names last for the lobby and never grant control.
+
+The original mod's party order selects the active controller. A supported hero turn, attack or single-target defense carries that pad number. The remote pad filter uses it only when both bridges agree. For single-target defense, the guest can adopt a different host target before the first effect and before any observed hit, then resolves control locally again. During a multi-target sequence the negotiated group defender can temporarily take all three assignments.
+
+The timing adjustment also covers supported single-target defenses and attacks. It slows only the observer during the opening windup. The QTE observer records successful, perfect and failed skill combo callbacks in track order. Missing callbacks remain unknown. This cannot guarantee identical QTE outcomes, reverse a local result or stop the physical controllers from driving their own game. The new assignment and QTE paths have been tested in paired Lua simulations. Live two-PC combat testing is still needed.
+
 For local diagnostics, **F6** starts and stops a [combat trace](../Formal/Tracing.md) independently of F8. Developers can also [record consecutive battles](../Formal/Tracing.md#record-a-series-of-battles) and change probes while the game stays open.
 
 - The server accepts one peer over TCP with TLS, an invitation-pinned certificate and a random session secret. Only private IPv4 or loopback addresses are accepted. Both sides send bounded input and state frames with monotonic timestamps. There is no video stream or remote script execution.

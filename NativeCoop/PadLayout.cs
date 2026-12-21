@@ -18,6 +18,12 @@ internal sealed record PadLayout
     public int First(bool host) => host ? 0 : Host;
     public int Count(bool host) => host ? Host : Guest;
     public int Mask(bool host) => ((1 << Count(host)) - 1) << First(host);
+    public Pads Route(bool senderHost, int seat, Pads pads)
+    {
+        int port = seat - 1 - First(senderHost);
+        if (port < 0 || port >= Count(senderHost)) return default;
+        return port == 0 ? new(pads.First) : new(default, pads.Second);
+    }
     public string Slots(bool host) => Count(host) == 1 ? $"P{First(host)+1}" : $"P{First(host)+1} + P{First(host)+2}";
 
     public static PadLayout Parse(string code) => code switch

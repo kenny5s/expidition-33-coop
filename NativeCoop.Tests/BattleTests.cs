@@ -67,7 +67,7 @@ internal static class BattleTests
         return vm;
     }
 
-    static State Read(Script vm)
+    internal static State Read(Script vm)
     {
         string sample = vm.Globals.Get("line").String.Trim();
         return State.Parse(sample[(sample.IndexOf(' ') + 1)..sample.LastIndexOf(' ')]);
@@ -132,6 +132,101 @@ internal static class BattleTests
         return vm;
     }
 
+    internal static Script Named(bool host, bool seed = true)
+    {
+        var vm = Group(host, 3);
+        vm.DoString("""
+            boss.CurrentBattleSkill=nil tick() assert(originalPads())
+            function entry(v)
+                return {CharacterHardcodedName_2_2A63D4C5433428900D69748563F50580=fname(v)}
+            end
+            local gi=require("UEHelpers").GetGameInstance()
+            gi.CurrentParty=array(entry("Zed"))
+            gi.CurrentParty[2]=entry("Hero")
+            function pc.AC_jRPG_BattleManager:GetOwner() return pc end
+            function named(slots)
+                lobby="1000 0123456789abcdef0123456789abcdef 1 paired "..role..
+                    " D1.1.3.80 R"..slots.."/Night Run/Ken/Will/Sam|Live  160 ms RTT\n"
+            end
+            function qte(success,index,perfect,owner)
+                local function p(v) return {get=function() return v end} end
+                hooks.OnSkillComboAction(p({GetOwner=function() return owner or pc end}),p(success),p(index),p(perfect))
+            end
+            function turn()
+                boss.IsTurnActive=false
+                hero.IsTurnActive=true
+                hero.CurrentActionEffectNumber=0
+                pc.AC_jRPG_BattleManager.CurrentTurnCharacter=hero
+                hero.AcquiredHeroTargets=array(nil)
+                hs.TargetedCharacters=array(boss)
+                hero.TargetedCharacter=boss
+                hero.CurrentComboSequence=boss.CurrentComboSequence
+            end
+            """);
+        if (seed) vm.DoString("named('132') turn() tick() tick()");
+        return vm;
+    }
+
+    static async Task NamedTests(Action<bool,string> check, Action<Action,string> bad)
+    {
+        var host=Named(true);
+        var guest=Named(false);
+        check(host.DoString("return battle.hint=='Hero  /  Sam (P3) chooses' and config.Character2Assignment==2").Boolean,
+            "choose HUD maps party order to a named seat independently of sorted battle slots");
+        check(Read(host).Battle is { Cue:'t',Seat:3 } && Read(host).Matches(Read(guest)),
+            "both games agree which controller chooses the active hero's action");
+        bad(()=>State.Parse(Read(host).Text.Replace("t3:-","t3:p2")), "reject a damage observation in action selection");
+        foreach (var vm in new[]{host,guest})
+            vm.DoString("timer=nil hero.CurrentBattleSkill=object(105,'Strike') tick()");
+        check(host.DoString("return seq.rate==0.125 and battle.hint=='Hero  /  Sam (P3) attacks'").Boolean &&
+            guest.DoString("return not timer and seq.rate==1").Boolean, "guest QTE owner plays at native speed");
+        State attack=Read(guest);
+        var pad1=new PadState(0x100,0,0,0,0,0,0);
+        var pad2=new PadState(0x200,0,0,0,0,0,0);
+        using var receiver=new Fake(Read(host),default){Layout=PadLayout.TwoGuest};
+        LinkStatus? link=null;
+        var session=new Session(true, receiver, _=>{}, s=>link=s, defender:1);
+        session.Step(1000,await Packet.Read(new MemoryStream(new Packet(10,990,new Pads(pad1,pad2),attack).Encode(2)),default,2));
+        check(attack.Battle is {Cue:'q',Seat:3,Reactions:"-"} && receiver.Outputs==new Pads(default,pad2),
+            "only the named attacker reaches the remote game");
+        guest.DoString("qte(true,1,true,boss) qte(true,0,true) qte(true,1,false) qte(false,2,false) tick()");
+        var result=Read(guest);
+        session.Step(1020,new(30,1010,default,result));
+        check(result.Battle?.Reactions=="p0,s1,f2" && link?.Phase=="qte" && receiver.Outputs==default &&
+            !result.CanInstall(Read(host)), "perfect, success and failure are ordered, wrong manager ignored, pending QTEs pause");
+        host.DoString("qte(true,0,true) qte(true,1,false) qte(false,2,false) tick()");
+        check(result.Matches(Read(host)) && result.CanInstall(Read(host)) && host.DoString("return seq.rate==1").Boolean,
+            "matching QTE observations release the combat gate and restore playback");
+        bad(()=>State.Parse(result.Text.Replace("q3:p0","q3:p01")), "reject noncanonical track");
+        bad(()=>State.Parse(result.Text.Replace("q3:p0","q3:s256")), "reject oversized track");
+        bad(()=>State.Parse(attack.Text.Replace("q3:-","g3:-")), "reject group defense on a player skill");
+        foreach (var vm in new[]{host,guest})
+            vm.DoString("""
+                hero.CurrentBattleSkill=nil
+                hero.IsTurnActive=false boss.IsTurnActive=true
+                pc.AC_jRPG_BattleManager.CurrentTurnCharacter=boss
+                boss.CurrentBattleSkill=object(2010,"Single")
+                aim(role=="host" and hero or ally)
+                tick()
+                """);
+        check(Read(guest).CanInstall(Read(host)) && !Read(guest).Matches(Read(host)),
+            "before a hit, differing targets can be repaired even across seats");
+        Deliver(guest,Read(host).Text);
+        guest.DoString("tick()");
+        check(Read(guest).Matches(Read(host)) && Read(host).Battle is { Cue:'s', Seat:3 } &&
+            guest.DoString("return battle.hint=='Hero  /  Sam (P3) defends'").Boolean, "new target's owner is resolved locally");
+        guest.DoString("receive(hs,false,false,true) tick()");
+        check(!Read(guest).CanInstall(Read(host)), "a late parry prevents guest writes");
+        host.DoString("receive(hs,false,false,true) tick()");
+        check(Read(guest).Matches(Read(host)), "matching single-target parry resumes play");
+        host.DoString("groupAim() tick()");
+        check(host.DoString("return assigned(0) and battle.hint:find('Ken')~=nil").Boolean, "group assignment supersedes individual slots");
+        host.DoString("boss.CurrentBattleSkill=nil tick()");
+        check(host.DoString("return config.Character2Assignment==2").Boolean, "individual lobby bindings return after group action");
+        host.DoString("beforeLoad()");
+        check(host.DoString("return originalPads() and not battle.hint").Boolean,"map exit restores original assignments after nested overrides");
+    }
+
     static void GroupTests(Action<bool,string> check, Action<Action,string> bad)
     {
         var host = Group(true, 3);
@@ -186,6 +281,7 @@ internal static class BattleTests
     public static async Task Run(Action<bool, string> check, Action<Action, string> bad)
     {
         GroupTests(check,bad);
+        await NamedTests(check,bad);
         var host = Start(true);
         var guest = Start(false);
         host.DoString("hs.CurrentHP=5 hs.CurrentAP=4 hs.CurrentInitiative=30 hs.HasReceivedHitDuringCurrentSkill=true as.HasParriedAllHitsDuringCurrentSkill=true tick()");

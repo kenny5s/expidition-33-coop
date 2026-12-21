@@ -9,6 +9,8 @@ namespace NativeCoop;
 internal sealed class CampaignGame : ICampaignGame
 {
     readonly string folder, id, saved, profile, role, account, root;
+    readonly bool verifyProfile;
+    string? detectedProfile;
     readonly int hostSlot;
     int epoch;
     int request;
@@ -28,8 +30,8 @@ internal sealed class CampaignGame : ICampaignGame
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         object? raw = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam\ActiveProcess", "ActiveUser", null);
-        if (raw is not int active || active == 0) throw new InvalidOperationException("Sign in to Steam before opening a campaign.");
-        var account = (76561197960265728L + unchecked((uint)active)).ToString();
+        string? account = raw is int active && active != 0 ?
+            (76561197960265728L + unchecked((uint)active)).ToString() : null;
         var root = Path.Combine(AppContext.BaseDirectory, "Campaigns");
         var normal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Sandfall");
         if (root.StartsWith(normal + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
@@ -37,15 +39,35 @@ internal sealed class CampaignGame : ICampaignGame
         return await Prepare(root, folder, id, account, role, source, ct);
     }
 
-    internal static async Task<CampaignGame> Prepare(string root, string folder, string id, string account,
+    static bool Account(string? value) => value is { Length: 17 } && value.All(char.IsAsciiDigit);
+
+    internal static async Task<CampaignGame> Prepare(string root, string folder, string id, string? account,
         string role, string? source, CancellationToken ct)
     {
-        if (role is not ("host" or "join") || account.Length != 17 || !account.All(char.IsAsciiDigit) ||
+        if (role is not ("host" or "join") || account != null && !Account(account) ||
             !Guid.TryParseExact(id, "N", out _) || (role == "join" && source != null))
             throw new InvalidDataException("Invalid campaign setup.");
         CampaignFiles.Ordinary(Path.GetDirectoryName(root)!);
         Directory.CreateDirectory(root);
         CampaignFiles.Ordinary(root);
+        // Steam sometimes leaves ActiveUser at zero. A host can nominate a
+        // profile, but may not connect until Unreal independently confirms it.
+        // Guests discover their profile exclusively in the new private run.
+        bool verifyProfile = account == null;
+        if (verifyProfile && role == "host")
+        {
+            if (source != null) account = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(source)));
+            else
+            {
+                var candidates = Directory.EnumerateFiles(root, "last-*.txt")
+                    .Select(p => Path.GetFileNameWithoutExtension(p)[5..]).Where(Account).Take(2).ToArray();
+                if (candidates.Length != 1)
+                    throw new InvalidDataException("Steam did not identify one campaign. Select a slot explicitly.");
+                account = candidates[0];
+            }
+            if (!Account(account)) throw new InvalidDataException("Select a slot in a Steam profile.");
+        }
+        account ??= "";
         int slot = -1;
         Checkpoint? snapshot = null;
         if (role == "host")
@@ -66,7 +88,7 @@ internal sealed class CampaignGame : ICampaignGame
                 throw new InvalidDataException("Select an EXPEDITION_N.sav from the active Steam account.");
             snapshot = await CampaignFiles.Stable(Path.GetDirectoryName(file)!, slot, ct);
         }
-        var game = new CampaignGame(root, folder, id, account, role, slot);
+        var game = new CampaignGame(root, folder, id, account, role, slot, verifyProfile);
         if (Directory.Exists(game.UserDir)) throw new InvalidDataException("Campaign directory already exists.");
         Directory.CreateDirectory(game.profile);
         CampaignFiles.Ordinary(game.profile);
@@ -77,11 +99,12 @@ internal sealed class CampaignGame : ICampaignGame
         return game;
     }
 
-    CampaignGame(string root, string folder, string id, string account, string role, int slot)
+    CampaignGame(string root, string folder, string id, string account, string role, int slot, bool verifyProfile)
     {
         this.root = root;
         this.folder = folder;
         this.account = account;
+        this.verifyProfile = verifyProfile;
         this.id = id;
         this.role = role;
         hostSlot = slot;
@@ -108,7 +131,30 @@ internal sealed class CampaignGame : ICampaignGame
         catch (IOException) { return ""; }
     }
 
-    public bool Isolated => ReadStatus() == "isolated 0";
+    public bool Isolated
+    {
+        get
+        {
+            if (ReadStatus() != "isolated 0") return false;
+            if (!verifyProfile) return true;
+            try
+            {
+                var profiles = CampaignFiles.Ordinary(Path.Combine(saved,"SaveGames"));
+                var found = Directory.EnumerateDirectories(profiles)
+                    .Where(p => Account(Path.GetFileName(p))).Take(2).ToArray();
+                if (found.Length != 1 || Host && Path.GetFileName(found[0]) != account) return false;
+                var actual = CampaignFiles.Ordinary(found[0]);
+                // The import only creates a slot and index. This marker is
+                // produced by the game on the way to the title screen.
+                var marker = CampaignFiles.Ordinary(Path.Combine(actual,"EnhancedInputUserSettings.sav"));
+                if (new FileInfo(marker).Length == 0) return false;
+                var prior = Interlocked.CompareExchange(ref detectedProfile,actual,null);
+                return prior == null || prior == actual;
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+            { return false; }
+        }
+    }
 
     public void Request()
     {
@@ -162,7 +208,8 @@ internal sealed class CampaignGame : ICampaignGame
             if (status != $"ready {n}") return false;
             // The game thread confirmed the profile and an idle save manager.
             // Never issue the engine call until both private files are verified.
-            CampaignFiles.Install(profile, pending);
+            var destination = verifyProfile ? detectedProfile ?? throw new InvalidDataException("No verified private profile.") : profile;
+            CampaignFiles.Install(destination, pending);
             Order("load", n, pending.Slot);
             pending = null;
             return false;

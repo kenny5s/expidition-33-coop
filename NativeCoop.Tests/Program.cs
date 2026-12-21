@@ -4,6 +4,12 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
+if (args is ["--paired-lobby" or "--paired-guest"])
+{
+    await PairedLobby.Run(args[0] == "--paired-lobby");
+    return;
+}
+
 if (args is ["--trace-fixture", var traceFile])
 {
     File.WriteAllText(traceFile, TraceTests.Capture(Path.ChangeExtension(traceFile, ".session.e33trace")));
@@ -626,6 +632,7 @@ await using (var guestMenu = new Lobby(gd, build))
         "disconnect releases both virtual pads and returns to multiplayer");
 }
 await MultiPadTests.Run(Check);
+await RosterTests.Run(Check, Bad);
 ShadowTests.Run(Check, Bad);
 await BattleTests.Run(Check, Bad);
 Check(TraceTests.Capture().Contains("D.BP_LU_Feint"), "read-only combat trace, nested hits, late hooks and loss detection");
@@ -634,6 +641,8 @@ Console.WriteLine($"Passed {count} checks.");
 
 sealed class TestDevices(PadState pad) : ILobbyDevices
 {
+    public string Label = "Player";
+    public string PasteName() => Label;
     public Fake? Player;
     public Invite? Invite;
     public IPlayer Reserve(bool host, PadLayout layout) => Player = new(null, pad) { Layout = layout };
@@ -645,6 +654,7 @@ sealed class TestDevices(PadState pad) : ILobbyDevices
 
 sealed class Fake(State? state, PadState pad) : IPlayer
 {
+    public int NameButtons { get; set; }
     public PadLayout Layout { get; init; } = PadLayout.Pair;
     readonly Lock sync = new();
     PadCheck check = new(true, 0);

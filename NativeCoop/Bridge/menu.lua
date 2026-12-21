@@ -8,24 +8,43 @@ local pages = {
     pads={{"Host Setup","host"},{"Guest Setup","join"},{"Back","back"}},
     layout={{"Host 1   Guest 1","pair"},{"Host 2   Guest 1","twohost"},{"Host 1   Guest 2","twoguest"},{"Back","back"}},
     invite={{"Paste Invite","paste"},{"Back","back"}},
-    p1={{"Open Lobby","open"},{"Check Pads","test"},{"Group Defense","defense"},{"Back","back"}},
+    p1={{"Open Lobby","open"},{"Players","players"},{"Group Defense","defense"},{"Back","back"}},
+    players={{"Player Names","names"},{"Party Slots","slots"},{"Check Pads","test"},{"Back","back"}},
+    guests={{"Player Names","names"},{"Check Pads","test"},{"Back","back"}},
+    names={{"First Local Pad","local1"},{"Second Local Pad","local2"},{"Lobby Name","title"},{"Back","back"}},
+    slots={{"Cycle Slot 1","slot1"},{"Cycle Slot 2","slot2"},{"Cycle Slot 3","slot3"},{"Back","back"}},
+    edit={{"Controller Keypad","keys"},{"Paste Name","pasteName"},{"Save Name","save"},{"Cancel","back"}},
+    keys={{"A - I","range0"},{"J - R","range1"},{"S - Z and Space","range2"},{"Edit or Done","more"}},
+    more={{"Delete Letter","erase"},{"Clear Name","clear"},{"More Letters","keys"},{"Done","done"}},
     defense={{"One Defender","one"},{"Individual","individual"},{"Back","back"}},
     duo={{"Player 1","seat1"},{"Player 2","seat2"},{"Back","back"}},
     trio={{"Player 1","seat1"},{"Player 2","seat2"},{"Player 3","seat3"},{"Back","back"}},
-    p2={{"Connect","connect"},{"Check Pads","test"},{"Paste Invite","paste"},{"Back","back"}},
+    p2={{"Connect","connect"},{"Players","players"},{"Paste Invite","paste"},{"Back","back"}},
     listen={{"Copy Invite","copy"},{"Check Pads","test"},{"Close Lobby","back"}},
     dial={{"Cancel","back"}},
     paired={{"Disconnect","back"}},
     campaignhost={{"Load and Share","load"},{"Disconnect","back"}},
     campaignjoin={{"Disconnect","back"}}
 }
+for n=0,8 do
+    local range="range"..math.floor(n/3)
+    local key="set"..n
+    local letters=("ABCDEFGHIJKLMNOPQRSTUVWXYZ "):sub(3*n+1,3*n+3)
+    pages[range]=pages[range] or {[4]={"Back","back"}}
+    pages[range][n%3+1]={n==8 and "Y Z Space" or letters,key}
+    pages[key]={[4]={"Back","back"}}
+    for k=0,2 do
+        local letter=letters:sub(k+1,k+1)
+        pages[key][k+1]={letter==" " and "Space" or letter,"key"..k}
+    end
+end
 local active, view, hooked, pressed, lastPage
 local function valid(o) return o and o:IsValid() end
 
 function Menu.read(folder)
     local f=io.open(folder.."lobby.txt","rb")
     if f then
-        local line=f:read(256) or ""
+        local line=f:read(512) or ""
         f:close()
         local time,id,ack,page,role,note=line:match("^(%d+) (%x+) (%d+) (%w+) (%l+) ([^\r\n]+)\n$")
         if time and #id==32 and pages[page] and (role=="host" or role=="join" or role=="idle")
@@ -34,8 +53,21 @@ function Menu.read(folder)
             local defense
             if seat and tonumber(seat)<=tonumber(total) and hosts<total and tonumber(delay)<=120 then
                 local localSeat=(tonumber(seat)<=tonumber(hosts))==(role=="host")
-                defense={seat=tonumber(seat),delay=localSeat and 0 or tonumber(delay)}
+                defense={seat=tonumber(seat),delay=localSeat and 0 or tonumber(delay),
+                    hosts=tonumber(hosts),total=tonumber(total),host=role=="host",lead=tonumber(delay)}
                 note=text
+                if text:sub(1,1)=="R" and text:find("|",1,true) then
+                    local slots,room,list,status=text:match("^R([123][123][123])/([%w _%-]+)/([%w _/%-]+)|(.+)$")
+                    if not slots or #room>12 or slots:find("3") and defense.total<3 then return nil end
+                    local names={}
+                    for value in list:gmatch("[^/]+") do
+                        if #value>12 then return nil end
+                        names[#names+1]=value
+                    end
+                    if #names~=defense.total or table.concat(names,"/")~=list then return nil end
+                    defense.slots,defense.names,defense.room=slots,names,room
+                    note=status
+                end
             end
             active={time=tonumber(time),id=id,ack=tonumber(ack),page=page,role=role,note=note,folder=folder,defense=defense}
         end
@@ -206,10 +238,21 @@ function Menu.draw(world,pc,title,tick,group)
     end
     local note=active and active.note or ""
     if note=="-" then note="" end
-    if group and active and not title then note=group.."    /    "..note end
+    local controls=active and active.defense
+    if controls and controls.names and (title or not group) then
+        local labels={}
+        for i,value in ipairs(controls.names) do
+            labels[i]="P"..i..(value=="P"..i and "" or " "..value)
+        end
+        local owners="Slots  "..controls.slots:sub(1,1).." / "..controls.slots:sub(2,2).." / "..controls.slots:sub(3,3)
+        local room=title and controls.room.."    "..owners.."\n" or ""
+        note=room..table.concat(labels,"    ").."\n"..note
+    end
+    if group and active and not title then note=group.."\n"..note end
     if valid(view.text) and note~=view.note then
         view.text:SetText(FText(note))
         view.note=note
     end
+    return view.rows~=nil
 end
 return Menu

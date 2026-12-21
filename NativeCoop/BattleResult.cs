@@ -6,8 +6,9 @@ namespace NativeCoop;
 // are one-based indices in that roster. They never identify arbitrary UObjects.
 internal sealed record BattleResult(bool Host, int Encounter, int Revision,
     string Kinds, string Life, string Defense, string Targets, string Acquired, string Single,
-    string Events, string Shape, int Defender, string Reactions)
+    string Events, string Shape, char Cue, int Seat, string Reactions)
 {
+    public int Defender => Cue == 'g' ? Seat : 0;
     public static BattleResult Parse(string word, int count)
     {
         string[] f = word.Split(':');
@@ -47,22 +48,53 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
                     !Number(e[1..], out int n) || n > count || f[3][n - 1] == 'x')))
                 throw new InvalidDataException("Bad combat history");
         }
-        int defender = 0;
+        int seat = 0;
+        char cue = '-';
         string reactions = "-";
         if (f.Length == 12)
         {
-            if (f[10] is not ("g1" or "g2" or "g3")) throw new InvalidDataException("Bad group defender");
-            defender = f[10][1] - '0';
+            if (f[10] is not [('g' or 's' or 'q' or 't'), >= '1' and <= '3'])
+                throw new InvalidDataException("Bad combat controller");
+            cue = f[10][0];
+            seat = f[10][1] - '0';
             reactions = f[11];
+            if (cue == 't' && reactions != "-") throw new InvalidDataException("Input choice cannot report a hit");
+            string? singleHero = null;
+            if (cue == 's')
+            {
+                foreach (string index in f[6..9].SelectMany(list => list.Split(',')))
+                {
+                    if (index == "-") continue;
+                    var id = int.Parse(index, CultureInfo.InvariantCulture) - 1;
+                    if (f[3][id] != 'p' || f[4][id] != 'a') continue;
+                    if (singleHero != null && singleHero != index)
+                        throw new InvalidDataException("More than one living single defense target");
+                    singleHero = index;
+                }
+                if (singleHero == null) throw new InvalidDataException("Missing single defense target");
+            }
             if (reactions != "-")
             {
                 var hits = reactions.Split(',');
-                if (hits.Length > 128 || hits.Any(h => h.Length < 2 || h[0] is not ('p' or 'd' or 'h' or 'n') ||
-                    !Number(h[1..], out int n) || n > count || f[3][n - 1] != 'p'))
-                    throw new InvalidDataException("Bad group defense observations");
+                if (hits.Length > 128) throw new InvalidDataException("Too many combat observations");
+                foreach (var hit in hits)
+                {
+                    if (hit.Length < 2) throw new InvalidDataException("Empty observation");
+                    if (cue == 'q')
+                    {
+                        // Blueprint track indices are zero-based. A silent prompt has no result.
+                        if (hit[0] is not ('s' or 'f' or 'p') ||
+                            hit[1..] != "0" && (!Number(hit[1..], out int track) || track > 255))
+                            throw new InvalidDataException("Bad attack QTE observation");
+                    }
+                    else if (hit[0] is not ('p' or 'd' or 'h' or 'n') ||
+                        !Number(hit[1..], out int n) || n > count || f[3][n - 1] != 'p' ||
+                        singleHero != null && hit[1..] != singleHero)
+                        throw new InvalidDataException("Bad defense observation");
+                }
             }
         }
-        return new(f[0] == "!H", battle, seq, f[3], f[4], f[5], f[6], f[7], f[8], f[9], shape.ToString(), defender, reactions);
+        return new(f[0] == "!H", battle, seq, f[3], f[4], f[5], f[6], f[7], f[8], f[9], shape.ToString(), cue, seat, reactions);
     }
 
     public bool SameBattle(BattleResult other) =>
@@ -71,8 +103,15 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
     public bool SameLife(BattleResult other) =>
         Life == other.Life && !Life.Contains('q') && Events == other.Events;
 
-    public bool SameDefense(BattleResult other) => Defender == other.Defender && Reactions == other.Reactions;
+    public bool SameCue(BattleResult other) => Cue == other.Cue && Seat == other.Seat && Reactions == other.Reactions;
 
-    public bool Aligned(BattleResult other) => SameBattle(other) && SameLife(other) && SameDefense(other) &&
+    public bool SameTargets(BattleResult other) =>
         Targets == other.Targets && Acquired == other.Acquired && Single == other.Single;
+
+    // Different targets can imply different owners. Only allow retargeting
+    // before either side saw a hit. Never infer a controller from a packet.
+    public bool CanRetarget(BattleResult other) => Cue == 's' && other.Cue == 's' &&
+        Reactions == "-" && other.Reactions == "-" && !SameTargets(other);
+
+    public bool Aligned(BattleResult other) => SameBattle(other) && SameLife(other) && SameCue(other) && SameTargets(other);
 }

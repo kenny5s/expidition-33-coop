@@ -8,6 +8,20 @@ Use this guide for the **NativeCoop overlay ZIP**. Both PCs need this build. Old
 | The host owns progress and the guest loads automatically | [Campaign.cmd](#host-owned-campaign) |
 | Choose Singleplayer or Multiplayer in the game, with independent saves | [NativeCoop.exe](#in-game-menu) |
 
+For either multiplayer mode, use the same new ZIP on both PCs. Set up [players and controls](#players-and-controls) before opening or joining the lobby. The live build supports two PCs with two or three controllers in total.
+
+## Players and controls
+
+1. The host chooses a controller layout. The guest uses **Join → Paste Invite** and then connects the guest controllers. Finish the LB checks. On each PC open **Players** before selecting **Open Lobby** or **Connect**.
+2. Press **Y** on a local pad to name it, or choose **Player Names → First Local Pad** or **Second Local Pad**. The numbers refer to pads on this PC. For example, in Host 1 Guest 2, the guest's first local pad is P2. A player who skips naming keeps the pad number.
+3. Choose **Controller Keypad** and select a letter range, a group and a letter. Finish with **Edit or Done → Done → Save Name**. Alternatively, copy a name and choose **Paste Name → Save Name**. Use 1–12 ASCII letters, digits, internal spaces, hyphens or underscores. Names can be seen by the other PC. Keep invitations private.
+4. The host can set **Player Names → Lobby Name** and **Players → Party Slots**. Select a row to cycle its controller. With two players the default order is P1, P2, P1. With three it is P1, P2, P3. One pad can own multiple positions. Assignments follow party order when characters move. To change them, start another lobby.
+5. Back out to **Group Defense** on the host to pick a party defender or individual defense. This setting is separate from the three party slots. Open the lobby and copy the invite. On the guest, select **Connect** once setup is complete.
+
+Check the room name, players, party order and round-trip time on the title screen before loading. For example, **Slots 1 / 3 / 2** gives the second character to P3. During play, a compatible HUD shows latency and the active player's name and pad during supported turns, attacks and defenses. **Controller assignment unavailable** means the bridge could not match a character to the party. A name is only a label. A guest cannot claim a host pad by using the same name.
+
+The bridge applies the lobby order in memory during combat and restores the prior settings when combat ends. Avoid changing the original mod's assignments while connected. **Waiting for attack QTE**, **Waiting for defense** or **Waiting for matching combat controls** means remote input is paused during a disagreement. Local play can continue. If it persists, follow the checkpoint recovery steps below.
+
 ## Singleplayer with a backup
 
 1. Finish syncing in Steam, close the game and double-click **Singleplayer.cmd** in the extracted overlay package. Select the main `EXPEDITION_N.sav` you plan to play under your normal Steam profile. The launcher verifies a copy of that slot and `SavesContainer.sav` in a new dated folder under `SingleplayerBackups` beside `Play`. Keep these copies private.
@@ -20,6 +34,8 @@ The command line is `.\NativeCoop.exe singleplayer "path\to\EXPEDITION_0.sav"` w
 ## Host-owned campaign
 
 This mode is experimental. Only play with someone you trust. Both PCs need [the prerequisites](#before-you-start). Finish Steam updates, close the game, unmount older views and extract the same build into a fresh folder outside Steam and cloud-synced folders. Keep all the files together. Start Steam and Tailscale.
+
+If Steam does not report the active account, the launcher waits for the game to write its input settings in exactly one Steam profile in the new private folder. On the host, that profile must match the selected save. A missing or ambiguous profile blocks the connection and save sharing. If **Continue** cannot identify a single campaign, choose **2** and select the intended slot explicitly.
 
 1. On both PCs double-click **Campaign.cmd**. Choose your role before the game starts so Steam can open a private profile. Approve the overlay prompt. If Steam displays launch arguments, check that `-UserDir` points to the new folder under `Campaigns` beside the launcher. Keep the launcher running.
    - **Host, first session** — Choose **2** and select the active Steam account's main `EXPEDITION_N.sav` file. This creates a private copy of the selected slot and its `SavesContainer.sav` index. Start with a disposable checkpoint.
@@ -61,7 +77,7 @@ These steps use separate saves. For automatic loading, follow [Host-owned campai
 3. After **Press Any Button**, choose **Singleplayer** for the original Continue and New Game options or **Multiplayer** for Host, Join and Controllers. Settings and Quit remain on the first screen. Singleplayer leaves the local mods loaded and opens no co-op connection.
 4. Connect both PCs to Tailscale. Choose **Multiplayer**. Use the mouse for setup if needed. **Controllers** shows occupied slots and opens either setup flow.
    - **Host** connects only the local pads, selects **Host** and chooses the [controller layout](#controller-layouts). For three players, each local player presses and releases **LB** when prompted. Choose **Open Lobby → Copy Invite**. Send the clipboard contents privately to your guest. Allow inbound TCP 3334 for this executable on Tailscale. A firewall rule tied to an older install path will not follow the new copy.
-   - **Guest** unplugs their pads, copies the entire private invite and selects **Join → Paste Invite**. Wait for the virtual host slots, then plug in the guest pads one at a time. For three players, press and release **LB** on each local pad. Select **Connect**. Only Paste Invite reads the clipboard. On a retry with the same layout, keep the guest controllers in their original slots.
+   - **Guest** unplugs their pads, copies the entire private invite and selects **Join → Paste Invite**. Wait for the virtual host slots, then plug in the guest pads one at a time. For three players, press and release **LB** on each local pad. Choose **Players** to set names, then **Connect**. Only explicit paste actions read the clipboard. On a retry with the same layout, keep the guest controllers in their original slots.
 5. Once paired, the menu shows round-trip latency in milliseconds. Choose **Continue** on each PC and manually select matching **disposable** checkpoints. Both games can autosave. This mode uses your usual Steam saves and keeps menus local. Leave normal slots alone. Input and corrections start automatically when both games are focused and the contexts match. No F8 is required in menu mode.
 6. Pausing or reloading suspends input. If the host reloads, load the same checkpoint on the guest too. A differing load count, party, combat phase or large position gap keeps the link paused. If the counts stay different, return to the title and start a fresh lobby. The in-game latency label needs a compatible HUD and may be absent.
 7. Quit the game normally. Allow the launcher to unmount a view it mounted. If the view was already mounted or the launcher was closed early, follow [Finish every session](#finish-every-session). Keep Steam updates and verification off while mounted.
@@ -78,7 +94,7 @@ The [original co-op mod](https://www.nexusmods.com/clairobscurexpedition33/mods/
 
 Use the in-game menu for v4 invitations. Manual CLI hosting still uses v2 or v3 and individual defense. Both PCs need matching builds.
 
-**Check Pads** shows active player numbers for six seconds. Move one stick at a time. If the order is wrong, go back and reconnect in the intended order. Leave unused controllers and extra virtual devices disconnected. Assign characters identically in both games. Press **START** one player at a time to pass exploration control.
+**Players → Check Pads** shows active player numbers for six seconds. Move one stick at a time. If the order is wrong, go back and reconnect in the intended order. Leave unused controllers and extra virtual devices disconnected. Press **START** one player at a time to pass exploration control.
 
 **If a controller drops**, pause both games. The companion releases remote inputs and keeps the slot assignments. Reconnect the missing controller. In a three-player session everyone on both PCs must press and release **LB** again before the relay resumes. A missing virtual device requires restarting setup. The game still receives local physical input directly.
 

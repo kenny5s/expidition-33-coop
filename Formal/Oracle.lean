@@ -173,6 +173,12 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
   for layout in [Layout.pair,.twoHost,.twoGuest] do
     for p in [0:4] do
       out.putStrLn s!"P {layout.hosts}+{layout.guests} {p} {bit (owns layout .host p)} {bit (owns layout .guest p)}"
+      for side in [Side.host,Side.guest] do
+        for port in [0:2] do
+          out.putStrLn s!"Y {layout.hosts}+{layout.guests} {bit (side == .host)} {p} {port} {bit (route layout side p port)}"
+      for b in [0:4] do
+        for c in [0:4] do
+          out.putStrLn s!"L {layout.hosts}+{layout.guests} {p+1}{b+1}{c+1} {bit (validSlots layout p b c)}"
   for gap in [0:2502] do
     out.putStrLn s!"D {gap} {moveQuarters gap}"
   for (_,wire) in frames do out.putStrLn ("V " ++ wire)

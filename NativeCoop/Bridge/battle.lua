@@ -4,10 +4,10 @@ local Battle = {}
 local encounter,inside,high = 0,false,0
 local history,byActor,known = {},{},{}
 local deaths,revivals=false,false
-local group,slow
+local group,slow,solo,roster
 local assignments={"Character1Assignment","Character2Assignment","Character3Assignment"}
 local function valid(o) return o and o:IsValid() end
-local observingHits=false
+local observingHits,observingQTE=false,false
 
 local function truth(v)
     if v==true or v==1 then return true end
@@ -17,24 +17,47 @@ end
 
 -- ReceiveDamage is a Blueprint function, so UE4SS observes its out parameters
 -- after resolution. This is evidence, never a request to deal damage again.
-local function recordHit(context,simulated,counter,hit,dodge,parry)
-    local slot=group.stats[context:get():GetAddress()]
+local function recordHit(run,context,simulated,counter,hit,dodge,parry)
+    local slot=run.stats[context:get():GetAddress()]
     if not slot or truth(simulated:get()) or truth(counter:get()) then return end
-    if #group.hits>=128 then group.invalid=true return end
+    if #run.hits>=128 then run.invalid=true return end
     local kind=truth(parry:get()) and "p" or truth(dodge:get()) and "d" or truth(hit:get()) and "h" or "n"
-    group.hits[#group.hits+1]=kind..slot
+    run.hits[#run.hits+1]=kind..slot
 end
 
 local function observeHits()
     if observingHits then return true end
     local path="/Game/jRPGTemplate/Blueprints/Components/AC_jRPG_CharacterBattleStats.AC_jRPG_CharacterBattleStats_C:ReceiveDamage"
     local ok,pre,post=pcall(RegisterHook,path,function(context,_,_,_,simulated,_,counter,_,_,_,_,hit,dodge,parry)
-        if group and group.config and group.stats then
-            if not pcall(recordHit,context,simulated,counter,hit,dodge,parry) then group.invalid=true end
+        local run=group or solo
+        if run and run.stats then
+            if not pcall(recordHit,run,context,simulated,counter,hit,dodge,parry) then run.invalid=true end
         end
     end)
     observingHits=ok and (type(pre)=="number" or type(post)=="number")
     return observingHits
+end
+
+-- Try Activate Skill Combo calls this with (success, track, perfect) only
+-- after TryActivate. A button press or a missing call is not a result.
+local function observeQTE()
+    if observingQTE then return true end
+    local path="/Game/Gameplay/QTE/BP_QTEManager.BP_QTEManager_C:OnSkillComboAction"
+    local ok,pre,post=pcall(RegisterHook,path,function(context,success,track,perfect)
+        local run=solo
+        if not run or run.kind~="q" then return end
+        local recorded=pcall(function()
+            if context:get():GetOwner():GetAddress()~=run.manager then return end
+            local index=track:get()
+            assert(type(index)=="number" and index%1==0 and index>=0 and index<=255 and #run.hits<128)
+            local pass,precise=truth(success:get()),truth(perfect:get())
+            local code=pass and (precise and "p" or "s") or "f"
+            run.hits[#run.hits+1]=code..string.format("%d",index)
+        end)
+        if not recorded then run.invalid=true end
+    end)
+    observingQTE=ok and (type(pre)=="number" or type(post)=="number")
+    return observingQTE
 end
 
 -- v0.9.6 reads these three zero-based indices for BOTH the world controller
@@ -60,11 +83,23 @@ local function resume(ticket)
     slow=nil
 end
 
-function Battle.release()
+local function releaseCue()
     resume(slow)
     restoreAssignments()
-    group=nil
+    group,solo=nil,nil
     Battle.hint=nil
+end
+
+function Battle.release()
+    -- Undo the group override first, then undo the session assignment.
+    releaseCue()
+    local r=roster
+    roster=nil
+    if r and valid(r.config) then
+        for i,key in ipairs(assignments) do
+            if r.config[key]==r.applied[i] then r.config[key]=r.before[i] end
+        end
+    end
 end
 
 local function several(c,list)
@@ -108,32 +143,170 @@ local function headStart(actor,delay,tick)
     player:SetPlayRate(0.125)
 end
 
-function Battle.groupDefense(frame,settings,controller,tick)
+local function coopConfig(controller)
+    local pad=controller()
+    if valid(pad) and pad:GetClass():GetFName():ToString()=="CoopController_C"
+        and valid(pad.ModActor) and valid(pad.ModActor.CoopConfig) then return pad.ModActor.CoopConfig end
+end
+
+local function assignRoster(settings,controller)
+    local config=coopConfig(controller)
+    if not config then return false end
+    if roster and (not valid(roster.config) or roster.config:GetAddress()~=config:GetAddress()
+        or roster.slots~=settings.slots) then Battle.release() end
+    if roster then
+        if group and group.config then return true end
+        for i,key in ipairs(assignments) do
+            if config[key]~=roster.applied[i] then return false end
+        end
+        return true
+    end
+    local r={config=config,slots=settings.slots,before={},applied={}}
+    for i,key in ipairs(assignments) do
+        local old=config[key]
+        if type(old)~="number" or old%1~=0 or old<0 or old>2 then return false end
+        r.before[i]=old
+        r.applied[i]=tonumber(r.slots:sub(i,i))-1
+    end
+    roster=r
+    for i,key in ipairs(assignments) do config[key]=r.applied[i] end
+    return true
+end
+
+local function label(settings,seat)
+    local name=settings.names and settings.names[seat]
+    local tag="P"..seat
+    return name and name~=tag and (name.." ("..tag..")") or tag
+end
+
+-- Match ModLibrary's Get Party Index By Name. A sorted network roster is
+-- not party order. Ignore missing, ambiguous or unavailable assignments.
+local function assigned(row,controller,instance,total)
+    local config=coopConfig(controller)
+    if not config then return end
+    local party=instance().CurrentParty
+    if #party<1 or #party>3 then return end
+    local hero=row.stats.CharacterHardcodedName:ToString()
+    local found
+    party:ForEach(function(i,item)
+        local name=item:get().CharacterHardcodedName_2_2A63D4C5433428900D69748563F50580:ToString()
+        if name==hero then
+            assert(not found)
+            found=i
+        end
+    end)
+    if not found then return end
+    local n=config[assignments[found]]
+    if type(n)=="number" and n%1==0 and n>=0 and n<total then return n+1,hero end
+end
+
+local function timing(run,actor,delay,tick)
+    if slow and (tick>=slow.expires or actor.CurrentActionEffectNumber~=0 or #run.hits>0) then resume(slow) end
+    if run.started or tick-run.first>2 or #run.hits>0 then return end
+    local ok,err=pcall(headStart,actor,delay,tick)
+    if not ok then
+        print("[NativeCoop] sequence lead unavailable "..tostring(err).."\n")
+        resume(slow)
+    end
+    run.started=slow~=nil or not ok or actor.CurrentActionEffectNumber~=0
+end
+
+local function oneHero(c)
+    local target
+    for s in (c.heroes..","..c.targets..","..c.single):gmatch("%d+") do
+        local n=tonumber(s)
+        if c.kinds[n]=="p" and c.life[n]=="a" then
+            if target and target~=n then return end
+            target=n
+        end
+    end
+    return target
+end
+
+local function personal(frame,settings,controller,tick,instance,actor,skill,enemy)
+    local c=frame.combat
+    local index=enemy and oneHero(c) or nil
+    local row=c.source
+    if enemy then row=index and frame.actors[c.ids[index]] end
+    if not row or row.index<0 then releaseCue() return end
+    local ok,seat,hero=pcall(assigned,row,controller,instance,settings.total)
+    if not ok or not seat then
+        releaseCue()
+        if settings.slots then Battle.hint="Controller assignment unavailable" end
+        return
+    end
+    local kind=enemy and "s" or "q"
+    if solo and (solo.actor~=actor:GetAddress() or solo.skill~=skill:GetAddress()
+        or solo.round~=frame.round or solo.kind~=kind or solo.ids~=table.concat(c.ids," ")) then releaseCue() end
+    if not solo then
+        Battle.hint=hero.."  /  "..label(settings,seat).."  /  Waiting for observer"
+        local run={actor=actor:GetAddress(),skill=skill:GetAddress(),round=frame.round,kind=kind,
+            ids=table.concat(c.ids," "),seat=seat,hero=hero,first=tick,hits={}}
+        if enemy then
+            if not observeHits() then return end
+            run.stats={[row.stats:GetAddress()]=index}
+        else
+            if not observeQTE() then return end
+            local found,manager=pcall(function() return actor.BattleManagerReference:GetOwner():GetAddress() end)
+            if not found then return end
+            run.manager=manager
+        end
+        solo=run
+    end
+    if solo.invalid or solo.seat~=seat or solo.hero~=hero then
+        resume(slow)
+        Battle.hint="Check combat controller assignments"
+        return false
+    end
+    Battle.hint=hero.."  /  "..label(settings,seat)..(enemy and " defends" or " attacks")
+    c.cue=":"..kind..seat..":"..(#solo.hits==0 and "-" or table.concat(solo.hits,","))
+    c.header=c.header..c.cue
+    local localSeat=(seat<=settings.hosts)==settings.host
+    timing(solo,actor,localSeat and 0 or settings.lead,tick)
+end
+
+function Battle.controls(frame,settings,controller,tick,instance)
     local c=frame and frame.combat
+    if not settings or not c then Battle.release() return end
+    if settings.slots and not assignRoster(settings,controller) then
+        Battle.release()
+        Battle.hint="Waiting for co-op assignments"
+        return false
+    end
     local actor=c and c.source and c.source.object
     local skill=actor and actor.CurrentBattleSkill
-    if not settings or not actor or not truth(actor["Enemy?"]) or not valid(skill) then
-        Battle.release()
+    if not actor or not valid(skill) then
+        releaseCue()
+        if c.active and c.active.index>=0 and frame.action:sub(1,7)=="choose:" and not truth(c.active.object["Enemy?"]) then
+            local ok,seat,hero=pcall(assigned,c.active,controller,instance,settings.total)
+            if ok and seat then
+                Battle.hint=hero.."  /  "..label(settings,seat).." chooses"
+                c.cue=":t"..seat..":-"
+                c.header=c.header..c.cue
+            elseif settings.slots then Battle.hint="Controller assignment unavailable" end
+        end
         return
     end
     if group and (group.actor~=actor:GetAddress() or group.skill~=skill:GetAddress()
         or group.round~=frame.round or group.player~=settings.seat-1
-        or group.ids~=table.concat(c.ids," ")) then Battle.release() end
+        or group.ids~=table.concat(c.ids," ")) then releaseCue() end
+    local enemy=truth(actor["Enemy?"])
     if not group then
-        if not several(c,c.heroes) and not several(c,c.targets) and not areaAttack(c,actor) then return end
+        if not enemy or not several(c,c.heroes) and not several(c,c.targets) and not areaAttack(c,actor) then
+            return personal(frame,settings,controller,tick,instance,actor,skill,enemy)
+        end
+        releaseCue()
         group={actor=actor:GetAddress(),skill=skill:GetAddress(),round=frame.round,
             player=settings.seat-1,first=tick,ids=table.concat(c.ids," "),hits={}}
     end
     if slow and (tick>=slow.expires or actor.CurrentActionEffectNumber~=0) then resume(slow) end
     if settings.seat==0 then Battle.hint="GROUP ATTACK  /  Defend individually" return end
     if not group.config then
-        local pad=controller()
-        if not valid(pad) or pad:GetClass():GetFName():ToString()~="CoopController_C"
-            or not valid(pad.ModActor) or not valid(pad.ModActor.CoopConfig) then
+        local config=coopConfig(controller)
+        if not config then
             Battle.hint="GROUP ATTACK  /  Individual defense - co-op config unavailable"
             return
         end
-        local config=pad.ModActor.CoopConfig
         local before={}
         for i,key in ipairs(assignments) do
             local v=config[key]
@@ -162,21 +335,14 @@ function Battle.groupDefense(frame,settings,controller,tick)
             return
         end
     end
-    Battle.hint="GROUP ATTACK  /  P"..settings.seat.." defends all"
+    Battle.hint="GROUP ATTACK  /  "..label(settings,settings.seat).." defends all"
     if group.invalid then
         Battle.hint="GROUP ATTACK  /  Hit observations unavailable"
         return false
     end
-    c.group=":g"..settings.seat..":"..(#group.hits==0 and "-" or table.concat(group.hits,","))
-    c.header=c.header..c.group
-    if not group.started and tick-group.first<=2 then
-        local ok,err=pcall(headStart,actor,settings.delay,tick)
-        if not ok then
-            print("[NativeCoop] sequence lead unavailable "..tostring(err).."\n")
-            resume(slow)
-        end
-        group.started=slow~=nil or not ok or actor.CurrentActionEffectNumber~=0
-    end
+    c.cue=":g"..settings.seat..":"..(#group.hits==0 and "-" or table.concat(group.hits,","))
+    c.header=c.header..c.cue
+    timing(group,actor,settings.delay,tick)
 end
 
 -- Passive effects can run even when a death and a revive both fit between
@@ -255,7 +421,7 @@ end
 
 function Battle.capture(frame,owner,tick,guest)
     if not listen() then return nil,"waiting for death and resurrection hooks" end
-    local c={ids={},byAddress={},kinds={},life={},defense={},guest=guest}
+    local c={ids={},byAddress={},kinds={},life={},defense={},guest=guest,active=owner and frame.actors[owner]}
     for id in pairs(frame.actors) do c.ids[#c.ids+1]=id end
     table.sort(c.ids)
     if #c.ids>32 then return nil,"too many battle actors" end
@@ -335,9 +501,14 @@ end
 function Battle.install(frame,header,changes)
     local c=frame.combat
     if not inside or not c.guest then return false end
-    if c.group then
-        if header:sub(-#c.group)~=c.group then return false,"waiting for group defense" end
-        header=header:sub(1,-#c.group-1)
+    local crossSeat=false
+    if c.cue then
+        if header:sub(-#c.cue)~=c.cue then
+            if not (c.cue:match("^:s[123]:%-$") and header:match(":s[123]:%-$")
+                and c.source.object.CurrentActionEffectNumber==0) then return false,"waiting for combat observations" end
+            crossSeat=true
+        end
+        header=header:sub(1,-#c.cue-1)
     end
     local battle,seq,kinds,life,defense,targets,heroes,single,events=
         header:match("^!H:(%d+):(%d+):([pex]+):([adqx]+):([0-3]+):([%d,%-]+):([%d,%-]+):([%d%-]+):([%w_.,%-]+)$")
@@ -348,6 +519,9 @@ function Battle.install(frame,header,changes)
     local h=replacement(c,c.heroes,heroes,true)
     local one=replacement(c,c.single,single,false)
     if not t or not h or not one then return false,"waiting for matching target groups" end
+    local retarget=c.cue and c.cue:sub(2,2)=="s" and (targets~=c.targets or heroes~=c.heroes or single~=c.single)
+    if crossSeat and not retarget then return false,"waiting for combat controls" end
+    if retarget and (#solo.hits>0 or c.source.object.CurrentActionEffectNumber~=0) then return false end
     for i,id in ipairs(c.ids) do
         local value,goal=changes[id],life:sub(i,i)
         if (goal=="x")~=(c.kinds[i]=="x") or goal=="a" and value.hp==0
@@ -361,6 +535,8 @@ function Battle.install(frame,header,changes)
         if targets~=c.targets then redirect(frame,c.source.stats.TargetedCharacters,t) end
         if heroes~=c.heroes then redirect(frame,c.source.object.AcquiredHeroTargets,h) end
         if single~=c.single then c.source.object.TargetedCharacter=frame.actors[c.ids[one[1]]].object end
+        -- Recapture the new target's real assignment before accepting stats or input.
+        if retarget then releaseCue() return true end
     end
     for i,id in ipairs(c.ids) do
         local row,value=frame.actors[id],changes[id]

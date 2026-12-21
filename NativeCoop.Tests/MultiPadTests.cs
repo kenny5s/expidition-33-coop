@@ -31,7 +31,11 @@ internal static class MultiPadTests
             ("defense", 2, "Individual", "individual"), ("duo", 1, "Player 1", "seat1"),
             ("duo", 2, "Player 2", "seat2"), ("trio", 3, "Player 3", "seat3"),
             ("invite", 1, "Paste Invite", "paste"), ("p2", 1, "Connect", "connect"),
-            ("p2", 2, "Check Pads", "test"), ("p2", 3, "Paste Invite", "paste"), ("p2", 4, "Back", "back")
+            ("p2", 2, "Players", "players"), ("p2", 3, "Paste Invite", "paste"), ("p2", 4, "Back", "back"),
+            ("p1", 2, "Players", "players"), ("players", 2, "Party Slots", "slots"), ("guests", 2, "Check Pads", "test"),
+            ("names", 3, "Lobby Name", "title"), ("slots", 1, "Cycle Slot 1", "slot1"),
+            ("edit", 1, "Controller Keypad", "keys"), ("keys", 1, "A - I", "range0"), ("range0", 1, "ABC", "set0"),
+            ("set0", 1, "A", "key0"), ("set8", 3, "Space", "key2"), ("more", 4, "Done", "done")
         })
         {
             vm.Globals["ack"] = mailbox.Ack;

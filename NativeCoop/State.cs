@@ -71,12 +71,20 @@ internal sealed record State(string Text, string Context, double[]? Position)
                 throw new InvalidDataException("Bad battle roster");
             previous = p[0];
             hasOwner |= p[0] == a[1];
+            if (p[0] == a[1] && battle is { Seat: > 0 })
+            {
+                bool choosing = battle.Cue == 't';
+                bool correctAction = choosing ? a[0] == "choose" : a[0] == "act" && a[2] != "-";
+                if (!correctAction || battle.Kinds[i] != (choosing || battle.Cue == 'q' ? 'p' : 'e'))
+                    throw new InvalidDataException("Combat controller does not match acting side");
+            }
             if (battle != null && (battle.Life[i] == 'a' && hp == 0 || battle.Life[i] == 'd' && hp != 0 ||
                 p[0].Contains(".-1.", StringComparison.Ordinal) && battle.Kinds[i] != 'x'))
                 throw new InvalidDataException("Inconsistent combat status");
             context.Append(' ').Append(p[0]).Append(hp == 0 ? ":dead:" : ":alive:").Append(p[3]);
         }
         if (a[0] != "wait" && !hasOwner) throw new InvalidDataException("Turn owner missing from roster");
+        if (battle is { Seat: > 0 } && !hasOwner) throw new InvalidDataException("Combat cue without acting character");
         return new(text, context.ToString(), null) { Action = new(a[0], a[1], a[2], effect), Battle = battle };
     }
 
@@ -96,7 +104,9 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public bool CanInstall(State update) =>
         Battle is { Host: false } here && update.Battle is { Host: true } there &&
         Context == update.Context && Action is { Phase: not "wait" } && Action == update.Action && here.SameBattle(there) &&
-        here.SameLife(there) && here.SameDefense(there) && here.Shape == there.Shape;
+        here.SameLife(there) && here.Shape == there.Shape &&
+        (here.Cue == 's' && !here.SameTargets(there)
+            ? Action.Effect == 0 && here.CanRetarget(there) : here.SameCue(there));
 
     public bool WaitingForLife(State other) =>
         Battle is { } a && other.Battle is { } b && a.SameBattle(b) &&

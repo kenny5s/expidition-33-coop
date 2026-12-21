@@ -120,6 +120,42 @@ internal static class CampaignTests
         check(!start.ArgumentList.Contains("-UserDir"), "singleplayer launches without a campaign directory");
         CampaignFiles.Install(source, checkpoint);
         var root = Path.Combine(folder, "Campaigns");
+        var privateRoot = Path.Combine(folder, "ZeroUser");
+        async Task<(CampaignGame Game,string Path,string Id,string Box)> Unreported(string role, string? chosen)
+        {
+            string key = Guid.NewGuid().ToString("N");
+            var box = Directory.CreateDirectory(Path.Combine(folder, "box-" + key)).FullName;
+            var run = await CampaignGame.Prepare(privateRoot,box,key,null,role,chosen,default);
+            File.WriteAllText(Path.Combine(box,"campaign-status.txt"),key+" isolated 0\n");
+            return (run,Path.Combine(run.UserDir,"Saved","SaveGames",account),key,box);
+        }
+        var zeroHost = await Unreported("host",selected);
+        check(!zeroHost.Game.Isolated,"Steam account unavailable: an imported slot and index cannot establish identity");
+        File.WriteAllText(Path.Combine(zeroHost.Path,"EnhancedInputUserSettings.sav"),"from game");
+        check(zeroHost.Game.Isolated,"Steam account unavailable: title screen confirmed the selected private host profile");
+        zeroHost.Game.Request();
+        zeroHost.Game.Begin(1,null);
+        File.WriteAllText(Path.Combine(zeroHost.Box,"campaign-status.txt"),zeroHost.Id+" loaded 1\n");
+        check(zeroHost.Game.Loaded(1),"verified host can continue its campaign");
+        var continued = await Unreported("host",null);
+        check(!continued.Game.Isolated,"continued host needs a fresh title screen confirmation");
+        var wrong = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(continued.Path)!,"76561000000000002"));
+        File.WriteAllText(Path.Combine(wrong.FullName,"EnhancedInputUserSettings.sav"),"wrong profile");
+        check(!continued.Game.Isolated,"unreported Steam ID cannot connect to another profile's campaign");
+        File.WriteAllText(Path.Combine(privateRoot,"last-76561000000000002.txt"),"unrelated");
+        bool ambiguous = false;
+        try { await Unreported("host",null); } catch (InvalidDataException) { ambiguous=true; }
+        check(ambiguous,"no automatic selection among multiple host campaigns without a Steam ID");
+        var zeroGuest = await Unreported("join",null);
+        check(!zeroGuest.Game.Isolated && !Directory.Exists(zeroGuest.Path),"a fresh guest never guesses a Steam profile");
+        Directory.CreateDirectory(zeroGuest.Path);
+        File.WriteAllText(Path.Combine(zeroGuest.Path,"EnhancedInputUserSettings.sav"),"from game");
+        check(zeroGuest.Game.Isolated,"guest accepts the game's sole private profile");
+        zeroGuest.Game.Begin(1,checkpoint);
+        File.WriteAllText(Path.Combine(zeroGuest.Box,"campaign-status.txt"),zeroGuest.Id+" ready 1\n");
+        check(!zeroGuest.Game.Loaded(1) && CampaignFiles.Read(zeroGuest.Path,0).Encode().SequenceEqual(checkpoint.Encode()) &&
+            !File.Exists(Path.Combine(Path.GetDirectoryName(zeroGuest.Path)!,"EXPEDITION_0.sav")),
+            "only the confirmed private profile receives the guest checkpoint");
         var hostId = Guid.NewGuid().ToString("N");
         var copy = await CampaignGame.Prepare(root, host, hostId, account, "host",
             Path.Combine(source, "EXPEDITION_0.sav"), default);

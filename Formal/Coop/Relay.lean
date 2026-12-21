@@ -25,6 +25,31 @@ theorem no_phantom_pad (l : Layout) (side : Side) (p : Nat) (h : owns l side p =
 
 namespace Relay
 
+/-- Party positions contain zero-based pad indices after parsing. A name
+    never appears in the route decision. Each party slot may independently
+    select any real pad in the current two-PC layout. -/
+def validSlots (l : Layout) (a b c : Nat) : Bool :=
+  decide (a < l.hosts + l.guests ∧ b < l.hosts + l.guests ∧ c < l.hosts + l.guests)
+
+def route (l : Layout) (sender : Side) (seat port : Nat) : Bool :=
+  let pad := match sender with | .host => port | .guest => l.hosts + port
+  owns l sender pad && pad == seat
+
+theorem routed_once (l sender seat x y)
+    (hx : route l sender seat x = true) (hy : route l sender seat y = true) : x = y := by
+  cases sender <;> simp [route] at hx hy <;> omega
+
+theorem no_two_pcs (l seat x y)
+    (hx : route l .host seat x = true) : route l .guest seat y = false := by
+  simp [route,owns] at hx ⊢
+  omega
+
+theorem assigned_is_reachable (l : Layout) (seat : Nat) (h : seat < l.hosts + l.guests) :
+    ∃ sender port, route l sender seat port = true := by
+  by_cases own : seat < l.hosts
+  · exact ⟨.host,seat,by simp [route,owns,own]⟩
+  · exact ⟨.guest,seat-l.hosts,by simp [route,owns]; omega⟩
+
 structure Point where
   x : Int
   y : Int
