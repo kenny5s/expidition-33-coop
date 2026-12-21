@@ -42,7 +42,19 @@ function Restore-TestScripts {
     Assert-TestClosed
     Assert-TestDirectory $backup
     if ([IO.File]::ReadAllText("$backup\view.txt") -cne $meta.id) {throw 'Wrong backup'}
-    foreach ($file in $files) {Copy-TestScript "$backup\$file" "$scripts\$file"}
+    foreach ($file in $files) {
+        if ($file -eq 'rolls.lua' -and (Test-Path -LiteralPath "$backup\absent-rolls.txt")) {
+            # Older overlays have no rolls.lua. Archive only the staged copy.
+            if (Test-Path -LiteralPath "$scripts\$file") {
+                $item=Get-Item -LiteralPath "$scripts\$file"
+                if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    (Get-FileHash -LiteralPath $item.FullName).Hash -cne [IO.File]::ReadAllText("$backup\absent-rolls.txt")) {
+                    throw 'Unexpected change to the test roll script. Inspect the backup before restoring.'
+                }
+                [IO.File]::Move($item.FullName,"$backup\staged-rolls.lua")
+            }
+        } else {Copy-TestScript "$backup\$file" "$scripts\$file"}
+    }
     [IO.Directory]::Move($backup,"$base\DualBackup-$([guid]::NewGuid().ToString('N'))")
     'Restored and verified the original private bridge.'
 }
@@ -53,6 +65,12 @@ if ($SecondLaunch -eq 'Game' -and !(Get-Command Start-Process).Parameters.Contai
     throw 'Use PowerShell 7.4 or later for the direct second launch.'
 }
 if (Test-Path -LiteralPath $backup) {throw 'Restore previous test first'}
+foreach ($file in $files) {
+    if (!(Test-Path -LiteralPath "$source\$file" -PathType Leaf)) {throw "Missing source script $file"}
+    if ($file -ne 'rolls.lua' -and !(Test-Path -LiteralPath "$scripts\$file" -PathType Leaf)) {
+        throw "Missing installed script $file"
+    }
+}
 if (!(Test-Path -LiteralPath "$game\$bin\ue4ss\NativeCoop-$($meta.id).view") -or
     !(Test-Path -LiteralPath "$game\Sandfall\Content\Paks\~mods\NativeCoop-$($meta.id).view")) {throw 'Mount this Play view first'}
 $steam=(Get-Process -Name steam | Select-Object -First 1).Path
@@ -149,7 +167,11 @@ foreach ($p in $profiles) {
     [IO.File]::WriteAllText("$($p.Dir)\Saved\NativeCoop-$($p.Id).marker",$p.Id)
 }
 New-Item -ItemType Directory -Path $backup | Out-Null
-foreach ($file in $files) {Copy-TestScript "$scripts\$file" "$backup\$file"}
+foreach ($file in $files) {
+    if ($file -eq 'rolls.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
+        [IO.File]::WriteAllText("$backup\absent-rolls.txt",(Get-FileHash -LiteralPath "$source\$file").Hash)
+    } else {Copy-TestScript "$scripts\$file" "$backup\$file"}
+}
 [IO.File]::WriteAllText("$backup\view.txt",$meta.id)
 [IO.File]::WriteAllText("$backup\test.lua",$wrapper)
 try {

@@ -6,6 +6,7 @@ local history,byActor,known = {},{},{}
 local damage,targetsByAddress,finalTurn={},{},0
 local listening,failed=false,false
 local rolls,stream,criticalHooks
+local hold
 local deaths,revivals=false,false
 local group,slow,solo,roster
 local assignments={"Character1Assignment","Character2Assignment","Character3Assignment"}
@@ -86,6 +87,17 @@ local function resume(ticket)
     slow=nil
 end
 
+-- A receipt owns only the rate it installed. Never resume another
+-- sequence, override a later rate edit, or retain the hold on disconnect.
+local function endHold(h,abort)
+    if not h or hold~=h then return end
+    hold=nil
+    if abort then failed=true end
+    if valid(h.player) and math.abs(h.player:GetPlayRate()-h.rate)<0.0001 then
+        h.player:SetPlayRate(1)
+    end
+end
+
 local function releaseCue()
     resume(slow)
     restoreAssignments()
@@ -95,10 +107,11 @@ end
 
 function Battle.waiting()
     local run=group or solo
-    return run and run.windup and run.windup.phase=="w"
+    return hold or run and run.windup and run.windup.phase=="w"
 end
 
 function Battle.release()
+    endHold(hold,true)
     if stream then stream.enabled=false end
     -- Undo the group override first, then undo the session assignment.
     releaseCue()
@@ -221,7 +234,7 @@ end
 
 -- The first offer echoes a peer's opening. Only a subsequent mutual echo
 -- releases the two games. Keep the sequence playing at a positive rate so
--- Unreal can still query it. Never change the rate between hits.
+-- Unreal can still query it. Impact synchronization owns its own timer.
 local function windup(run,actor,delay,tick,frame,signal)
     local c=frame.combat
     local w=run.windup
@@ -339,6 +352,12 @@ function Battle.controls(frame,settings,controller,tick,instance)
         Battle.hint="Waiting for co-op assignments"
         return false
     end
+    -- A queued revival temporarily removes the target from oneHero.
+    -- Preserve the original opening and defender until the native callback.
+    if hold and hold.hit.run==solo and (next(hold.reviving) or table.concat(c.life):find("q")) then
+        Battle.hint="Waiting for hit callbacks"
+        return
+    end
     local actor=c and c.source and c.source.object
     local skill=actor and frame.skill
     if not actor or not valid(skill) then
@@ -432,6 +451,7 @@ end
 local function recordDamage(context)
     local obj=context:get()
     if not valid(obj.TargetCharacter) or not targetsByAddress[obj.TargetCharacter:GetAddress()] then return end
+    assert(not hold,"another damage object crossed the hit barrier")
     if stream and stream.pending[obj:GetAddress()] then error("unconfirmed critical roll") end
     local reason=obj.DamageReason
     assert(#damage<512 and type(reason)=="number" and reason%1==0 and reason>=0 and reason<=255)
@@ -462,7 +482,18 @@ local function replaceRoll(context,out)
     assert(not stream.pending[address])
     local event=rolls.event(stream.map,encounter,turn,action,source,target,reason,"crit")
     local draw,word=rolls.next(stream,event)
-    stream.pending[address]={draw=draw,result=draw<=goal,word=word}
+    local pending={draw=draw,result=draw<=goal,word=word}
+    stream.pending[address]=pending
+    -- Only an acknowledged single-target enemy opening has an owned
+    -- sequence clock. Retain values and IDs, never the damage UObject.
+    if solo and solo.kind=="s" and solo.windup and solo.windup.phase=="a" and
+        source==stream.owner and stream.kinds[target]=="p" and goal>=0 and goal<=100 then
+        assert(not hold and not stream.tracked[address])
+        pending.hit={run=solo,action=action,turn=turn,source=source,target=target,
+            reason=reason,occurrence=stream.counts[event]-1,word=word,critical=pending.result,
+            goal=math.floor(goal*1000000+0.5),hp=obj.TargetCharacter.CurrentHP,
+            shields=obj.TargetCharacter.CurrentShieldPoints,phase=0}
+    end
     obj.CriticalRoll=draw
     assert(obj.CriticalRoll==draw)
     return word
@@ -477,6 +508,7 @@ local function checkRoll(context)
     assert(obj.ValueState_CriticalHitRoll==3 and obj.CriticalRoll==expected.draw and
         truth(obj.IsCriticalHit)==expected.result)
     stream.verified=stream.verified+1
+    if expected.hit then stream.tracked[address]=expected.hit end
     return expected.word
 end
 
@@ -486,7 +518,82 @@ local function guard(fn)
         local ok,word=pcall(fn,...)
         if ok then return word end
         failed=true
-        print("[NativeCoop] critical roll check failed. Reload a shared checkpoint.\n")
+        pcall(endHold,hold,true)
+        print("[NativeCoop] combat callback check failed. Reload a shared checkpoint. "..tostring(word).."\n")
+    end
+end
+
+local path={"dealt","received","active","active","init","final"}
+local tail={"notify","clamp","public","deathcheck","finish"}
+
+-- Blueprint callbacks return after the native work. Slow the active
+-- sequence at notification, before returning to the next animation beat.
+-- The game thread never waits on a socket, timer, file or another thread.
+local function beginHold(hit)
+    local w=hit.run.windup
+    assert(not hold and solo==hit.run and w.phase=="a")
+    resume(slow)
+    local player=w.ticket.player
+    assert(valid(player) and player:IsPlaying() and player:GetPlayRate()==1)
+    local h={player=player,rate=0.01,hit=hit,index=#damage,serial=stream.serial+1,
+        phase="p",peer=0,reviving={}}
+    hold=h
+    ExecuteWithDelay(1500,function()
+        ExecuteInGameThread(function()
+            if hold~=h then return end
+            endHold(h,true)
+            print("[NativeCoop] hit "..h.serial.." timed out in "..h.phase..". Reload a shared checkpoint.\n")
+        end)
+    end)
+    player:SetPlayRate(h.rate)
+end
+
+local function impact(h,ctx,...)
+    local tag=h.tag
+    if h.mode=="stats" then
+        if hold then
+            local stats=ctx:get()
+            local id=targetsByAddress[stats:GetAddress()]
+            if id then
+                if tag=="Resurrect" and stats.CurrentHP==0 then hold.reviving[id]=true
+                elseif tag=="ResurrectInternal" then hold.reviving[id]=nil end
+            end
+        end
+        return
+    end
+    local param=ctx
+    if h.mode>0 then param=select(h.mode,...) end
+    local obj=param and param:get()
+    if not valid(obj) then return end
+    local address=obj:GetAddress()
+    local hit=stream.tracked[address]
+    if not hit then return end
+    assert(targetsByAddress[obj.SourceCharacter:GetAddress()]==hit.source and
+        targetsByAddress[obj.TargetCharacter:GetAddress()]==hit.target and
+        obj.DamageReason==hit.reason and truth(obj.IsCriticalHit)==hit.critical)
+    -- Successful defenses leave through Cancel before the committed tail.
+    if tag=="cancel" then
+        assert(not hold)
+        stream.tracked[address]=nil
+        return
+    end
+    if tag=="active" and (hit.phase==0 or hit.phase>=#path) then return end
+    if tag=="absorb" then
+        assert(hit.phase==#path and not hit.absorbed)
+        hit.absorbed=true
+        return
+    end
+    hit.phase=hit.phase+1
+    assert(tag==(path[hit.phase] or tail[hit.phase-#path]))
+    if tag=="notify" then
+        assert(truth(obj.IsAbsorbedByShield)==(hit.absorbed or false))
+        beginHold(hit)
+    elseif tag=="finish" then
+        assert(hold and hold.hit==hit)
+        stream.tracked[address]=nil
+        hit.after=obj.TargetCharacter.CurrentHP
+        hit.remaining=obj.TargetCharacter.CurrentShieldPoints
+        hit.finished=true
     end
 end
 
@@ -496,7 +603,8 @@ function Battle.armRolls(frame,seed)
     if not criticalHooks then
         local ok,bound=pcall(function()
             rolls=require("rolls")
-            return require("combat_trace").bindCritical(guard(replaceRoll),guard(checkRoll))
+            local trace=require("combat_trace")
+            return trace.bindCritical(guard(replaceRoll),guard(checkRoll)) and trace.watchImpact(guard(impact))
         end)
         criticalHooks=ok and bound
         if not criticalHooks then
@@ -507,11 +615,96 @@ function Battle.armRolls(frame,seed)
     end
     if not stream then
         stream=rolls.new(seed)
+        stream.tracked,stream.serial={},0
         stream.map=frame.map
         stream.action=frame.rollAction
     end
     if seed~=stream.seed or frame.map~=stream.map then failed=true return false end
+    stream.owner=frame.action:match("^act:([^:]+):")
+    stream.kinds={}
+    for i,id in ipairs(frame.combat.ids) do stream.kinds[id]=frame.combat.kinds[i] end
     stream.enabled=true
+    return true
+end
+
+local function integer(v)
+    assert(type(v)=="number" and v>=0 and v<=2147483647 and v%1==0)
+    return string.format("%d",v)
+end
+
+local function health(v)
+    assert(type(v)=="number" and v>=0 and v<=2147483647)
+    return string.format("%.6f",v)
+end
+
+local function checkpoint(frame,settings,tick)
+    local h=hold
+    local hit,c=h.hit,frame.combat
+    local player=c.source and sequence(c.source.object)
+    assert(valid(player) and valid(h.player) and player:GetAddress()==h.player:GetAddress() and
+        player:IsPlaying() and math.abs(player:GetPlayRate()-h.rate)<0.0001)
+    assert(hit.finished and frame.action==hit.action and frame.round==hit.turn and
+        hit.run.ids==table.concat(c.ids," ") and h.index==#damage)
+    Battle.hint="Syncing hit "..h.serial.." with host"
+    local vitals,shields={},{}
+    local src,dst
+    for i,id in ipairs(c.ids) do
+        if id==hit.source then src=i end
+        if id==hit.target then dst=i end
+        local row=frame.actors[id]
+        if c.life[i]=="q" or next(h.reviving) then
+            assert(not h.start)
+            h.stable=nil
+            return false
+        end
+        shields[i]=c.kinds[i]=="x" and "0" or integer(row.stats.CurrentShieldPoints)
+        vitals[i]=string.format("%.6f/%.6f/%d",row.hp,row.ap,row.turn)
+    end
+    assert(src and dst)
+    assert((solo==hit.run and c.opening==hit.run.windup and c.opening.phase=="a") or
+        (c.life[dst]=="d" and not c.cue))
+    local evidence=table.concat({h.index,src,dst,hit.occurrence,string.format("%.0f",hit.word),
+        integer(hit.goal),health(hit.hp),health(hit.after),integer(hit.shields),integer(hit.remaining),
+        hit.absorbed and "1" or "0",table.concat(shields,".")},",")
+    -- Exclude the local poll revision. A death and automatic resurrection
+    -- may complete in one poll, so compare the ordered life history as well.
+    local key=table.concat({evidence,table.concat(vitals,","),table.concat(c.life),
+        table.concat(c.defense),c.events,c.targets,c.heroes,c.single,c.cue or "-"}," ")
+    if h.stable~=key then
+        assert(not h.start)
+        h.stable=key
+        return false
+    end
+    h.start=h.start or tick
+    local signal=settings.hit
+    if signal and signal.start==h.start and signal.serial==h.serial and signal.peer>0 then
+        if not settings.host and signal.decision==1 and h.phase=="p" then
+            h.phase,h.peer="a",signal.peer
+        elseif settings.host and signal.decision==2 and h.phase=="p" or
+            not settings.host and signal.decision==3 and h.phase=="a" and signal.peer==h.peer then
+            stream.serial=h.serial
+            stream.committed="~r,"..h.serial..","..h.start..","..signal.peer
+            stream.expected="~r,"..h.serial..","..signal.peer..","..h.start
+            endHold(h,false)
+            return true
+        end
+    end
+    c.header=c.header.."~"..table.concat({h.phase,h.serial,h.start,h.peer,evidence},",")
+    return true
+end
+
+function Battle.receipt(frame,settings,tick)
+    if not frame or not frame.combat or not stream then return true end
+    if hold then
+        local ok,ready=pcall(checkpoint,frame,settings,tick)
+        if not ok then
+            endHold(hold,true)
+            print("[NativeCoop] hit snapshot failed. Reload a shared checkpoint. "..tostring(ready).."\n")
+            return false
+        end
+        if not ready then return false end
+    end
+    if not hold and stream.committed then frame.combat.header=frame.combat.header..stream.committed end
     return true
 end
 
@@ -536,7 +729,7 @@ function Battle.leave()
     Battle.release()
     if inside then
         if stream then
-            if next(stream.pending) then failed=true end
+            if next(stream.pending) or next(stream.tracked) then failed=true end
             print("[NativeCoop] verified "..stream.verified.." of "..stream.total.." shared critical rolls\n")
             stream=nil
         end
@@ -680,7 +873,11 @@ end
 
 function Battle.install(frame,header,changes)
     local c=frame.combat
-    if not inside or not c.guest or failed or c.damageCount~=#damage then return false end
+    if not inside or not c.guest or failed or hold or c.damageCount~=#damage then return false end
+    if stream and stream.expected then
+        if header:sub(-#stream.expected)~=stream.expected then return false end
+        header=header:sub(1,-#stream.expected-1)
+    end
     local targetOnly=false
     if c.opening then
         local base,phase,start,peer=header:match("^(.+):([wa])(%d+)%.(%d+)$")

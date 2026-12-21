@@ -263,7 +263,18 @@ local function update()
         end
         return report(message)
     end
-    publish(Sync.packet(frame))
+    if not Battle.receipt(frame,settings,tick) then
+        lastApplied=tick
+        publish(Battle.failed() and mapKey().." M conflict" or "idle waiting for hit callbacks")
+        return
+    end
+    local packet=Sync.packet(frame)
+    if #packet>4096 and frame.mode=="B" then
+        Battle.release()
+        publish(mapKey().." M conflict")
+        return
+    end
+    publish(packet)
     if frame.mode == "M" then
         lastApplied = tick
         return report(Config.role .. " " .. frame.map .. " " .. frame.reason)

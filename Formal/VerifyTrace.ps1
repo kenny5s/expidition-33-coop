@@ -23,9 +23,12 @@ if ($Recording) {
         Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 }
 if (!$file -or $file.Extension -ne '.e33trace') { throw 'No recording found. Press F6 to start and again to finish.' }
-# Known v1 observers are still readable without automatic battle markers.
+# Retain known older observers including the pre-hit-check shared roll
+# observer from feb1bc7 with either Git line ending convention.
 $installed = (Get-FileHash -LiteralPath "$dir\Scripts\combat_trace.lua").Hash
-$prior = @('97CF02E6B7A588A1F829265A6F73A7593116FDC18DC08358F65712195540D53F',
+$prior = @('3E908B53074D42876D173021B1CDA8ECA9494B26918A7400CA13D8279F36E1D4',
+           '5BB6A6AD3AF7ABE1E67FC175202753B5F81F032203CCE535498C6F72DB2DE86B',
+           '97CF02E6B7A588A1F829265A6F73A7593116FDC18DC08358F65712195540D53F',
            '39B3DFCE6233D1699E77F21537861F55F922DB92E6DD469F9DC6B7FFB1D950E6',
            'B2AAAE0F698D5527577C192F20D85E3F7C545F3245695008303B1202E90C7E91')
 if ($installed -notin $prior -and

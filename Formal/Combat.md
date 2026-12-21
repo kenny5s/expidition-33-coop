@@ -38,6 +38,8 @@ This first path requires the shared draw hook, an integral projected percentage,
 
 Run `Verify.ps1 -ProofsOnly` for the proofs and synthetic two-hit scenario. The ordinary verification run also generates a [Lua trace fixture](../NativeCoop.Tests/TraceTests.cs) with the shipping draw and trace code, then checks it against a synthetic host receipt using `observedStep`. The [trace checker](Tracing.md#verify-shared-critical-rolls) provides the observed subset. HP, shields, actor bindings, native inputs and the host branch in this fixture are test data. The verification run never writes the replayed state into the game.
 
+The [live hit check](../NativeCoop/README.md#confirming-an-enemy-hit) implements a narrower agreement rule. It pairs observations taken at the getter, damage return and two consecutive bridge samples. A sampled stable roster and an empty observed revival queue give no proof that Unreal has drained every child effect. A host release authorizes the relay to continue after matching observations. It carries neither the complete starting arena nor a derivation of the native damage branch. In particular, `same_revision` applies to replay in Lean and cannot establish equality of hidden engine state from a matching live report.
+
 ## Coverage on Steam build 23765773
 
 | Source | Evidence in Lean | Executable scope |

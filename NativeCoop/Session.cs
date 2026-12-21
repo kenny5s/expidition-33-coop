@@ -231,8 +231,10 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 reason = "Waiting for fresh combat result";
             else
             {
-                if (!compare) signal = local.State.WindupSignal(remote.State);
-                sampling = !compare && !local.State.Paused && !remote.State.Paused;
+                bool waitingHit = local.State.Battle?.Hit?.Waiting == true || remote.State.Battle?.Hit?.Waiting == true;
+                if (!compare) signal = waitingHit ? HitReceipt.Signal(local.State,remote.State) :
+                    local.State.WindupSignal(remote.State);
+                sampling = !compare && !waitingHit && !local.State.Paused && !remote.State.Paused;
                 if (sampling)
                 {
                     input = new(first.Sample(now, local.State, remote.State, remote.Pads.First),
@@ -252,7 +254,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 synchronized = local.State.Matches(remote.State);
                 repairing = !compare && !synchronized &&
                     (host ? remote.State.CanInstall(local.State) : local.State.CanInstall(remote.State));
-                reason = synchronized ? "Live" : repairing ? "Reconciling host combat result" :
+                reason = waitingHit ? "Waiting for host hit commit" :
+                    synchronized ? "Live" : repairing ? "Reconciling host combat result" :
                     local.State.Battle is {} a && remote.State.Battle is {} b && a.SameBattle(b) &&
                     a.Damage!=b.Damage ? "Waiting for damage observations" :
                     local.State.WaitingForLife(remote.State) ? "Waiting for KO or revive effects" :
@@ -280,6 +283,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     "Reconciling host combat result" => "combat",
                     "Waiting for KO or revive effects" => "life",
                     "Waiting for damage observations" => "damage",
+                    "Waiting for host hit commit" => "hit",
                     "Waiting for group defense" => "defense",
                     "Waiting for matching combat controls" => "cue",
                     "Waiting for attack QTE" => "qte",

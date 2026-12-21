@@ -8,7 +8,7 @@ This project contains a Lean 4 model of those decisions, an executable compariso
 
 [HitSync](Coop/Combat/HitSync.lean) checks a connected enemy hit from the authenticated defense window through damage, ordered callbacks, revival completions and the next host branch. `same_revision` proves that replicas starting together and replaying one immutable host log agree on the entire modeled state at the same serial. Delivery can be delayed, repeated, reordered or lost. Progress requires the missing entry to arrive with enough replay capacity.
 
-See [scope and assumptions](Combat.md#one-hit-from-defense-to-the-next-beat) and the [executable scenarios](CombatDemo.lean). The offline proof assumes trusted host observations. The live companion does not yet transmit these receipts or hold every Unreal mutation until commit.
+See [scope and assumptions](Combat.md#one-hit-from-defense-to-the-next-beat) and the [executable scenarios](CombatDemo.lean). The offline proof assumes trusted host observations. The [live protocol](../NativeCoop/README.md#confirming-an-enemy-hit) compares a subset of the evidence after local callbacks. The proof leaves the native engine, observation hooks and actual transport outside its scope.
 
 ## Proposed lobby and synchronized controls
 

@@ -32,7 +32,8 @@ internal sealed class CombatAgreement
         if (local.Battle is not {} a || peer.Battle is not {} b ||
             a.Host == b.Host || a.Encounter != b.Encounter) return false;
         int shared = Math.Min(a.Damage.Length,b.Damage.Length);
-        return !a.Damage.AsSpan(0,shared).SequenceEqual(b.Damage.AsSpan(0,shared));
+        return HitReceipt.Conflict(local,peer) ||
+            !a.Damage.AsSpan(0,shared).SequenceEqual(b.Damage.AsSpan(0,shared));
     }
 
     // Send only a pause marker for the affected load. No peer can choose

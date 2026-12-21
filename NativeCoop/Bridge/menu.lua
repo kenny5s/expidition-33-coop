@@ -57,10 +57,16 @@ function Menu.read(folder)
                     hosts=tonumber(hosts),total=tonumber(total),host=role=="host",lead=tonumber(delay)}
                 note=text
                 if text:sub(1,1)=="S" then
-                    local seed,tail=text:match("^S([0-9A-F]+) ([WR].+)$")
+                    local seed,tail=text:match("^S([0-9A-F]+) ([IWR].+)$")
                     if not seed or #seed~=8 then return nil end
                     defense.seed=tonumber(seed,16)
                     text=tail
+                    if text:sub(1,1)=="I" then
+                        local serial,start,peer,decision,rest=text:match("^I(%d+)%.(%d+)%.(%d+)%.([123]) (W.+)$")
+                        if not serial or #serial>3 or #start>10 or #peer>10 then return nil end
+                        defense.hit={serial=tonumber(serial),start=tonumber(start),peer=tonumber(peer),decision=tonumber(decision)}
+                        text=rest
+                    end
                 end
                 if text:sub(1,1)=="W" then
                     local start,peer,decision,tail=text:match("^W(%d+)%.(%d+)%.([012]) (R.+)$")

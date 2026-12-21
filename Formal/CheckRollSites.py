@@ -11,6 +11,12 @@ def require(ok, message):
 
 def export(folder, asset):
     data = json.loads((folder / (asset + ".json")).read_text(encoding="utf-8-sig"))
+    props = {p["Name"]: p["Type"] for c in data if c["Type"] == "BlueprintGeneratedClass"
+             and c["Name"] == asset + "_C" for p in c["ChildProperties"]}
+    expected = ({"IsAbsorbedByShield": "BoolProperty"} if asset == "BP_BattleDamages" else
+                {"CurrentHP": "DoubleProperty", "CurrentShieldPoints": "IntProperty"})
+    for name, kind in expected.items():
+        require(props.get(name) == kind, f"Changed hit observation {asset}.{name}")
     return {f["Name"]: {s["StatementIndex"]: s for s in f["ScriptBytecode"]}
             for f in data if f.get("Type") == "Function" and f.get("ScriptBytecode")}
 
@@ -64,4 +70,4 @@ def check(damage, stats):
 if __name__ == "__main__":
     root = Path(sys.argv[1])
     check(export(root, "BP_BattleDamages"), export(root, "AC_jRPG_CharacterBattleStats"))
-    print("Verified critical roll storage, forced endpoints, getter sites, comparison and lock.")
+    print("Verified critical roll storage, forced endpoints, getter sites, comparison, lock and hit fields.")

@@ -49,6 +49,59 @@ internal static class BattleTests
                 assert(obj.CriticalRoll==used)
                 return obj
             end
+            -- One single-target enemy hit. Dispatch the return values in
+            -- the order of the checked ReceiveDamageFromObject projection.
+            function enemyHit(kind,goal,terminal)
+                local function wrap(x) return {get=function() return x end} end
+                local obj=object(role=="host" and 1010 or 1030,"damage")
+                obj.SourceCharacter=bs
+                obj.TargetCharacter=as
+                obj.IsAbsorbedByShield=kind=="shield"
+                obj.DamageReason=1
+                obj.CriticalRoll=role=="host" and 1 or 99
+                obj.ValueState_CriticalHitRoll=2
+                obj.IsCriticalHit=false
+                boss.CurrentActionEffectNumber=boss.CurrentActionEffectNumber+1
+                threshold(obj,goal or 65)
+                obj.ValueState_CriticalHitRoll=3
+                obj.IsCriticalHit=obj.CriticalRoll<=(goal or 65)
+                event("RollCriticalHit",obj)
+                local function phase(name) hooks[name](wrap(as),wrap(obj)) end
+                phase("ProcessDealtRawDamages")
+                phase("ProcessReceivedRawDamages")
+                event("ApplyActiveModifiers",obj)
+                if kind~="missing" then event("ApplyActiveModifiers",obj) end
+                event("InitFinalDamages",obj)
+                phase("ProcessFinalDamages")
+                if kind=="parry" then
+                    hooks.Cancel(wrap(obj),wrap(0))
+                    receive(as,false,false,true)
+                    return
+                end
+                if kind=="shield" then
+                    as.CurrentShieldPoints=as.CurrentShieldPoints-1
+                    event("SetAbsorbedByShield",obj)
+                end
+                event("NotifyListeners",obj)
+                event("ApplyTargetClampAndRounding",obj)
+                if kind~="shield" then as.CurrentHP=kind=="death" and 0 or as.CurrentHP-2 end
+                phase("OnDamageReceivedPublic")
+                if kind=="death" then
+                    ally["Dead?"]=true
+                    event("OnDeath",ally)
+                    if not terminal then event("Resurrect",as) end
+                    hs.CurrentShieldPoints=3
+                end
+                phase("CheckForDeath")
+                hooks.ReceiveDamageFromObject(wrap(as),nil,nil,nil,nil,nil,nil,wrap(obj))
+                receive(as,true,false,false)
+            end
+            function revive()
+                ally["Dead?"]=false
+                as.CurrentHP=10
+                event("OnResurrected",ally)
+                event("ResurrectInternal",as)
+            end
             function array(value)
                 local list={value}
                 function list:ForEach(cb)
@@ -70,6 +123,7 @@ internal static class BattleTests
                 local s=object(id+2,"stats")
                 o.AC_jRPG_CharacterStats=s
                 s.CurrentHP,s.CurrentAP,s.CurrentInitiative=10,1,90
+                s.CurrentShieldPoints=1
                 s.CharacterHardcodedName=fname(name)
                 s.HasReceivedHitDuringCurrentSkill,s.HasParriedAllHitsDuringCurrentSkill=false,false
                 s.bIsDeathQueuedForTurnEnd=false
@@ -153,6 +207,7 @@ internal static class BattleTests
             function seq:SetPlayRate(v) self.rate=v end
             function ExecuteWithDelay(ms,f)
                 if ms==700 then watchdog=f return end
+                if ms==1500 then hitWatchdog=f return end
                 assert(ms>=16 and ms<=138)
                 timer=f
             end
@@ -333,6 +388,11 @@ internal static class BattleTests
         Deliver(guest,Read(host).Text);
         check(guest.DoString("return hs.CurrentHP==8").Boolean, "matching active pair installs host stats");
         host.DoString("qte(true,0,true) tick()");
+        var perfect=Read(host);
+        var ordinary=State.Parse(Read(guest).Text.Replace(":q3:-:a",":q3:s0:a"));
+        check(ordinary.Battle?.Reactions=="s0" && perfect.Battle?.Reactions=="p0" &&
+              new CombatAgreement().Blocked(perfect,ordinary) && new CombatAgreement().Blocked(ordinary,perfect),
+            "Followup track zero perfect versus ordinary success stops both peers before damage");
         guest.DoString("qte(true,0,true) qte(true,1,false) tick()");
         var agreement=new CombatAgreement();
         check(!agreement.Blocked(Read(host),Read(guest)) && !CombatAgreement.Contradict("p0,s1","p0") &&
@@ -483,6 +543,142 @@ internal static class BattleTests
             "map changes remove the previous encounter's roll context immediately");
     }
 
+    static void ReceiptTests(Action<bool,string> check, Action<Action,string> bad)
+    {
+        static State Signal(Script vm, string signal)
+        {
+            vm.Globals["answer"]=signal;
+            vm.DoString("ticket(answer) tick()");
+            return Read(vm);
+        }
+        static Script Open(bool host)
+        {
+            var vm=Named(host,false);
+            vm.DoString("""
+                function ticket(s)
+                    named("132")
+                    lobby=lobby:gsub(" R132"," S12345678 "..s.."R132")
+                end
+                ticket("W0.0.0 ")
+                tick() tick()
+                if role=="join" then tick() tick() end
+                boss.CurrentBattleSkill=object(912,"Counter")
+                aim(ally)
+                tick()
+                """);
+            return vm;
+        }
+        static (Script h,Script g) Pair()
+        {
+            var h=Open(true);
+            var g=Open(false);
+            var a=Read(h);
+            var b=Read(g);
+            a=Signal(h,a.WindupSignal(b)!);
+            b=Signal(g,b.WindupSignal(a)!);
+            Signal(h,a.WindupSignal(b)!);
+            Signal(g,b.WindupSignal(a)!);
+            return (h,g);
+        }
+        static State Contact(Script vm,string kind)
+        {
+            vm.Globals["kind"]=kind;
+            vm.DoString("enemyHit(kind) tick() tick()");
+            return Read(vm);
+        }
+        var (h,g)=Pair();
+        var a=Contact(h,"hit");
+        var b=Contact(g,"hit");
+        check(a.Battle?.Hit is {Phase:'p',Serial:1} && b.Battle?.Hit is {Phase:'p'} &&
+            !b.Matches(a) && !b.CanInstall(a) && h.DoString("return seq.rate==0.01").Boolean,
+            "post-hit hold prevents early corrections and remote controls");
+        check(HitReceipt.Signal(a,b)==null && HitReceipt.Signal(b,a)!=null,
+            "only the guest may echo a matching host observation");
+        var before=Signal(g,"I1.1.1.3 W0.0.0 ");
+        check(before.Battle?.Hit==b.Battle!.Hit && g.DoString("return seq.rate==0.01").Boolean,
+            "stale ticket cannot release the next hit");
+        var ack=Signal(g,HitReceipt.Signal(b,a)!);
+        check(ack.Battle?.Hit?.Phase=='a' && !ack.CanInstall(a) && !ack.Matches(a),
+            "guest echo is not a host commit");
+        var commit=Signal(h,HitReceipt.Signal(a,ack)!);
+        check(commit.Battle?.Hit?.Phase=='r' && h.DoString("return seq.rate==1").Boolean &&
+            g.DoString("return seq.rate==0.01").Boolean && !commit.Matches(ack),
+            "host commits only after observing the guest echo");
+        var live=Signal(g,HitReceipt.Signal(ack,commit)!);
+        check(live.Matches(commit) && live.CanInstall(commit) && g.DoString("return seq.rate==1").Boolean,
+            "matched host commit releases the guest sequence and controls");
+        string proposal=a.Text.Split('~')[1].Split(' ')[0];
+        bad(()=>State.Parse(a.Text.Replace(proposal,proposal+",1")),"reject trailing receipt fields");
+        bad(()=>State.Parse(a.Text.Replace("~p,1,", "~a,1,")),"reject host-sent guest echo");
+        bad(()=>State.Parse(a.Text.Replace("~p,1,", "~p,0,")),"reject invalid receipt serial");
+        bad(()=>State.Parse(a.Text.Replace(":a"+a.Battle!.Opening!.Start+".",":x"+a.Battle.Opening.Start+".")),
+            "a missed opening cannot propose a living target's hit");
+        bad(()=>State.Parse(a.Text.Replace(proposal,proposal.Replace("8.000000","8e0"))),"reject noncanonical hit HP");
+        var forged=State.Parse(a.Text.Replace("10.000000:1.000000","9.000000:1.000000"));
+        check(new CombatAgreement().Blocked(b,forged),"same critical flag cannot hide different ally HP");
+        // Clea's Tower, draw 74.740878. Both native comparisons missed
+        // even though the effective thresholds differed by 25 points.
+        static State Chance(State sample,string threshold)
+        {
+            string old=sample.Text.Split('~')[1].Split(' ')[0];
+            string[] fields=old.Split(',');
+            fields[8]="3210096246";
+            fields[9]=threshold;
+            string history=sample.Battle!.Damage;
+            return State.Parse(sample.Text.Replace(old,string.Join(',',fields))
+                .Replace("#"+history,"#"+history[..^1]+"0"));
+        }
+        var low=Chance(a,"47000000");
+        var high=Chance(b,"72000000");
+        check(low.Battle!.Damage==high.Battle!.Damage && new CombatAgreement().Blocked(low,high) &&
+              HitReceipt.Signal(high,low)==null && HitReceipt.Signal(Chance(b,"47000000"),low)!=null,
+            "matching critical results cannot hide 47 versus 72 percent thresholds on a checked hit");
+        var wrongShield=State.Parse(a.Text.Replace(proposal,proposal[..^1]+"2"));
+        var disagreement=new CombatAgreement();
+        check(disagreement.Blocked(b,wrongShield) && disagreement.Blocked(live,commit) &&
+              HitReceipt.Signal(b,wrongShield)==null,"unmatched shield reports latch a conflict through later turns");
+        foreach(var vm in new[]{h,g}) vm.DoString("oldTimer=hitWatchdog as.CurrentHP=8.5");
+        var next=Contact(h,"shield");
+        var later=Contact(g,"shield");
+        check(next.Battle?.Hit?.Serial==2 && later.Battle?.Hit?.Serial==2 && next.Battle.Hit.Evidence.Contains(",8.500000,8.500000,") &&
+            g.DoString("oldTimer() return seq.rate==0.01").Boolean,"new hit ignores old timer and stale lobby release");
+        var echo=Signal(g,HitReceipt.Signal(later,next)!);
+        var stop=Signal(h,HitReceipt.Signal(next,echo)!);
+        check(Signal(g,HitReceipt.Signal(echo,stop)!).Matches(stop),"second shielded impact commits once");
+        var (ko,revived)=Pair();
+        foreach(var vm in new[]{ko,revived})
+        {
+            vm.DoString("enemyHit('death') tick() tick()");
+            check(vm.DoString("return line:find('idle waiting for hit callbacks')~=nil and seq.rate==0.01").Boolean,
+                "pending native revival withholds the offer");
+            vm.DoString("revive() tick() tick()");
+        }
+        check(Read(ko).Battle is { Events:"d3,r3", Opening.Phase:'a' } && HitReceipt.Signal(Read(revived),Read(ko))!=null,
+            "native death and internal revival survive the hit hold");
+        var (lastHost,lastGuest)=Pair();
+        foreach (var vm in new[]{lastHost,lastGuest}) vm.DoString("enemyHit('death',65,true) tick() tick()");
+        check(Read(lastHost).Battle is { Events:"d3", Cue:'-', Hit.Phase:'p' } &&
+              HitReceipt.Signal(Read(lastGuest),Read(lastHost))!=null,
+            "a knockout that clears the live target can still confirm its damage and shield effect");
+        ko.DoString("hitWatchdog() tick()");
+        check(Read(ko).Conflict && ko.DoString("return seq.rate==1").Boolean,
+            "missing echo restores animation and suspends co-op");
+        revived.DoString("beforeLoad() hitWatchdog() afterLoad() tick() tick()");
+        check(!Read(revived).Conflict && revived.DoString("return seq.rate==0.01 or seq.rate==1").Boolean,
+            "map change discards held receipt and expired callbacks");
+        var (cancelled,incomplete)=Pair();
+        check(Contact(cancelled,"parry").Battle is {Hit:null,Reactions:"p3"} &&
+            Contact(incomplete,"missing").Conflict,"parry bypasses damage, incomplete raw callback chain fails closed");
+        var (overlap,edited)=Pair();
+        overlap.DoString("enemyHit('shield') enemyHit('shield') tick()");
+        check(Read(overlap).Conflict && overlap.DoString("return seq.rate==1").Boolean,
+            "two synchronous notifications cannot overwrite a pending hit");
+        Contact(edited,"hit");
+        edited.DoString("seq.rate=0.5 hitWatchdog() tick()");
+        check(Read(edited).Conflict && edited.DoString("return seq.rate==0.5").Boolean,
+            "timeout leaves another owner's sequence rate untouched");
+    }
+
     static void DamageTests(Action<bool,string> check, Action<Action,string> bad)
     {
         var host=Start(true);
@@ -599,6 +795,7 @@ internal static class BattleTests
     public static async Task Run(Action<bool, string> check, Action<Action, string> bad)
     {
         RollTests(check);
+        ReceiptTests(check,bad);
         DamageTests(check,bad);
         WindupTests(check,bad);
         GroupTests(check,bad);

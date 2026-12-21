@@ -40,6 +40,8 @@ To use the same simulation on real PCs, follow the [guest playtest instructions]
 
 The paired test exercises the opening handshake with the production mailbox and two simulated game clocks. Both peers must acknowledge the same pair of opening revisions before the relay can go live. The test deliberately reports a parry on one side and a hit on the other. It requires a stop on both sides through the next turn and verifies recovery after a matching simulated load. The excessive-delay case verifies that the watchdog releases the animation without applying controller input.
 
+The single-target scenario delivers two consecutive damage objects. Each must interrupt remote inputs and corrections, exchange matching evidence, reach reciprocal release tickets and restore the sequence rate. The bridge tests also cover fractional HP, a shield charge, queued automatic revival, a canceled defense, unexpected callback order, stale messages, an old watchdog and a missing echo.
+
 After reloading, the paired test also gives one game a critical hit and the other an ordinary hit. The relay must remain suspended after both games return to the same position on different final turns.
 
 The earlier attack test gives the two simulated games native rolls of 1 and 99. Only the guest makes an extra unrelated draw. After the lobby handshake, both Lua VMs must calculate exactly the same replacement from the real mailbox and observe the same outcome. The test pipe compares values after calculation. It supplies no roll or seed to either VM.
@@ -78,6 +80,14 @@ $prior = 'C:\path\to\Campaigns\host-<private run ID>'
 The test driver waits for independent title and profile confirmations, then uses the campaign protocol on loopback. It assigns the party to P1 and uses the guest bridge for corrections. It never reserves or submits controller reports. Focus and physical controller behavior on a shared desktop can differ from two PCs. Both games must enter the same fight. Inspect the session log and both mailboxes under `DualRuns` for actual observations. Each game records its own combat traces. Close either test window normally to finish both.
 
 Run the [strict shared roll comparison](../Formal/Tracing.md#verify-shared-critical-rolls) on the corresponding files in `host-mail` and `join-mail`. The test requests read-only observations of the critical roll threshold, resolved critical flag and parry check. The multiplayer bridge independently controls eligible critical rolls. A single successful replay of either recording does not establish agreement between the games.
+
+To exercise the live hit check, let a single-target attack connect after both sides confirm the opening. Inspect the session log for `receipt` and the same serial on both PCs. Expect two proposals (`p`), a guest acknowledgment (`a`) and two releases (`r`) with the local and peer revisions swapped. A log with no eligible hits is inconclusive. Keep logs and private campaigns out of Git.
+
+### Findings from the local Steam test on build 23765773
+
+Both private copies loaded the same checkpoint and resumed after a host F7 reload. During the first fight their first 44 shared critical words and resulting flags matched. The threshold on comparisons 4 through 6 was 47% on the host and 72% on the guest. Those rolls happened to give the same results. Verso's Followup then produced Perfect on track 0 on the host and Success on the guest. Both relays stopped. The threshold difference occurred outside a checked enemy hit. Equal flags alone cannot establish equal modifiers.
+
+The retries exposed independent encounter entry and controller delivery. One guest took three hits before the first host move. On another attempt both copies reached the same first turn, then only the host advanced. No pair of matching enemy hit releases was observed. These partial recordings cannot verify a complete fight. A two-PC test should use independent controller routing, confirm the same first turn, then test one incoming hit, a shielded hit and a queued revival separately.
 
 ### Cleanup
 

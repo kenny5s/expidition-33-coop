@@ -182,6 +182,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             "single" => "Waiting for defense",
             "windup" => "Synchronizing attack",
             "damage" => "Waiting for damage results",
+            "hit" => "Syncing hit with host",
             "missed" => "Missed attack sync  /  Check both games",
             "conflict" => "Different combat results  /  Reload checkpoint",
             "paused" => "Paused or loading",

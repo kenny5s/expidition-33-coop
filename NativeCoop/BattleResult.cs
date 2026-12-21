@@ -60,7 +60,8 @@ internal sealed record BattleOutcome(int Encounter, int LastTurn, string Damage)
 // are one-based indices in that roster. They never identify arbitrary UObjects.
 internal sealed record BattleResult(bool Host, int Encounter, int Revision,
     string Kinds, string Life, string Defense, string Targets, string Acquired, string Single,
-    string Events, string Shape, char Cue, int Seat, string Reactions, Windup? Opening = null, string Damage = "")
+    string Events, string Shape, char Cue, int Seat, string Reactions, Windup? Opening = null, string Damage = "",
+    HitReceipt? Hit = null)
 {
     public int Defender => Cue == 'g' ? Seat : 0;
     public static BattleResult Parse(string word, int count)
@@ -175,6 +176,7 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
     public bool SameOpening(BattleResult other) => Opening == null ? other.Opening == null :
         other.Opening != null && Opening.Live(other.Opening);
 
-    public bool Aligned(BattleResult other) => SameBattle(other) && SameLife(other) && SameCue(other) &&
+    public bool Aligned(BattleResult other) => HitReceipt.Aligned(Hit,other.Hit) &&
+        SameBattle(other) && SameLife(other) && SameCue(other) &&
         Damage == other.Damage && SameTargets(other) && SameOpening(other);
 }

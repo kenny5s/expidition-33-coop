@@ -25,7 +25,8 @@ internal static class DualLive
                 state=bridge.Read(now);
                 var b=state?.Battle;
                 string phase = state==null ? bridge.Status(now) : state.Action is {} action ?
-                    $"{state.Context.Split(' ')[2]} {action.Owner} {action.Skill} {action.Effect} {b?.Cue}{b?.Seat} {b?.Opening?.Phase} {b?.Reactions} {b?.Life} hits {b?.Damage.Length/3}" :
+                    $"{state.Context.Split(' ')[2]} {action.Owner} {action.Skill} {action.Effect} {b?.Cue}{b?.Seat} {b?.Opening?.Phase} {b?.Reactions} {b?.Life} hits {b?.Damage.Length/3}" +
+                    (b?.Hit is {} hit ? $" receipt {hit.Serial} {hit.Phase} {hit.Start}/{hit.Peer} {hit.Evidence}" : "") :
                     state.Outcome is {} end ? $"{state.Context} last turn {end.LastTurn} hits {end.Damage.Length/3}" : state.Context;
                 if (phase!=last)
                 {

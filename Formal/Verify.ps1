@@ -77,11 +77,14 @@ try {
         $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
     }
     $tests = Join-Path $root 'NativeCoop.Tests'
-    $options = @('build', $tests, '-c', 'Release', '-p:UseSharedCompilation=false')
+    # A running two-game test keeps its driver DLL open throughout the fight.
+    # Verification must never replace the companion under a live session.
+    $verifyBin = Join-Path $PSScriptRoot '.lake/native-tests'
+    $options = @('build', $tests, '-c', 'Release', '-p:UseSharedCompilation=false', '-o', $verifyBin)
     if ($NoRestore) { $options += '--no-restore' }
     & dotnet @options
     if ($LASTEXITCODE -ne 0) { throw 'Test project build failed.' }
-    $dll = Join-Path $tests 'bin/Release/net10.0/NativeCoop.Tests.dll'
+    $dll = Join-Path $verifyBin 'NativeCoop.Tests.dll'
     & dotnet $dll --lean-decisions $vectors
     if ($LASTEXITCODE -ne 0) { throw 'Implementation disagrees with the model.' }
     $fixture = Join-Path $PSScriptRoot '.lake/bridge.e33trace'

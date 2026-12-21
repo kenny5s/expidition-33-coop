@@ -101,11 +101,21 @@ Each side records the damage reason and critical flag for up to 512 notification
 
 ### Shared critical rolls
 
-The R2 roster carries one host-chosen 32-bit gameplay seed during the authenticated lobby exchange. Both PCs use the map and load number, encounter, turn, action (including its effect index), source, target, damage reason, purpose and occurrence within that exact event to compute a local roll. The [generator](Bridge/rolls.lua) uses Philox2x32-10. Extra calls for another target or purpose cannot shift the next roll for this event. A repeated call with the same identity advances its own count. The game still makes its native draw. Only the pending critical comparison uses the replacement. No extra network exchange is required for a hit.
+The R2 roster carries one host-chosen 32-bit gameplay seed during the authenticated lobby exchange. Both PCs use the map and load number, encounter, turn, action (including its effect index), source, target, damage reason, purpose and occurrence within that exact event to compute a local roll. The [generator](Bridge/rolls.lua) uses Philox2x32-10. Extra calls for another target or purpose cannot shift the next roll for this event. A repeated call with the same identity advances its own count. The game still makes its native draw. Only the pending critical comparison uses the replacement. Computing the roll requires no additional network exchange.
 
 On the reviewed build the bridge writes the editable `CriticalRoll` property after the threshold getter returns and checks the actual critical flag when `RollCriticalHit` returns. It leaves forced endpoints, preset criticals, locked reads, unknown actors and missing turn identities to Unreal. A missing required hook, failed write, unconfirmed result or more than 4,096 replacements in one encounter suspends the relay. The system requires the same lobby build on both PCs. Singleplayer and the legacy F8 commands never receive a seed.
 
-The [offline checks](../Formal/Tracing.md#verify-shared-critical-rolls) cover the exported script sequence and simulated callbacks. A live two-instance test is still required. Actor resolution, event counts, critical thresholds, enemy choices, random buffs and passive actions can still diverge.
+The [offline checks](../Formal/Tracing.md#verify-shared-critical-rolls) cover the exported script sequence and simulated callbacks. Actor resolution, event counts, critical thresholds, enemy choices, random buffs and passive actions can still diverge.
+
+### Confirming an enemy hit
+
+In a seeded lobby the [bridge](Bridge/battle.lua) tracks an ordinary shared critical roll from the current enemy against a party member during a confirmed single-target opening. Canceled hits, group attacks, player QTEs and forced rolls stay on their existing paths.
+
+1. On damage notification the bridge slows that sequence to 1%. Native callbacks keep running. The bridge checks the ordered damage callbacks, waits for observed pending revivals and requires two stable roster samples. It never runs a second copy of a passive.
+2. The [companion](HitReceipt.cs) compares the action and target, critical word and threshold, ordered damage and life histories, defense observations, HP, AP and shields. HP, AP and thresholds use six decimal places. The guest echoes the matching proposal. The host releases its sequence after that echo and the guest releases on the matching host commit. A release carries both sample numbers so a delayed message cannot release a later hit.
+3. Remote inputs and guest corrections wait for matching releases. A mismatch, an overlapping notification, an unexpected callback order or a 1.5 second watchdog stops co-op until a shared reload. The bridge restores only a playback rate it still owns.
+
+This check adds a network wait between supported hits. Native effects in the same call stack and local physical inputs can run during that wait. A release means the observed results matched. It cannot reverse native damage or certify unobserved state. See the [Lean assumptions](../Formal/Combat.md#one-hit-from-defense-to-the-next-beat).
 
 For local diagnostics, **F6** starts and stops a [combat trace](../Formal/Tracing.md) independently of F8. Developers can also [record consecutive battles](../Formal/Tracing.md#record-a-series-of-battles) and change probes while the game stays open.
 

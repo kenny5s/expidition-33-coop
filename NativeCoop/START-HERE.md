@@ -57,7 +57,9 @@ Both players should extract the same new ZIP into separate fresh folders. Keep t
 
 ### Attack synchronization
 
-In a menu lobby or private campaign, a supported attack can briefly slow on both PCs while **Synchronizing attack** appears. Wait for the normal cue. For a player attack, the selected player handles the quick-time events. For a defense, follow the player name on the HUD. When the two games confirm the opening, the controller owner can get a short head start. The mod makes no deliberate timing adjustments between hits.
+In a menu lobby or private campaign, a supported attack can briefly slow on both PCs while **Synchronizing attack** appears. Wait for the normal cue. For a player attack, the selected player handles the quick-time events. For a defense, follow the player name on the HUD. When the two games confirm the opening, the controller owner can get a short head start.
+
+**Syncing hit** means both games are checking a single-target enemy hit. Wait for the attack to resume before timing the next defense. This can change the rhythm of a combo. The game still processes local damage, deaths and revivals. If the check takes longer than 1.5 seconds, playback resumes and co-op stops. Follow the **Different combat results** instructions below. This check has passed simulated battles. A live matching enemy hit remains unverified.
 
 - **Missed attack sync** means the opening could not be confirmed in time or an effect already started. The animation resumes locally. Remote controls and stat corrections stay suspended for that opening. Compare the outcome before continuing.
 - **Waiting for damage results** means one game has seen more hits than the other. Give the other game time to catch up.

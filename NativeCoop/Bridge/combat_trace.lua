@@ -224,7 +224,7 @@ local function record(s,h,shared,ctx,...)
         key,src,dst,reason,critical,instance)..extra)
 end
 
-local onHook,damageObserver
+local onHook,damageObserver,impactObserver
 local gameplay={}
 local function bind(h)
     local path=h.path:lower()
@@ -241,6 +241,7 @@ local function bind(h)
         local shared
         if gameplay[h.tag] then shared=gameplay[h.tag](...) end
         if h.tag=="notify" and damageObserver then damageObserver(...) end
+        if impactObserver and h.impact then impactObserver(h,...) end
         if (current or profile.mode=="auto") and not pcall(onHook,h,shared,...) then
             if current then current.failure="unreadable-"..h.tag end
         end
@@ -248,6 +249,19 @@ local function bind(h)
     if type(pre)~="number" and type(post)~="number" then return false end
     installed[path]=h.tag
     if extra then dynamicCount=dynamicCount+1 end
+    return true
+end
+
+-- Reuse the same post hooks as F6. Gameplay never depends on recording.
+function Trace.watchImpact(callback)
+    for i,h in ipairs(hooks) do
+        if (i<=core and h.tag~="modifier") or h.tag=="cancel" or
+            h.tag=="Resurrect" or h.tag=="ResurrectInternal" then
+            if not bind(h) then return false end
+            h.impact=true
+        end
+    end
+    impactObserver=callback
     return true
 end
 

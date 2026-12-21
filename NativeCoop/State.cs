@@ -12,6 +12,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public sealed record BattleAction(string Phase, string Owner, string Skill, int Effect);
     public BattleAction? Action { get; private init; }
     public BattleResult? Battle { get; private init; }
+    internal string? Vitals { get; private init; }
     public BattleOutcome? Outcome { get; private init; }
     public bool Paused { get; private init; }
     internal bool Conflict => Paused && Text.EndsWith(" M conflict",StringComparison.Ordinal);
@@ -67,7 +68,10 @@ internal sealed record State(string Text, string Context, double[]? Position)
             throw new InvalidDataException("Bad battle action");
         bool hasOwner = false;
         var context = new StringBuilder(f[0]).Append(" B ").Append(turn);
-        var battle = first == 5 ? BattleResult.Parse(f[4], f.Length - first) : null;
+        var header = first == 5 ? f[4].Split('~',2) : null;
+        var battle = header != null ? BattleResult.Parse(header[0], f.Length - first) : null;
+        var vitals = header?.Length == 2 ? new StringBuilder() : null;
+        int owner = 0;
         if (battle?.Opening?.Phase == 'w' && effect != 0)
             throw new InvalidDataException("Windup after first effect");
         string? previous = null;
@@ -85,6 +89,8 @@ internal sealed record State(string Text, string Context, double[]? Position)
                 throw new InvalidDataException("Bad battle roster");
             previous = p[0];
             hasOwner |= p[0] == a[1];
+            if (p[0] == a[1]) owner = i+1;
+            vitals?.Append(p[1]).Append(':').Append(p[2]).Append(' ');
             if (p[0] == a[1] && battle is { Seat: > 0 })
             {
                 bool choosing = battle.Cue == 't';
@@ -99,7 +105,9 @@ internal sealed record State(string Text, string Context, double[]? Position)
         }
         if (a[0] != "wait" && !hasOwner) throw new InvalidDataException("Turn owner missing from roster");
         if (battle is { Seat: > 0 } && !hasOwner) throw new InvalidDataException("Combat cue without acting character");
-        return new(text, context.ToString(), null) { Action = new(a[0], a[1], a[2], effect), Battle = battle };
+        if (battle != null && header is [_,var hit])
+            battle = battle with { Hit = HitReceipt.Parse(hit,battle,owner) };
+        return new(text, context.ToString(), null) { Action = new(a[0], a[1], a[2], effect), Battle = battle, Vitals = vitals?.ToString() };
     }
 
     public bool Matches(State? other)
@@ -119,7 +127,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public string? WindupSignal(State other)
     {
         if (Battle is not { Opening: { Phase:'w' } here } a || other.Battle is not { Opening: {} there } b ||
-            a.Host == b.Host || Context != other.Context || Action != other.Action ||
+            a.Host == b.Host || Context != other.Context || Action != other.Action || !HitReceipt.Aligned(a.Hit,b.Hit) ||
             !a.SameBattle(b) || !a.SameLife(b) || a.Damage!=b.Damage || !a.SameCue(b) || !a.SameTargets(b)) return null;
         int decision = here.Decision(there);
         return decision == 0 ? null : $"W{here.Start}.{there.Start}.{decision} ";
@@ -130,7 +138,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public bool CanInstall(State update) =>
         Battle is { Host: false } here && update.Battle is { Host: true } there &&
         Context == update.Context && Action is { Phase: not "wait" } && Action == update.Action && here.SameBattle(there) &&
-        here.SameLife(there) && here.Damage==there.Damage && here.Shape == there.Shape &&
+        HitReceipt.Aligned(here.Hit,there.Hit) && here.SameLife(there) && here.Damage==there.Damage && here.Shape == there.Shape &&
         (here.Opening != null || there.Opening != null
             ? here.Aligned(there) ||
                 here.Opening is { Phase:'w', Peer:0 } && there.Opening is { Phase:'w', Peer:0 } &&

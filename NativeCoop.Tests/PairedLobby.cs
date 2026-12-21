@@ -207,6 +207,36 @@ internal static class PairedLobby
                     if (await Receive()!="hit") throw new InvalidDataException("Missing shared hit confirmation");
                     if (host) Console.WriteLine("Both bridges agreed on the critical draw despite different local rolls and guest noise.");
                 }
+                if (kind=='s')
+                {
+                    foreach (var (number,mode) in new[] { (1,"hit"), (2,"shield") })
+                    {
+                        Publish();
+                        Timers();
+                        vm.DoString($"enemyHit('{mode}') tick() tick()");
+                        player.Scene=BattleTests.Read(vm);
+                        if (player.Scene.Battle?.Hit is not { Phase:'p' } offer || offer.Serial!=number ||
+                            !vm.DoString("return seq.rate==0.01").Boolean)
+                            throw new InvalidDataException("Missing single-defense offer");
+                        bool gated=false;
+                        while (player.Scene.Battle?.Hit?.Phase!='r' || lobby.Status?.Phase!="live" ||
+                            player.Outputs!=expected || !host && player.Update?.Battle?.Hit?.Serial!=number)
+                        {
+                            await Tick();
+                            if (lobby.Status?.Phase=="hit" && player.Outputs==default && player.Update==null)
+                                gated=true;
+                            if (player.Scene.Conflict || lobby.Status?.Phase=="conflict")
+                                throw new InvalidDataException("Hit receipt failed to converge");
+                        }
+                        if (!gated || !vm.DoString("return seq.rate==1").Boolean)
+                            throw new InvalidDataException("Missing input gate or playback restoration");
+                        await Send("commit"+number);
+                        if (await Receive()!="commit"+number) throw new InvalidDataException("Missing paired commit");
+                    }
+                    // The next skill is a fresh opening.
+                    vm.DoString("boss.CurrentActionEffectNumber=0");
+                    if (host) Console.WriteLine("Committed two ordered enemy hits with neutral controls and restored the sequence.");
+                }
                 if (host) Console.WriteLine($"Paired {kind}: {hint}, {lobby.Note}" +
                     (kind=='t' ? "" : " (opening confirmed)"));
             }
