@@ -2011,68 +2011,11 @@ for key, kind in HIT_RULES.items():
     RULES[key]["hitRule"] = kind
 
 
-# A trace request is an investigation plan. It cannot authorize replay.
-TRACE_REQUESTS = dict(CONFLICTS)
-
-
-def require_trace(keys, note):
-    for key in keys.split():
-        if key in TRACE_REQUESTS or key in RULES:
-            raise ValueError("Ambiguous passive coverage " + key)
-        TRACE_REQUESTS[key] = note
-
-
-require_trace("""
-    CriticalHavoc DMG+WhenNoDMGTaken Feint
-""", "Trace hit ordinals, bonus activation, reset event and scope across a missed or repeated hit.")
-require_trace("""
-    Foretell_ApplyForetellPerChargeOnTwilightSwitch Foretell_DealAOEDamagePerChargeOnTwilightSwitch
-    Foretell_PropagateForetellOnApplication Foretell_PropagationOnApplication
-    Foretell_PropagationOnKill FreeAimDoubleShot TriggerLightningOnCrit
-""", "Capture the source, eligible recipients, actual draws, child events and their order.")
-require_trace("""
-    BeneficialContamination CharybdeToScylla GainAPOnApplyBuffsDebuffs PowerfulOnGivingAP firstHitApplyMark
-""", "Trace status application, attempted replacement, charges, removal and passive attribution.")
-require_trace("""
-    BigEnergyTint BigHealingTint GreatHealingTint SOSHealingTint
-""", "Capture item use, inventory debit, affected allies and recovery eligibility.")
-require_trace("""
-    BrambleSkin BreakEarthBurst DamageShare DoubleHit LuneDoubleHit
-""", "Trace redirected or secondary hits and heals with source, amount, recipients and recursion guards.")
-require_trace("""
-    ProtectionSpirit SoulEater
-""", "Trace shield and HP debits, absorption, clamps and ordering against lethal checks.")
-require_trace("""
-    HazardousChoice PostGradient ProRetreat
-""", "Capture turn insertion or cancellation, initiative, eligibility and removal timing.")
-require_trace("""
-    Foretell_ApplyGreaterRushSlowOnSunMoon Foretell_ApplyGreaterRushSlowOnTwilight
-    Foretell_BuffsOnStates Foretell_DeathDefenseless Foretell_EmpressPowerful InvertedAffinity
-    Perfection_PowerfulOnB Perfection_RushOnS Stance_ShellOnHighHP
-""", "Track each buff instance, its creator, duration and removal when the source condition changes.")
-require_trace("""
-    Foretell_DrawFoolOnForetellStacks Foretell_FoolEverySecondTurn Foretell_TryConsumeForDMG+
-""", "Trace the deck, current phase, charge totals, available cards and actual draw.")
-require_trace("""
-    OverPowered
-""", "Capture the action reason, raw values, effective cost, stacking order and final clamp.")
-require_trace("""
-    PerfectHeal PerfectReward
-""", "Trace prompts, verdicts, native AP or healing credit and order of modifier callbacks.")
-require_trace("""
-    PerfectionOnDamage Perfection_Perfection+butDMG+ Perfection_PerfectionBaseOnCurrentHP
-    Perfection_PerfectionBonusDamageShare Perfection_PerfectionLostOnHeal
-""", "Capture Perfection before and after each change, recipients, rank limits and other listeners.")
-require_trace("""
-    Debug_Lune Debug_Maelle Debug_Monoco Debug_Sciel Debug_Verso
-""", "Editor-only row. Verify an actual combat use before enabling it.")
-require_trace("""
-    Foretell_DMG+PerForetell FromBehind GathererA LearnerA PierceDefense ProBlocker ProtectingFire
-    Stains_Overflow
-""", "Marked work in progress. Confirm a reachable implementation on this build.")
-require_trace("""
-    Weapon_ATKDMGUpNoAP Weapon_ATKSPDUpNoAP
-""", "Verify a concrete weapon link, trigger, scaling and runtime handler.")
+# These handlers require a host observation (or have no distinct local mutation).
+# Keep them out of RULES so a prediction without the observation still holds.
+LISTENER_REVIEW = runpy.run_path(str(Path(__file__).with_name("ListenerEvidence.py")))
+LISTENERS = LISTENER_REVIEW["LISTENERS"]
+MARKERS = LISTENER_REVIEW["MARKERS"]
 
 
 def check_queue_operands(manager, stats):
@@ -2525,8 +2468,8 @@ def encode(db, raw):
 
     passive_rows = rows("passives", "id")
     pids = index(passive_rows, "id")
-    reviewed = RULES.keys() | TRACE_REQUESTS.keys()
-    if reviewed != pids.keys() or RULES.keys() & TRACE_REQUESTS.keys():
+    reviewed = RULES.keys() | LISTENERS.keys()
+    if reviewed != pids.keys() or RULES.keys() & LISTENERS.keys():
         raise ValueError(f"Review passive coverage: {sorted(reviewed ^ pids.keys())}")
     checked_modifiers = 0
     for p in passive_rows:
@@ -2536,7 +2479,8 @@ def encode(db, raw):
             checked_modifiers += 1
     if checked_modifiers != 91:
         raise ValueError("Review modifier balance coverage")
-    passives = [dict(key=p["id"], rule=RULES.get(p["id"]), conflict=p["id"] in CONFLICTS,
+    passives = [dict(key=p["id"], rule=RULES.get(p["id"]), listener=LISTENERS.get(p["id"]),
+                     conflict=p["id"] in CONFLICTS,
                      triggers=parts(p["event_folders"]) + parts(p["handlers"]),
                      evidence=evidence(p, "Luminas", by_asset[p["asset"]])) for p in passive_rows]
     pictos = [dict(key=p["id"], cost=p["cost"], passive=pids[p["passive_id"]]
@@ -2638,8 +2582,9 @@ def encode(db, raw):
     owners = {p["id"]: p["asset"].rsplit("/", 1)[-1] for p in passive_rows}
     passive_assets = dict(packages(raw, "passives"))
     runpy.run_path(str(Path(__file__).with_name("SkillEvidence.py")))["review"](passive_assets, owners, SKILL_RULES)
-    batch = TRACE_REQUESTS.keys() | HIT_RULES.keys() | BUFF_RULES.keys() | LIFE_RULES.keys() | SKILL_RULES.keys()
+    batch = LISTENERS.keys() | HIT_RULES.keys() | BUFF_RULES.keys() | LIFE_RULES.keys() | SKILL_RULES.keys()
     checks = review(passive_assets.items(), owners, batch, set(HIT_RULES))
+    LISTENER_REVIEW["review"](passive_assets, dict(packages(raw, "support")), owners, luminas, checks)
     return dict(build=str(build), passiveReview=checks, handlers=functions, skills=skills, passives=passives, pictos=pictos,
                 weapons=weapons, moves=moves, enemies=enemies, clips=clips, sequences=sequences,
                 settings=[dict(family=r["group"], key=r["setting"], decimal=str(r["value"])) for r in settings])
@@ -2725,6 +2670,12 @@ def order_report(checks, path):
                                   ordered, " ".join(map(str, sites))])
 
 
+def passive_model(p):
+    if p["listener"]:
+        return "no local mutation" if p["listener"] in MARKERS else "observed callback"
+    return model(p["rule"])
+
+
 def report(c, path):
     path.parent.mkdir(exist_ok=True, parents=True)
     order_report(c["passiveReview"], path.with_name("passive-order.csv"))
@@ -2733,11 +2684,11 @@ def report(c, path):
         out.writerow(["kind", "id", "model", "evidence or blocker"])
         for p in c["passives"]:
             r = p["rule"]
-            note = str(r) if r else TRACE_REQUESTS[p["key"]]
+            note = str(r) if r else p["listener"] + " (host observation required)"
             link = c["passiveReview"]["evidence"].get(p["key"])
             if link:
                 note = f"{link}. {note}"
-            out.writerow(["passive", p["key"], model(r), note])
+            out.writerow(["passive", p["key"], passive_model(p), note])
         for s in c["skills"]:
             out.writerow(["skill", s["key"], s["program"],
                           "raw enemy selector, require native ally recipient" if s["conflict"] else s["target"]])
@@ -2747,7 +2698,7 @@ def report(c, path):
         for w in c["weapons"]:
             for slot, idx in w["slots"]:
                 p = c["passives"][idx]
-                out.writerow(["weapon", f"{w['key']} / {slot}", model(p["rule"]), p["key"]])
+                out.writerow(["weapon", f"{w['key']} / {slot}", passive_model(p), p["key"]])
         for e in c["enemies"]:
             out.writerow(["boss" if e["boss"] else "enemy", e["key"], "candidate moves",
                           f"{len(e['actions'])} handlers / {len(e['sequences'])} sequences"])
@@ -2774,4 +2725,4 @@ if __name__ == "__main__":
     print(f"Exported build {data['build']}: {callbacks} callback, {life} life event, {len(SKILL_RULES)} skill listener, "
           f"{len(BUFF_RULES)} status interceptor, {len(HIT_RULES)} ordered hit, {mods} modifier, "
           f"{ranks} Perfection, {len(FATE)} Foretell, {len(TECHNIQUES)} stance, 2 wheel "
-          f"and {len(SKILLS)} skill programs")
+          f"and {len(SKILLS)} skill programs. {len(LISTENERS)} host-observed contracts")

@@ -291,6 +291,10 @@ for path,items in records("montages"):
 # soft class, its parent chain, and the class's actual package references.
 blueprints={}
 balance_keys={x["setting"] for x in tables["balance"]}
+# Keep supporting component evidence separate from the combat handler index.
+for path, items in records("support"):
+    if not items:
+        raise ValueError("Missing component " + path)
 for group in ("engine","passives","actions","actors"):
     for path,items in records(group):
         if group=="actors":

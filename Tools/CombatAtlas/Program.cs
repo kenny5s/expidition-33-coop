@@ -52,6 +52,13 @@ string? Select(string type, string path)
     if (type == "AnimMontage" && enemies) return "montages";
     if (type == "AnimSequence" && enemies) return "animations";
     if (type != "Blueprint") return null;
+    // Cross-check consumers of passives that have no distinct graph of their own.
+    if (name is "BP_PerfectionMechanicComponent" or "BP_BattleDamages" or
+        "BP_UniqueMechanic_Foretell_Component" or "FL_ForetellHelpers" or "BP_GearSetManager" or
+        "BP_PassiveEffectsSetManager" or "BP_QTEManager" or "BP_SkillState" or
+        "BP_ItemInstance_Gear_Pictos" or "BP_BattleDamageBuilder" or "BP_StainHolderComponent" or
+        "AC_jRPG_InventoryManager" or "BP_GradientGaugeSystem" or "BP_BattleHeal" or
+        "FL_BattleHelpers") return "support";
     if (path.StartsWith("/Game/Gameplay/Inventory/ItemsBP/") && name.StartsWith("BP_BS_Item_") &&
         (path.Contains("/HealingTintBP/") || path.Contains("/ReviveTintBP/") || path.Contains("/EnergyTintBP/")))
         return "tints";
@@ -93,7 +100,7 @@ foreach (var batch in selected)
                     if (group == "sequences" && obj.ExportType is not ("MovieSceneEventTriggerSection" or
                         "MovieScene" or "MovieSceneSkeletalAnimationSection" or "MovieSceneSlomoSection" or "MovieSceneEventTrack" or
                         "MovieSceneByteTrack" or "MovieSceneByteSection" or "MovieSceneEventRepeaterSection" or "LevelSequence")) continue;
-                    if (group is "actors" or "engine" or "actions" or "passives" or "tints" &&
+                    if (group is "actors" or "engine" or "actions" or "passives" or "tints" or "support" &&
                         obj.ExportType != "BlueprintGeneratedClass" && !obj.Name.StartsWith("Default__")) continue;
                     if (group=="montages" && obj.ExportType!="AnimMontage") continue;
                     if (group=="animations" && obj.ExportType!="AnimSequence") continue;
@@ -114,7 +121,8 @@ foreach (var batch in selected)
                         var props = item["Properties"] as JObject ?? new JObject();
                         items.Add(new {type=obj.ExportType,name=obj.Name,parent=item["Super"]?["ObjectPath"],
                             refs=Paths(props),fields=props.Properties().Where(p=>(group=="wheel" && p.Name=="MaskList") ||
-                                (group=="passives" && p.Name is "Buff" or "StatusToInflict" or "Valid Reasons") ||
+                                (group=="passives" && p.Name is "Buff" or "StatusToInflict" or "Valid Reasons"
+                                    or "NewCardMap" or "PercentHPx5ToPerfectionRank") ||
                                 p.Value.Type is JTokenType.Integer or
                                 JTokenType.Float or JTokenType.Boolean).ToDictionary(p=>p.Name,p=>p.Value)});
                     }
@@ -226,13 +234,27 @@ static object Summary(JObject fn, string group)
         }
         var refs=Paths(node).Where(p=>p!=fn["Outer"]?["ObjectPath"]?.ToString().Split('.')[0]).ToArray();
         string kind = node["Token"]!.ToString()[3..];
-        if (group is "actors" or "actions" or "engine" or "passives" or "tints" or "wheel")
+        if (group is "actors" or "actions" or "engine" or "passives" or "tints" or "wheel" or "support")
         {
             var expression = Operand(node);
             if ((string)expression[0] != "unknown")
                 operands.Add(node["StatementIndex"]!.ToString(), expression);
         }
-        if (group is "passives" or "engine" &&
+        if (group == "passives" && kind == "SetArray")
+        {
+            var values = (node["Elements"] as JArray)?.Select(v => Operand(v)).ToArray();
+            facts[node["StatementIndex"]!.ToString()] = new { values };
+        }
+        if (group == "passives" && node.SelectTokens("$..Cases").OfType<JArray>().Any())
+        {
+            var switches = node.Descendants().OfType<JObject>()
+                .Where(t => (string?)t["Token"] == "EX_SwitchValue")
+                .Select(t => new { index = Operand(t["IndexTerm"]),
+                    arms = ((JArray)t["Cases"]!).Select(c => new { test = Operand(c["CaseIndexValueTerm"]),
+                        value = Operand(c["CaseTerm"]) }).ToArray(), fallback = Operand(t["DefaultTerm"]) }).ToArray();
+            if (switches.Length != 0) facts[node["StatementIndex"]!.ToString()] = new { switches };
+        }
+        if (group is "passives" or "engine" or "support" &&
             kind is "BindDelegate" or "AddMulticastDelegate" or "CallMulticastDelegate" or "RemoveMulticastDelegate")
         {
             // Keep the callback and its binding target distinct from ordinary calls.

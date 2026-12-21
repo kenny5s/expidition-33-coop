@@ -80,7 +80,8 @@ assert len(origins)==scalar("SELECT count(*) FROM plans")
 assert origins==set(query("SELECT asset,from_tick FROM plans"))
 assert scalar("SELECT count(*) FROM reactions")==scalar("SELECT count(*) FROM lifecycle")
 if manifest["build"]=="23765773":
-    assert sum(manifest["packages"].values())==4620
+    assert sum(manifest["packages"].values())==4635
+    assert manifest["packages"]["support"]==15
     assert manifest["packages"]["gear"]==351
     assert manifest["packages"]["engine"]==7
     assert scalar("SELECT count(*) FROM functions WHERE asset='/Game/Gameplay/Battle/Action_AddBuff' "

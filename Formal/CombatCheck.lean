@@ -1,5 +1,6 @@
 import Coop.Combat.Operands
 import Coop.Combat.SkillPaths
+import Coop.Combat.Listeners
 
 /-! Reconcile the typed model against every row of the pinned local build.
 Run only on the private JSON produced by Encode.py. -/
@@ -1173,7 +1174,241 @@ def stainListenerChecks (c : Catalog) : IO Unit := do
   ensure (rawTrace mixed == [.factor 300 100]) "four Dark excludes only the Dark-only listener"
   IO.println "Stain batch, activation gates, dynamic queue and four-Dark order checks passed."
 
+namespace Observed
+open Listeners
+
+def v : View := {owner := 0, allies := [2,0,1], foes := [3,4], roster := [0,2,3], choice := some 4}
+def hit : Listeners.Hit := {source := 0, target := 3, raw := 40, critical := true}
+def inc : Listeners.Hit := {source := 3, target := 0, raw := 100, element := 5}
+def shot : Listeners.Hit := {hit with reason := 3, finalElement := 7}
+
+abbrev Cases := List (Listeners.Event × List Request)
+
+def exampleTape : Listener → Cases
+  | .contamination => [(.propose 0 2,[.gainAP 2 9]), (.propose 0 2,[]), (.turn 3 2,[]),
+      (.propose 0 1,[]), (.propose 0 2,[.gainAP 2 9])]
+  | .statusAP => [(.propose 0 2,[]), (.turn 0 1,[]), (.propose 0 1,[.gainAP 3 9]), (.propose 0 2,[])]
+  | .gradientTint => [(.itemEffect,[.gradient (1/20)])]
+  | .bramble => [(.incoming inc,[.reflect 0 3 (1/10) 1 6]), (.incoming {inc with source := 0},[])]
+  | .earthBurst => [(.breakStun 0 3,[.damage 0 3 5 5 1 0 6])]
+  | .critical => [(.kill,[]), (.element 2,[]), (.element 0,[.forceCritical]), (.element 0,[])]
+  | .cleanTurns => [(.turn 3 2,[]), (.turn 0 1,[]), (.outgoing hit,[.bonus (1/5)]),
+      (.received inc,[]), (.outgoing hit,[]), (.turn 0 1,[]), (.outgoing hit,[.bonus 0])]
+  | .share => [(.incoming inc,[.factor (1/2),.damage 3 2 5 (1/4) 1 0 6,.damage 3 1 5 (1/4) 1 0 6]),
+      (.incoming {inc with reason := 6},[])]
+  | .fireStain => [(.stains 1 2,[.addFire 2 2]), (.stains 2 1,[])]
+  | .shotFate => [(.outgoing shot,[.foretell 3 1 8 false])]
+  | .doubleRank => [(.points true true 1 8 2,[.replacePoints 10]), (.points true false 1 8 2,[])]
+  | .doubleHit => [(.outgoing hit,[.arm 250]),
+      (.resume 250 hit [4,3],[.damage 0 4 7 1 1 40 6,.damage 0 3 7 1 1 40 6])]
+  | .feint => [(.turn 0 1,[.resetStacks [4], .activate 0 .barbapapa .permanent])] ++
+      List.replicate 4 (.outgoing hit,[.factor 1]) ++ [(.outgoing hit,[.factor 7])]
+  | .twilightFate => [(.twilight true 3,[.foretell 3 3 15 true,.foretell 4 3 15 true])]
+  | .twilightDamage => [(.twilight true 3,[.damage 0 3 7 (3/2) (3/2) 0 6,.damage 0 4 7 (3/2) (3/2) 0 6])]
+  | .chargeTempo => [(.charge 1 1 0 1,[.activate 3 .greaterSlow .permanent,
+      .activate 4 .greaterSlow .permanent,.removeOwn .greaterRush]),
+      (.twilight true 2,[.removeOwn .greaterSlow,.removeOwn .greaterRush])]
+  | .twilightTempo => [(.twilight true 2,[.activate 2 .greaterRush .permanent,
+      .activate 0 .greaterRush .permanent,.activate 1 .greaterRush .permanent,
+      .activate 3 .greaterSlow .permanent,.activate 4 .greaterSlow .permanent]),
+      (.twilight false 0,[.removeOwn .greaterSlow,.removeOwn .greaterRush])]
+  | .phaseAura => [(.phase 0 2,[.activate 0 .shell .permanent]), (.phase 1 0,[.activate 0 .powerful .permanent]),
+      (.twilight true 2,[.removeOwn .shell,.removeOwn .powerful,.activate 0 .rush .permanent]),
+      (.twilight false 0,[.removeOwn .rush])]
+  | .deathCard => [(.card 1,[.activate 0 .defenseless (.turns 99),.activate 2 .defenseless (.turns 99),
+      .activate 3 .defenseless (.turns 99)]), (.card 2,[.removeOwn .defenseless])]
+  | .foolMap => [(.collected 9,[.overrideMap 4 1]), (.collected 8,[.clearMap])]
+  | .empressCard => [(.card 6,[.activate 0 .powerful (.turns 99)]), (.card 2,[.removeOwn .powerful])]
+  | .evenCard => [(.turn 0 1,[.overrideNext]), (.turn 0 1,[]), (.turn 0 1,[.overrideNext])]
+  | .spread => [(.applied 3 1 4 true,[.foretell 4 4 15 false]), (.applied 3 15 4 true,[])]
+  | .spreadKill => [(.killedWith 3 2,[.foretell 4 2 15 false])]
+  | .twinShot => [(.outgoing shot,[.damage 0 4 7 (3/20) (1/2) 0 6])]
+  | .inverted => [(.battle,[.activate 0 .inverted (.turns 3)])]
+  | .queuedHit => [(.received hit,[.scheduleTick]), (.received {hit with target := 4, raw := 33},[.scheduleTick]),
+      (.nextTick,[.damage 0 3 7 1 0 40 6,.damage 0 4 7 1 0 33 6]), (.nextTick,[])]
+  | .unlock => [(.attach,[.addRef]), (.detach,[.dropRef])]
+  | .reverseRank => [(.attach,[.allowGains [18],.allowLoss [18]]),
+      (.incoming inc,[.gainRankPoints 1 18]), (.defended,[.loseRankPoints 3 18])]
+  | .cappedRank => [(.attach,[.cap 16]), (.points true true 3 9 1,[.replacePoints 10]),
+      (.points true true 4 13 1,[])]
+  | .healthRank => [(.attach,[.allowGains [18],.allowLoss [18]]), (.hp 100 19 100 false 1,[.setRank 5 18]),
+      (.hp 19 20 100 false 5,[.setRank 4 18]), (.hp 20 100 100 false 1,[])]
+  | .rankShare => [(.multipliers [(1,1),(2,3/2)],[.clearBonuses,
+      .shareBonuses 2 [(1,1),(2,5/4)],.shareBonuses 1 [(1,1),(2,5/4)]])]
+  | .healLoss => [(.attach,[.allowLoss [17]])]
+  | .rankPower => [(.rankUp 3,[.activate 0 .powerful .permanent]), (.proposePower true,[.prevent]),
+      (.rankDown 2,[.markOwn .powerful]), (.proposePower true,[])]
+  | .rankRush => [(.rankUp 5,[.activate 0 .rush (.turns 99)]), (.rankDown 4,[.markOwn .rush])]
+  | .retreat => [(.flee,[.fleeSuccess])]
+  | .emergencyTint => [(.hp 60 50 100 false 0,[]), (.hp 50 49 100 false 0,[.inspectTint]),
+      (.inventory 1 [7],[.consumeTint,.dispatchTint,.useTint 7 0]), (.hp 49 0 100 false 0,[])]
+  | .soulEater => [(.turnHP 0 9 100,[.setHP 1]), (.turnHP 0 1 100,[]), (.outgoing hit,[.factor (13/10)]),
+      (.outgoing {hit with reason := 2},[])]
+  | .highShell => [(.hp 79 80 100 false 0,[.activate 0 .shell .permanent])]
+  | .lightning => [(.outgoing hit,[.scheduleTick]), (.nextTick,[.damage 0 3 4 (1/2) (1/10) 0 6]),
+      (.outgoing {hit with reason := 6},[])]
+  | .weaponPower => [(.apChange 7 4,[.replaceAP 4]), (.outgoing {hit with reason := 4},[.bonus (3/10)])]
+  | .weaponSpeed => [(.apChange 7 4,[.replaceAP 4]), (.outgoing {hit with reason := 4},[.initiative 300])]
+  | .delayedMark => [(.received hit,[.arm 100]), (.resume 100 hit [],[.activate 3 .mark .classDefault]),
+      (.received hit,[.arm 100]), (.resume 135 hit [],[]), (.turnEnd,[])]
+  | .noClass | .inherited | .forwardRaw | .emptyEvent | .permeateProbe => []
+
+def check (c : Catalog) : IO Unit := do
+  let mut active := 0
+  let mut markers := 0
+  for id in [:c.passives.size] do
+    let some p := c.passives[id]? | throw <| IO.userError "passive lookup"
+    ensure (p.rule.isSome != p.listener.isSome) p.key
+    let some k := p.listener | continue
+    if k.marker then
+      ensure ((mount c 0 id).isNone && (exampleTape k).isEmpty) p.key
+      markers := markers + 1
+    else
+      let some slot := mount c 0 id | throw <| IO.userError p.key
+      let tape := exampleTape k
+      let inputs := tape.map fun t => Invocation.mk 0 v t.1
+      let claims := tape.map fun t => (0, t.2)
+      ensure (tape.any (fun t => !t.2.isEmpty) && accepts [slot] inputs claims &&
+        !accepts [slot] inputs claims.dropLast && !accepts [{slot with actor := 1}] inputs claims) p.key
+      active := active + 1
+  ensure (active == 44 && markers == 20) "observed contracts"
+  let has := fun id => (mount c 0 id).isSome
+  ensure ((c.pictos.filter fun p => p.passive.any has).size == 15 &&
+    (c.weapons.map fun w => (w.slots.filter fun x => has x.2).size).toList.sum == 27)
+    "observed equipment"
+  let held := fun (k : Listener) (events : List Listeners.Event) =>
+    (replay [⟨0,k,initial k⟩] (events.map fun e => ⟨0,v,e⟩)).isNone
+  ensure (held .delayedMark [.received hit,.resume 99 hit []] &&
+    held .delayedMark [.received hit,.resume 100 {hit with target := 4} []] &&
+    held .doubleHit [.outgoing hit,.resume 249 hit [4]] &&
+    held .doubleHit [.outgoing hit,.outgoing hit] &&
+    held .lightning [.nextTick] && held .emergencyTint [.inventory 1 [7]] &&
+    held .unlock [.attach,.attach] && held .unlock [.detach]) "unsolicited or overlapping callbacks"
+  ensure ((step .spread {} {v with choice := some 3} (.applied 3 1 1 true)).isNone &&
+    (step .spreadKill {} {v with choice := none} (.killedWith 3 2)).isNone &&
+    (step .twinShot {} {v with choice := some 5} (.outgoing shot)).isNone &&
+    (step .share {} {v with allies := [1,2,1]} (.incoming inc)).isNone &&
+    (step .healthRank {} v (.hp 1 1 0 false 1)).isNone) "invalid callback queries"
+  let low := Listeners.Event.hp 90 79 100 false 1
+  ensure ((step .highShell {} {v with buffs := [.shell,.greaterShell]} low).map Prod.snd ==
+      some [.removeFirst .shell] &&
+    (step .inverted {} {v with buffs := [.inverted]} (.outgoing hit)).map Prod.snd == some [.bonus (1/2)])
+    "class lookup"
+  let two := [Slot.mk 0 .critical {}, Slot.mk 0 .critical {}]
+  let events := [Invocation.mk 1 v .kill, ⟨0,v,.element 0⟩, ⟨1,v,.element 0⟩]
+  ensure (accepts two events [(1,[]),(0,[]),(1,[.forceCritical])] &&
+    !accepts two events [(1,[]),(0,[.forceCritical]),(1,[])]) "instance isolation"
+  let shared := [Slot.mk 0 .share {}]
+  let damage := [Invocation.mk 0 v (.incoming inc)]
+  ensure (!accepts shared damage [(0,[.damage 3 2 5 (1/4) 1 0 6,.factor (1/2),.damage 3 1 5 (1/4) 1 0 6])])
+    "modifier before redistribution"
+  IO.println s!"Lean exercised {active} observed callbacks and kept {markers} markers out of prediction."
+
+
+/-- Match one activating example per observed contract against the projected
+native effects of a pinned path. Use one visit per recipient loop. -/
+def effectName (k : Listener) : Request → String
+  | .gainAP .. => "GainAP"
+  | .replaceAP .. | .cap .. | .replacePoints .. => "Let"
+  | .gradient .. => "ChangeGradientGauge"
+  | .initiative .. => "AddInitiative"
+  | .bonus .. | .factor .. => "AddDamageModifier"
+  | .forceCritical => "SetIsCriticalHit"
+  | .damage .. => "DealDamages"
+  | .reflect .. => "ReceiveDamage"
+  | .arm .. => "Delay"
+  | .scheduleTick => if k == .lightning then "DelayUntilNextTick" else "K2_SetTimerForNextTickDelegate"
+  | .cancelTick => "K2_ClearAndInvalidateTimerHandle"
+  | .setHP .. => "SetHP"
+  | .inspectTint => "FindBattleItemCount"
+  | .consumeTint => "ConsumeBattleItem"
+  | .dispatchTint => "CallMulticastDelegate"
+  | .useTint .. => "OnActionEffect"
+  | .activate _ .greaterSlow _ => "SpawnSlowBuff"
+  | .activate _ .greaterRush _ => "SpawnSpeedBuff"
+  | .activate .. | .shareBonuses .. => "ActivateBuff"
+  | .removeOwn .greaterSlow => "DispellAllSlowBuffs"
+  | .removeOwn .greaterRush => "DispellAllSpeedBuffs"
+  | .removeOwn .. | .removeFirst .. => "RemoveBuffInstance"
+  | .markOwn .. => "MarkBuffForRemoval"
+  | .prevent => "PreventAddBuff"
+  | .resetStacks .. => "ChangeStackCount"
+  | .addRef => "AddReference"
+  | .dropRef => "RemoveReference"
+  | .fleeSuccess => "FleeSuccessActivation"
+  | .addFire .. => "CreateStainByType"
+  | .foretell .. => "ApplyForetell"
+  | .overrideMap .. => "OverrideCardMap"
+  | .clearMap => "ClearOverrideCardMap"
+  | .overrideNext => "OverrideNextTurnCard"
+  | .allowGains .. => "OverridePerfectionGainReasons"
+  | .allowLoss .. => "OverridePerfectionLossReasons"
+  | .gainRankPoints .. => "AddPerfection"
+  | .loseRankPoints .. => "RemoveXPerfection"
+  | .setRank .. => "SetSpecificRank"
+  | .clearBonuses => "UpdatePerfectionFinalDamageMultipliers"
+
+def firstEffects (k : Listener) : Option (List String) := do
+  let single := {v with
+    allies := if k == .chargeTempo || k == .twilightTempo then [0] else [0,2],
+    foes := if [.spread,.spreadKill,.twinShot].contains k then [3,4] else [3], roster := [0]}
+  let mut memory := initial k
+  for (e,_) in exampleTape k do
+    let (next, calls) ← step k memory single e
+    memory := next
+    if calls != [] && calls != [.inspectTint] then return calls.map (effectName k)
+  none
+
+def selectedCall (k : Listener) (stmt : Flow.Statement) : Option String := do
+  if stmt.op == .CallMulticastDelegate then return "CallMulticastDelegate"
+  if stmt.op == .Let && ((k == .doubleRank && stmt.pc == 686) ||
+      (k == .cappedRank && stmt.pc == 149) ||
+      ((k == .weaponSpeed || k == .weaponPower) && stmt.pc == 56)) then return "Let"
+  stmt.calls.find? fun call => [
+    "GainAP","ChangeGradientGauge","AddInitiative","AddDamageModifier","SetIsCriticalHit",
+    "DealDamages","ReceiveDamage","Delay","DelayUntilNextTick","K2_SetTimerForNextTickDelegate",
+    "K2_ClearAndInvalidateTimerHandle","SetHP","ConsumeBattleItem","OnActionEffect","ActivateBuff",
+    "SpawnSlowBuff","SpawnSpeedBuff","DispellAllSlowBuffs","DispellAllSpeedBuffs","RemoveBuffInstance",
+    "MarkBuffForRemoval","PreventAddBuff","ChangeStackCount","AddReference","RemoveReference",
+    "FleeSuccessActivation","AddTurnSkip","CreateStainByType","ApplyForetell","OverrideCardMap",
+    "ClearOverrideCardMap","OverrideNextTurnCard","OverridePerfectionGainReasons",
+    "OverridePerfectionLossReasons","AddPerfection","RemoveXPerfection","SetSpecificRank",
+    "UpdatePerfectionFinalDamageMultipliers"].contains call
+
+def effectsAt (k : Listener) (f : Flow.Script) (entry : Nat) (guards : PassiveOrder.Guards) :
+    Option (List String) := do
+  let sites := f.body.toList.filterMap fun s => (selectedCall k s).map fun name => (s.pc,name)
+  let path ← DamageOrder.path f entry guards (sites.map Prod.fst)
+  path.mapM fun pc => sites.lookup pc
+
+def orders (c : Catalog) (handlers : Array PassiveOrder.Handler) (lib : Flow.Library) : IO Unit := do
+  let mut count := 0
+  for p in c.passives do
+    let some k := p.listener | continue
+    if k.marker then continue
+    let some effects := firstEffects k | throw <| IO.userError p.key
+    let mut observed := []
+    if k == .retreat then
+      let some f := lib.find? (·.name == "ExecuteUbergraph_BP_BattleBuff_Flee") |
+        throw <| IO.userError p.key
+      ensure (effectsAt k f 2330 [(2457,true)] == some ["AddTurnSkip"]) "retreat without passive"
+      observed := [effectsAt k f 2330 [(2457,false)]]
+    else
+      for h in handlers do
+        if !h.keys.contains p.key || h.pins.isEmpty then continue
+        let some f := lib.find? (fun f => f.owner == h.owner && f.name == h.name) |
+          throw <| IO.userError p.key
+        for (guards,_) in h.pins do
+          observed := effectsAt k f h.start guards :: observed
+    ensure (observed.contains (some effects)) s!"{p.key} expected {repr observed}, got {repr effects}"
+    count := count+1
+  ensure (count == 44) "listener order checks"
+  IO.println s!"Lean matched {count} activating listener examples to ordered native calls."
+
+end Observed
+
 def rules (c : Catalog) : IO Unit := do
+  Observed.check c
   stainListenerChecks c
   burnChecks c
   elementChecks c
@@ -1319,7 +1554,7 @@ def rules (c : Catalog) : IO Unit := do
     [.signal 0 2 .base,.spendCharge 0 false])
   ensure (charged.roster[0]?.any fun u => u.style.moon == 0 && u.ap == 1) "moon charge"
   ensure (buffCount == 13 && hitCount == 34 && techniques == 7 && wheelRules == 2 && count == 275 && skillCount == 18 && lifeCount == 22 && modifiers == 163 && ranks == 24 && fates == 35) "passive programs"
-  IO.println s!"Lean exercised {count} callbacks, {lifeCount} life events, {skillCount} skill listeners, {hitCount} ordered hit rules, {buffCount} status interceptors, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and rejected every opaque passive."
+  IO.println s!"Lean exercised {count} callbacks, {lifeCount} life events, {skillCount} skill listeners, {hitCount} ordered hit rules, {buffCount} status interceptors, {modifiers} modifiers, {ranks} Perfection, {fates} Foretell, {techniques} stance and {wheelRules} wheel rules across {c.passives.size} passives and held every host-only passive out of arena prediction."
 
 def modifierChains (c : Catalog) : IO Unit := do
   let book := c.book
@@ -2606,6 +2841,7 @@ def passiveOrder (c : Catalog) (json : Lean.Json) (lib : Flow.Library) : IO Unit
   let handlers : Array PassiveOrder.Handler ← IO.ofExcept (review.getObjValAs? _ "entries")
   let tags : PassiveOrder.Tags ← IO.ofExcept (review.getObjValAs? _ "tags")
   let batch : List String ← IO.ofExcept (review.getObjValAs? _ "batch")
+  Observed.orders c handlers lib
   hitOrders c handlers lib tags
   buffOrders handlers lib tags
   let mut linked := []
@@ -2635,7 +2871,7 @@ def passiveOrder (c : Catalog) (json : Lean.Json) (lib : Flow.Library) : IO Unit
         ensure (!PassiveOrder.checked f {h with pins := [(answers,sites.reverse)]}) s!"reversed {label}"
     routes := routes + h.routes.length
     pins := pins + h.pins.length
-  ensure (handlers.size == 445 && routes == 755 && pins == 47) "passive paths"
+  ensure (handlers.size == 445 && routes == 755 && pins == 136) "passive paths"
   ensure (batch.length == 148 && batch.eraseDups.length == 148 && linked.length == 134 &&
     count == 1045 && continuations == 7) "passive request coverage"
   IO.println s!"Lean matched {count} typed requests across {linked.length} passives. {batch.length-linked.length} lack a linked handler."

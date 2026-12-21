@@ -98,9 +98,9 @@ ORDER BY picto;
 
 ### Reference run on Steam build 23765773
 
-The scan read 4,620 selected packages including the Action_AddBuff Blueprint and four damage, healing and status enums with no reported package failures. It found 165 character skills plus nine item actions, 342 Picto entries with 288 explicit passive links, 657 passive definitions, 351 weapon-effect links and 434 enemy definitions. Of those enemies, 427 have related sequences. The 1,075 sequence assets contain 13,094 event keys. Only 386 in-range keys across 133 sequences met the hit-path criterion. Of 219 team-targeting candidates, nine have multiple distinct hit-path times. There are 37 candidate death, kill or revival effects.
+The scan read 4,635 selected packages with no reported package failures. These include the Action_AddBuff Blueprint, four damage, healing and status enums, and 15 supporting Blueprints for combat, inventory and character mechanics. It found 165 character skills plus nine item actions, 342 Picto entries with 288 explicit passive links, 657 passive definitions, 351 weapon-effect links and 434 enemy definitions. Of those enemies, 427 have related sequences. The 1,075 sequence assets contain 13,094 event keys. Only 386 in-range keys across 133 sequences met the hit-path criterion. Of 219 team-targeting candidates, nine have multiple distinct hit-path times. There are 37 candidate death, kill or revival effects.
 
-For the [Lean passive checks](../../Formal/Combat.md#healing-death-and-revival), regenerate the atlas after updating the scanner. The local summaries now preserve passive class defaults and multicast delegate names used to check inherited handlers and callback targets. Keep those summaries local.
+For the [Lean passive checks](../../Formal/Combat.md#replaying-observed-callbacks), regenerate the atlas after updating the scanner. The local summaries preserve class defaults, delegate names, switch arms, array elements and the card and Perfection maps. The supporting Blueprints supply additional evidence about shared state such as damage caps. Keep the summaries local.
 
 For Glaise, `MultiAoe` references the regular and alpha sequences. On the regular track, `Attack_AOEBigCombo` can call `PerformStandardHitOnCharacter` at markers near 1,583, 2,950 and 5,233 ms. A 0.7 speed key precedes each marker.
 

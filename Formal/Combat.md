@@ -25,27 +25,27 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
 | 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 165 ability and 9 item projections. Six Tints require explicit confirmation of an ally target. |
-| 657 passives | Event folders, handlers, effects and settings | 593 projections include 275 event callbacks (23 with observed draws), 22 life event rules, 18 skill listeners, 34 ordered hit and turn rules, 13 status interceptors, 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 64 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
-| 342 Pictos | 288 explicit links, 54 unresolved | 259 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 324 point to projected rules. 94 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
+| 657 passives | Event folders, handlers, effects and settings | 593 projections include 275 event callbacks (23 with observed draws), 22 life event rules, 18 skill listeners, 34 ordered hit and turn rules, 13 status interceptors, 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. A separate interpreter checks 44 additional callbacks against host observations. The other 20 rows have no distinct local mutation in the inspected paths. All 64 still block standalone Arena prediction. |
+| 342 Pictos | 288 explicit links, 54 unresolved | 259 link to Arena rules, 15 to observed callbacks and 14 to records without a distinct local mutation. A missing link blocks the loadout. |
+| 117 weapons | 351 effect slots | 324 link to Arena rules and 27 to observed callbacks. All slots on 94 weapons use Arena rules. The other 23 weapons need extra observations for at least one slot. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
 | 7,538 functions and 1,015 shared event graphs | 178,052 statements, 12,668 conditional jumps, 5,239 graph entries and 2,831 latent continuations | Stack, jumps, address-matched guard answers, dispatch and delayed work. Most expression operands and native calls require runtime evidence. |
 
-Of the 64 unprojected passives, 45 have an explicit weapon or Picto link. The other 19 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
+Every row has exactly one classification. Of the 64 outside Arena, 45 have an explicit weapon or Picto link. The other 19 include editor and legacy records. To list these contracts locally, run the following from the checkout.
 
 ```powershell
 Import-Csv .\dist\combat-lean\coverage.csv |
-  Where-Object { $_.kind -eq 'passive' -and $_.model -eq 'needs host' } |
-  Select-Object id,'evidence or blocker'
+  Where-Object { $_.kind -eq 'passive' -and $_.model -in 'observed callback','no local mutation' } |
+  Select-Object id,model,'evidence or blocker'
 ```
 
 Counts describe this scan, which includes variants and test content. A linked asset supplies evidence of a potential relationship. Even a projected callback may have unobserved native listeners. A scripted operation can have different outcomes on different branches. A successful projection proves no claim of parity with the game.
 
 ### Passive order review
 
-Of the 148 IDs in this review, 84 now participate in combat replay. The categories below are disjoint.
+This review covers 148 IDs. Of these, 84 participate in Arena replay and 44 have a separate replay with observed callbacks. The categories below are disjoint.
 
 | IDs | What Lean checks | What still needs the host |
 |---:|---|---|
@@ -53,8 +53,8 @@ Of the 148 IDs in this review, 84 now participate in combat replay. The categori
 | 13 | [BuffOrder](Coop/Combat/BuffOrder.lean) replays status interception, including nested replacements. All 31 paths through these handlers are compared with the extracted scripts. | Component verdicts, ordered listeners, duration switches and reference outcomes |
 | 19 | [LifePaths](Coop/Combat/LifePaths.lean) checks selected script paths for healing, death, revival, dodge and damage reactions. Replay checks cover the resulting state changes. | Native eligibility, listener order, random draws, delayed resumption and opaque switches |
 | 18 | [SkillPaths](Coop/Combat/SkillPaths.lean) checks Burn, Stains, elements, Foretell, Mark and Gradient callbacks. | Branch inputs, removal amounts, mask component sizes, queue positions and timer completion |
-| 50 | [PassiveOrder](Coop/Combat/PassiveOrder.lean) maps observed branches to ordered calls, field writes and continuations, including paths with no tagged changes. | Argument semantics and resulting state transitions |
-| 14 | No linked passive-specific handler was found. These IDs stay blocked. | An implementation or evidence that the record is unused |
+| 44 | [Listeners](Coop/Combat/Listeners.lean) replays per-instance memory and ordered requests. One example for each ID is checked against a path through its script or its consumer. | Actual invocations, engine query results, matching timer resumes and outcomes of child calls |
+| 20 | Eight rows lack a class. Five classes have no own handler, four forward to a parent, two dispatch directly to a return and one tests an element without changing it. | Whether other consumers or native code give these entries additional behavior |
 
 Run the atlas check above, then inspect the private report locally. Keep the CSV out of Git and release packages.
 
@@ -64,9 +64,20 @@ $orders | Where-Object passive -eq 'ConsumingAttack' | Format-List
 $orders | Where-Object link -eq 'no linked handler' | Select-Object passive
 ```
 
-[PassivePaths.py](PassivePaths.py) follows byte offsets, jump targets and the continuation stack. It records 128 direct and six inherited implementations. From 445 entry points it constructs 755 terminating paths covering reachable control-flow edges, including back edges. The CSV repeats a shared route for each linked passive. `guards` records the supplied branch answers in visit order. `requests` preserves effect order. `milestones` lists the selected byte offsets for 47 manually reviewed paths. These offsets can decrease when a branch jumps backwards.
+[PassivePaths.py](PassivePaths.py) follows byte offsets, jump targets and the continuation stack. It records 128 direct and six inherited implementations. From 445 entry points it constructs 755 terminating paths covering reachable control-flow edges, including back edges. The CSV repeats a shared route for each linked passive. `guards` records the supplied branch answers in visit order. `requests` preserves effect order. `milestones` lists the selected byte offsets for the reviewed paths. Lean checks 136 orders, including 89 from [ListenerEvidence.py](ListenerEvidence.py). The combined Twilight path visits both recipient loops and is checked separately from the edge coverage samples in the CSV. These offsets can decrease when a branch jumps backwards.
 
 Lean walks the separately linked statement indices and checks the visited addresses and 1,045 tagged requests, including seven delayed resumptions. The traversal treats guards as inputs. Some combinations may be impossible in live gameplay. Each invocation is checked separately. Calling a native function establishes neither its success nor the order of nested broadcasts. Missing observations block the replay. The checks exercise build 23765773 and do not establish equivalence to every game path.
+
+#### Replaying observed callbacks
+
+Use `Listeners.mount` with a confirmed passive index and actor. Each slot has independent state. Supply ordered invocations to `Listeners.replay` and compare its trace with the host using `Listeners.accepts`. The theorems `accepted_unique`, `append_order` and `missing_stops_suffix` establish a unique accepted trace for given inputs, preservation of order when joining two successful replays, and rejection after a failed dispatch. These are properties of the offline model. The live bridge does not collect this full set of observations.
+
+* Damage Share requests the incoming factor before distributing the remaining scale in the supplied ally order. Its child hits use reason 6. Trigger Lightning on Crit ignores those hits and waits until the next tick on an eligible hit.
+* First Hit Applies Mark waits at least 100 ms before checking its once-per-turn state. Double Hit uses the class delay of 250 ms. Ambiguous overlapping latent requests hold. Lune's separate next-tick queue preserves the order of all pending damage records.
+* SOS Healing Tint checks for a decrease to strictly below half HP while still alive. The inventory result precedes consumption, dispatch and any matching skill effects. Native healing success remains a host observation.
+* Pro Retreat has no passive-specific handler. The Flee graph checks the class and chooses immediate success when present. Big Energy Tint points at the Gradient Tint class. Its observed callback adds 0.05 Gradient. The description alone cannot establish party-wide targeting.
+
+The scanner records the reviewed literal arrays, switch arms, defaults, delegates and supporting consumers. The exporter checks the build, 20 tuning constants and fingerprints of the normalized inputs. The checks compare selected calls and writes in order, using a single visit per recipient loop. Tests also exercise multiple recipients, exact rational coefficients, denied targets and stale timers. Native floating-point rounding, delegate order across components, undocumented consumers and gameplay reachability still need live evidence. Never treat an empty script as permission for the guest to advance.
 
 #### What happens during a hit
 

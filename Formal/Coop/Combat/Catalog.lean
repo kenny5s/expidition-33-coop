@@ -77,7 +77,27 @@ structure Skill where
   evidence : Evidence
   deriving FromJson
 
+/-- Observed callback contracts use their own interpreter. They need events
+and recipient lists that an ordinary combat step does not supply. -/
+inductive Listener
+  | contamination | gradientTint | forwardRaw | bramble | earthBurst
+  | inherited | critical | cleanTurns | share | permeateProbe
+  | noClass | fireStain | shotFate | doubleRank | doubleHit
+  | feint | twilightFate | chargeTempo | twilightTempo | phaseAura
+  | twilightDamage | deathCard | foolMap | empressCard | evenCard
+  | spread | spreadKill | twinShot | statusAP | emptyEvent
+  | inverted | queuedHit | unlock | reverseRank | cappedRank
+  | healthRank | rankShare | healLoss | rankPower | rankRush
+  | retreat | emergencyTint | soulEater | highShell | lightning
+  | weaponPower | weaponSpeed | delayedMark
+  deriving Repr, DecidableEq, FromJson
+
+def Listener.marker : Listener → Bool
+  | .noClass | .inherited | .forwardRaw | .emptyEvent | .permeateProbe => true
+  | _ => false
+
 structure Passive where
+  listener : Option Listener := none
   key : String
   rule : Option Rule
   conflict : Bool
