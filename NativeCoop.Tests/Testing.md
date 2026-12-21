@@ -67,6 +67,25 @@ The harness saves the original bridge files, installs a temporary menu probe and
 
 On the development PC the Steam launcher opened one menu. The command above reached two simultaneous menus with isolated bridge heartbeats. The first window uses Steam. The second starts the installed game from a fresh working directory with the same game's Steam App ID supplied to that process. The temporary `steam_appid.txt` remains inside the private run directory. Keep Steam signed in. Never include those run directories in a package.
 
+### Side-by-side controls
+
+The host occupies the left half of the primary monitor's work area. The guest occupies the right half. The launcher checks the actual outer rectangles after both titles load. The game can letterbox its own picture inside each window. Only the two verified test processes are repositioned.
+
+For an interactive test with two empty profiles, run the following command from the repository root.
+
+```powershell
+.\NativeCoop.Tests\Test-DualSteam.ps1 -View $view -Action Run -SecondLaunch Game -Multiprocess -GamepadSide Host -MenuTestSeconds 180
+```
+
+1. Keep keyboard focus on the **right guest**. Click inside it once if Windows declined the focus request. The pointer should be free to cross the divider. Clicking another app transfers keyboard focus.
+2. Use the controller on the left. Open the menu, highlight **Player Names** and press A. Only the host should acknowledge the choice in its private `choice.txt`.
+3. Use Space on the right to pass the title prompt. Press Down to highlight **Check Pads** and Enter to select it. The test shows the selection at the upper right and writes the latest result to the guest's private `keyboard.txt`. The test page stays open. No lobby action runs.
+4. Close either game normally or wait for the timer. The harness requests normal exit for both and checks the restored scripts. A zero timer runs only the automatic title checks.
+
+`-GamepadSide Guest` swaps device roles. `-GamepadSide Both` permits the old shared-pad experiment. These switches also work with a private campaign. The keyboard process requests Unreal's [NoGamepad flag](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-commandline-arguments-reference). The controller process requests background pad input with [Slate.RequireFocusForGamepadInput](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-console-variables-reference). The launcher leaves Steam Input and Windows devices unchanged.
+
+The keyboard profile requests [No Capture and Do Not Lock](https://dev.epicgames.com/documentation/en-us/unreal-engine/input-settings-in-the-unreal-engine-project-settings) in a fresh private Input.ini. The test bridge requests a visible cursor. The launcher checks for cursor confinement entirely within the foreground keyboard window and releases it if needed. In the interactive menu test, it checks Up, Down and Enter only while that window has focus. It sends the selected row to that game's test bridge. In a private campaign it leaves all bindings to the game. The two independent inputs do not replicate actions between games.
+
 ### Optional local campaign
 
 Use only a disposable copy of a previously prepared private host campaign with one Steam profile and `EXPEDITION_0.sav`. Build the test project first. Both games can autosave in their own test directories.

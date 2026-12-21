@@ -65,6 +65,65 @@ void Bad(Action fn, string name)
     throw new Exception("Unexpected success: " + name);
 }
 static State World(int x) => State.Parse($"Lumiere W Verso_C {x} 0 0 0 45 0 0 46");
+var screen=new DualWindows.Bounds { Left=-63, Top=40, Right=1856, Bottom=1080 };
+var leftWindow=DualWindows.Half(screen,true);
+var rightWindow=DualWindows.Half(screen,false);
+Check(leftWindow.Left==screen.Left && leftWindow.Top==screen.Top && leftWindow.Width==959 &&
+      leftWindow.Right==rightWindow.Left && rightWindow.Right==screen.Right && rightWindow.Height==1040,
+      "dual windows tile an odd-width work area without gaps or overlap");
+var padFlags=DualWindows.Options(leftWindow,true);
+var keyboardFlags=DualWindows.Options(rightWindow,false);
+Check(padFlags.Contains("-WinX=-63 -WinY=40") && !padFlags.Contains("-NoGamepad") &&
+      padFlags.Contains("Slate.RequireFocusForGamepadInput=0") && keyboardFlags.Contains("-NoGamepad") &&
+      keyboardFlags.Contains("-ResX=960 -ResY=1040 -WinX=896 -WinY=40") && !keyboardFlags.Contains("Slate.") &&
+      keyboardFlags.Contains("-DefaultViewportMouseCaptureMode=NoCapture"),
+      "only the keyboard window disables gamepads");
+Bad(()=>DualWindows.Half(default,true),"reject invalid work area before launching games");
+var navigation=new DualWindows.Navigation();
+Check(navigation.Step(4,3)=="" && navigation.Step(0,3)=="" && navigation.Step(2,3)=="1 2 focus" &&
+      navigation.Step(2,3)=="" && navigation.Step(0,3)=="" && navigation.Step(4,3)=="2 2 select",
+      "keyboard test ignores held keys and accepts one selection per press");
+Check(DualWindows.Inside(rightWindow,rightWindow) && !DualWindows.Inside(screen,rightWindow) &&
+      !DualWindows.Inside(leftWindow,rightWindow),"only release confinement inside the keyboard window");
+foreach (bool probe in new[]{true,false})
+{
+    var vm=new Script();
+    var wrapper=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"DualMenu.lua"));
+    vm.Globals["TEST_MENU"]=probe;
+    vm.DoString("""
+        function LoopAsync() end
+        function FindAllOf() return {} end
+        local lib={}
+        function StaticFindObject() return lib end
+        function lib:SetInputMode_GameAndUIEx(pc,target,lock,hide,flush)
+            pc.unlocked=lock==0 and not hide and not flush
+        end
+        local menu={draw=function() return true end,read=function() return {note="Local test",id="abc"} end}
+        function require() return menu end
+        io={open=function() return {read=function() return command end,
+            write=function(self,...) message=table.concat({...}) end,close=function() end} end}
+        function exercise()
+            local pc={GetAddress=function() return 42 end}
+            menu.read("")
+            menu.draw({},pc,true)
+            assert(pc.unlocked and pc.bShowMouseCursor)
+            command="abc 1 2 focus\n"
+            menu.read("")
+            if not TEST_MENU then return not message end
+            assert(message=="Focused Check Pads\n")
+            command="abc 2 2 select\n"
+            assert(menu.read("").note:find("Selected Check Pads") and message=="Selected Check Pads\n")
+            menu.draw({},pc,false)
+            command="abc 3 1 focus\n"
+            menu.read("")
+            return message=="Selected Check Pads\n"
+        end
+        """);
+    vm.DoString(wrapper+"\nsetupKeyboard({role='join',folder='',id='abc'})");
+    Check(vm.DoString("return exercise()").Boolean,probe ?
+        "dual menu accepts guest keyboard selections and leaves the mouse free" :
+        "dual campaign requests a free cursor and leaves gameplay keys to the game");
+}
 var fight = State.Parse("Arena B 4 choose:Lune_C.2:-:0 Goblu_C.0:530.5:0:0:4.25 Lune_C.2:120:4.5:1:50");
 var drift = State.Parse("Arena B 4 choose:Lune_C.2:-:0 Goblu_C.0:501:0:0:3.75 Lune_C.2:90:3:1:50");
 var other = State.Parse("Arena B 4 act:Goblu_C.0:Smash:1 Goblu_C.0:501:0:1:4 Lune_C.2:90:3:0:50");

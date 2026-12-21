@@ -7,6 +7,8 @@ param(
     [ValidateSet('Launcher','Game')][string]$SecondLaunch='Launcher',
     [switch]$Multiprocess,
     [string]$PrivateCampaign,
+    [ValidateSet('Host','Guest','Both')][string]$GamepadSide='Host',
+    [ValidateRange(0,900)][int]$MenuTestSeconds=0,
     [ValidateRange(30,180)][int]$TimeoutSeconds=90
 )
 $ErrorActionPreference='Stop'
@@ -61,6 +63,16 @@ function Restore-TestScripts {
 Assert-TestDirectory $scripts
 Assert-TestClosed
 if ($Action -eq 'Restore') {Restore-TestScripts; return}
+if ($PrivateCampaign -and $MenuTestSeconds) {throw 'Choose a menu test or a private campaign.'}
+if (!('DualWindows' -as [type])) {Add-Type -Path "$PSScriptRoot\DualWindows.cs"}
+$work=[DualWindows]::WorkArea()
+$left=[DualWindows]::Half($work,$true)
+$right=[DualWindows]::Half($work,$false)
+$leftPad=$GamepadSide -ne 'Guest'
+$rightPad=$GamepadSide -ne 'Host'
+$devices=foreach ($isPad in $leftPad,$rightPad) {if ($isPad) {'Controller'} else {'Keyboard / free cursor'}}
+"Host (left) $left / $($devices[0])"
+"Guest (right) $right / $($devices[1])"
 if ($SecondLaunch -eq 'Game' -and !(Get-Command Start-Process).Parameters.ContainsKey('Environment')) {
     throw 'Use PowerShell 7.4 or later for the direct second launch.'
 }
@@ -86,6 +98,8 @@ $code=$code.Replace($config,'').Replace($call,$call+"`n"+@'
         end
 '@)
 $wrapper=[IO.File]::ReadAllText("$PSScriptRoot\DualMenu.lua").Replace('-- BRIDGE_BODY',$code)
+$wrapper=$wrapper.Replace('HOST_KEYS',(!$leftPad).ToString().ToLowerInvariant()).Replace('GUEST_KEYS',(!$rightPad).ToString().ToLowerInvariant())
+$wrapper=$wrapper.Replace('TEST_MENU',(!$PrivateCampaign -and $MenuTestSeconds -gt 0).ToString().ToLowerInvariant())
 $profiles=@()
 $driver=$null
 if ($PrivateCampaign -and $Action -eq 'Run') {
@@ -122,7 +136,7 @@ foreach ($role in 'host','join') {
     }
     $tag=if ($role -eq 'host') {'HOST'} else {'GUEST'}
     $wrapper=$wrapper.Replace($tag+'_ID',$key).Replace($tag+'_MAIL',$mail)
-    $profiles+=[pscustomobject]@{Id=$key; Role=$role; Dir=$dir; Mail=$mail; Pid=0}
+    $profiles+=[pscustomobject]@{Id=$key; Role=$role; Dir=$dir; Mail=$mail; Pid=0; Device=$devices[$profiles.Count]}
 }
 if ($Action -eq 'Check') { 'Ready for two private profiles. No files changed.'; return }
 $started=[datetime]::UtcNow
@@ -130,7 +144,17 @@ function Publish-TestMenu {
     $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     foreach ($p in $profiles) {
         $page=if ($p.Role -eq 'host') {'players'} else {'guests'}
-        [IO.File]::WriteAllText("$($p.Mail)\lobby.txt","$now $($p.Id) 0 $page $($p.Role) Local test $($p.Role)`n")
+        $note="Local test $($p.Role) / $($p.Device)"
+        $choice="$($p.Mail)\choice.txt"
+        if ($MenuTestSeconds -and (Test-Path -LiteralPath $choice)) {
+            try {
+                $line=[IO.File]::ReadAllText($choice)
+                if ($line -cmatch "^\d+ $($p.Id) 1 $page (names|test|slots|back)\s*$") {
+                    $note+=" / Received $($Matches[1])"
+                }
+            } catch [IO.IOException] {} # The game is replacing the choice.
+        }
+        [IO.File]::WriteAllText("$($p.Mail)\lobby.txt","$now $($p.Id) 0 $page $($p.Role) $note`n")
     }
 }
 function Get-TestProcess($p) {
@@ -139,6 +163,45 @@ function Get-TestProcess($p) {
         $_.CommandLine -and $_.CommandLine.Contains($p.Dir,[StringComparison]::OrdinalIgnoreCase)
     })
     if ($processes.Count -eq 1) {return Get-Process -Id $processes[0].ProcessId -ErrorAction SilentlyContinue}
+}
+$navigation=[DualWindows+Navigation]::new()
+function Update-TestInput([bool]$Interactive) {
+    if (!$script:keyboardProcess -or $script:keyboardProcess.HasExited) {return}
+    $count=if (!$Interactive) {0} elseif ($leftPad) {3} else {4}
+    $p=$profiles[[int]$leftPad]
+    $action=$navigation.Poll($script:keyboardProcess.MainWindowHandle,$p.Pid,$count)
+    if ($action) {
+        [IO.File]::WriteAllText("$($p.Mail)\navigate.txt","$($p.Id) $action`n")
+        "$($p.Role) menu $action"
+    }
+}
+function Set-TestLayout {
+    $windows=foreach ($p in $profiles) {
+        $proc=Get-TestProcess $p
+        if (!$proc -or $proc.Id -ne $p.Pid -or $proc.MainWindowTitle -eq 'Fatal Error!') {throw 'Lost test window.'}
+        $proc
+    }
+    for ($attempt=0; $attempt -lt 25; $attempt++) {
+        $placed=$true
+        foreach ($i in 0,1) {
+            $process=$windows[$i]
+            $process.Refresh()
+            $bounds=if ($i -eq 0) {$left} else {$right}
+            if (![DualWindows]::Place($process.MainWindowHandle,$process.Id,$bounds)) {$placed=$false}
+        }
+        if ($placed) {break}
+        Publish-TestMenu
+        Start-Sleep -Milliseconds 150
+    }
+    if (!$placed) {throw 'The games did not accept the requested side-by-side window bounds.'}
+    'PASS Verified both outer window rectangles.'
+    if ($GamepadSide -ne 'Both') {
+        $keyboard=$windows[[int]$leftPad]
+        $script:keyboardProcess=$keyboard
+        if (![DualWindows]::Focus($keyboard.MainWindowHandle,$keyboard.Id)) {
+            Write-Warning 'Click the keyboard and mouse window once to give it focus.'
+        }
+    }
 }
 function Wait-TestTitle($p) {
     $end=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
@@ -166,6 +229,16 @@ foreach ($p in $profiles) {
     [IO.Directory]::CreateDirectory($p.Mail) | Out-Null
     [IO.File]::WriteAllText("$($p.Dir)\Saved\NativeCoop-$($p.Id).marker",$p.Id)
 }
+foreach ($p in $profiles) {
+    if ($p.Device -eq 'Controller') {continue}
+    # Only newly prepared, private profiles. Never edit an existing INI.
+    Assert-TestDirectory "$($p.Dir)\Saved"
+    $config=New-Item -ItemType Directory -Path "$($p.Dir)\Saved\Config\Windows"
+    Assert-TestDirectory $config.FullName
+    $inputFile=Join-Path $config.FullName 'Input.ini'
+    $ini="[/Script/Engine.InputSettings]`r`nbCaptureMouseOnLaunch=False`r`nDefaultViewportMouseLockMode=DoNotLock`r`nDefaultViewportMouseCaptureMode=NoCapture`r`n"
+    New-Item -ItemType File -Path $inputFile -Value $ini | Out-Null
+}
 New-Item -ItemType Directory -Path $backup | Out-Null
 foreach ($file in $files) {
     if ($file -eq 'rolls.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
@@ -180,12 +253,12 @@ try {
         Copy-TestScript $from "$scripts\$file"
     }
     Publish-TestMenu
-    $flags='-windowed -ResX=800 -ResY=600 -nosplash -nosound -WinY=50'
+    $flags='-nosplash -nosound'
     if ($Multiprocess) { $flags += ' -multiprocess' }
-    $args1='-applaunch 1903340 -UserDir="'+$profiles[0].Dir+'" -WinX=20 '+$flags
+    $args1='-applaunch 1903340 -UserDir="'+$profiles[0].Dir+'" '+[DualWindows]::Options($left,$leftPad)+' '+$flags
     Start-Process -FilePath $steam -ArgumentList $args1 -WindowStyle Hidden
     Wait-TestTitle $profiles[0]
-    $args2='-UserDir="'+$profiles[1].Dir+'" -WinX=850 '+$flags
+    $args2='-UserDir="'+$profiles[1].Dir+'" '+[DualWindows]::Options($right,$rightPad)+' '+$flags
     $second=if ($SecondLaunch -eq 'Game') {"$game\$bin\SandFall-Win64-Shipping.exe"} else {"$game\Expedition33_Steam.exe"}
     $guestOptions=@{WorkingDirectory=(Split-Path -Parent $second)}
     if ($SecondLaunch -eq 'Game') {
@@ -200,6 +273,7 @@ try {
     if ($child.WaitForExit(3000)) { "Second $SecondLaunch process exited with code $($child.ExitCode)." }
     Wait-TestTitle $profiles[1]
     if ($profiles[0].Pid -eq $profiles[1].Pid) {throw 'Reused process'}
+    Set-TestLayout
     $both=[datetime]::UtcNow
     1..6 | ForEach-Object { Publish-TestMenu; Start-Sleep -Milliseconds 500 }
     foreach ($p in $profiles) {
@@ -208,16 +282,35 @@ try {
             [IO.File]::GetLastWriteTimeUtc("$($p.Mail)\state.txt") -le $both) {throw 'No simultaneous heartbeat'}
     }
     'PASS Two live title screens with independent profiles and bridge heartbeats.'
+    if ($MenuTestSeconds) {
+        $until=[datetime]::UtcNow.AddSeconds($MenuTestSeconds)
+        "Menu test until $until UTC. Select Player Names using one device at a time."
+        $heartbeat=[datetime]::MinValue
+        while ([datetime]::UtcNow -lt $until) {
+            if ([datetime]::UtcNow -ge $heartbeat) {
+                if ((Test-Path -LiteralPath "$backup\stop-test") -or
+                    @(Get-Process -Id $profiles.Pid -ErrorAction SilentlyContinue).Count -ne 2) {break}
+                Publish-TestMenu
+                $heartbeat=[datetime]::UtcNow.AddMilliseconds(500)
+            }
+            Update-TestInput $true
+            Start-Sleep -Milliseconds 12
+        }
+    }
     if ($driver) {
         [IO.File]::WriteAllText("$session\play","start")
         while (!$driver.HasExited -and !(Test-Path -LiteralPath "$session\stop")) {
-            Start-Sleep -Seconds 2
+            for ($j=0; $j -lt 20; $j++) {
+                Update-TestInput $false
+                Start-Sleep -Milliseconds 75
+            }
             $pairProcesses=@(Get-Process -Id $profiles.Pid -ErrorAction SilentlyContinue)
             if ($pairProcesses.Count -ne 2 -or 'Fatal Error!' -in $pairProcesses.MainWindowTitle) {break}
         }
         if ($driver.HasExited -and $driver.ExitCode -ne 0) {throw "Dual session ended. See $session.err"}
     }
 } finally {
+    "Released keyboard window cursor confinement $($navigation.Releases) times."
     if ($driver) {
         [IO.File]::WriteAllText("$session\stop","stop")
         if (!$driver.WaitForExit(6000)) {Write-Warning 'Waiting for the local companion to finish.'}
