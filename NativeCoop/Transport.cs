@@ -177,12 +177,13 @@ internal sealed record Packet(long Tick, long Echo, Pads Pads, State? State,
             throw new InvalidDataException("Wrong report count");
         int offset = (count == 0 ? Base : V3) + (campaign ? 4 : 0);
         int bytes = Math.Max(1, count) * PadState.Size;
-        int size = State?.Text.Length ?? 0;
+        if (!campaign && State?.Script!=null) throw new InvalidDataException("Transition outside campaign");
+        int size = State?.Wire.Length ?? 0;
         var buf = new byte[offset + bytes + size];
         BinaryPrimitives.WriteUInt16LittleEndian(buf, (ushort)(count == 0 ? size : bytes + size));
         BinaryPrimitives.WriteInt64LittleEndian(buf.AsSpan(2), Tick);
         BinaryPrimitives.WriteInt64LittleEndian(buf.AsSpan(10), Echo);
-        if (Grant < 0 || Grant != 0 && (!campaign || !Ready || State is not {ControlRevision:>0}))
+        if (Grant < 0 || Grant != 0 && (!campaign || !Ready || State is not {ControlRevision:>0,Script:null}))
             throw new InvalidDataException("Invalid campaign turn approval");
         if (campaign) BinaryPrimitives.WriteInt32LittleEndian(buf.AsSpan(offset-4), Grant);
         if (count > 0)
@@ -204,7 +205,7 @@ internal sealed record Packet(long Tick, long Echo, Pads Pads, State? State,
             BinaryPrimitives.WriteInt16LittleEndian(report[8..], pad.RX);
             BinaryPrimitives.WriteInt16LittleEndian(report[10..], pad.RY);
         }
-        if (State != null) Encoding.ASCII.GetBytes(State.Text, buf.AsSpan(offset + bytes));
+        if (State != null) Encoding.ASCII.GetBytes(State.Wire, buf.AsSpan(offset + bytes));
         return buf;
     }
 
@@ -234,8 +235,9 @@ internal sealed record Packet(long Tick, long Echo, Pads Pads, State? State,
         byte[] data = new byte[size];
         if (size != 0) await stream.ReadExactlyAsync(data, ct);
         var state = size == 0 ? null : NativeCoop.State.Parse(Encoding.ASCII.GetString(data));
+        if (!campaign && state?.Script!=null) throw new InvalidDataException("Transition outside campaign");
         int grant = campaign ? BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(offset-4)) : 0;
-        if (grant < 0 || grant != 0 && state is not {ControlRevision:>0})
+        if (grant < 0 || grant != 0 && state is not {ControlRevision:>0,Script:null})
             throw new InvalidDataException("Invalid campaign turn approval");
         return new(BinaryPrimitives.ReadInt64LittleEndian(buf.AsSpan(2)),
             BinaryPrimitives.ReadInt64LittleEndian(buf.AsSpan(10)), pads, state, revision, seen, ready, grant);

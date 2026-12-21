@@ -1,0 +1,76 @@
+using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Versions;
+using CUE4Parse.Compression;
+using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.AssetRegistry;
+using CUE4Parse.UE4.Objects.UObject;
+using Newtonsoft.Json.Linq;
+using System.Security.Cryptography;
+
+// Read installed, unencrypted content only. Never enumerate ~mods or saved profiles.
+if (args.Length != 3) throw new ArgumentException("Expected Steam Paks folder, mappings, and private cache folder");
+string output = Path.GetFullPath(args[2]);
+Directory.CreateDirectory(output);
+string decoder = Path.Combine(output, "oodle-data-shared.dll");
+using (var stream = File.OpenRead(decoder))
+    if (Convert.ToHexString(SHA256.HashData(stream)) != "CBA19529D0A3B5EC9C630E95652AF01E123AE29A34A8A5F7507F5BCF23D9E82B")
+        throw new InvalidDataException("Use the pinned Windows OodleUE data library.");
+OodleHelper.Initialize(decoder);
+using var provider = new DefaultFileProvider(args[0], SearchOption.TopDirectoryOnly,
+    new VersionContainer(EGame.GAME_UE5_4), StringComparer.OrdinalIgnoreCase);
+provider.Initialize();
+provider.Mount();
+provider.MappingsContainer = new FileUsmapTypeMappingsProvider(args[1]);
+provider.ReadScriptData = true;
+using var reader = provider.Files["Sandfall/AssetRegistry.bin"].CreateReader();
+var registry = new FAssetRegistryState(reader);
+var list = registry.PreallocatedAssetDataBuffers
+ .Where(a => a.AssetClass.Text.Contains("Blueprint") || a.AssetClass.Text == "World")
+ .Select(a => a.PackageName.Text)
+ .Where(p => p.StartsWith("/Game/") && !p.StartsWith("/Game/L10N/")).Distinct().OrderBy(n => n).ToArray();
+string dir = Path.Combine(output, "paths");
+Directory.CreateDirectory(dir);
+using var log = new StreamWriter(Path.Combine(dir, "hits.tsv")) { AutoFlush = true };
+using var stat = new StreamWriter(Path.Combine(dir, "totals.tsv")) { AutoFlush = true };
+var names = new System.Text.RegularExpressions.Regex(@"Map|(?:^|_)(?:Open|Change|Load|Unload|TravelTo)Level|ClientTravel|ServerTravel|TeleportToManor|StartBattle|BattleBeginTransition|BattleEndFlow|BattleFinished|StartEncounter|TriggerCinematic|StartLevelSequence|ExecuteGameAction|TriggerBattle|OpenMainMenu|ProcessVictoryEndFlow|ChangeAreaName", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+int errors = 0, files = 0, funcs = 0, unreadable = 0;
+foreach (var name in list)
+{
+    var f = "Sandfall/Content/" + name[6..];
+    bool world = provider.Files.ContainsKey(f + ".umap");
+    f += world ? ".umap" : ".uasset";
+    int count = 0, bad = 0;
+    try
+    {
+        if (provider.LoadPackage(provider.Files[f]) is not CUE4Parse.UE4.Assets.IoPackage pkg) throw new InvalidOperationException("metadata");
+        for (int i = 0; i < pkg.ExportMap.Length; i++)
+        {
+            if (!pkg.ExportMap[i].ClassIndex.IsScriptImport || pkg.ResolveObjectIndex(pkg.ExportMap[i].ClassIndex)?.Name.Text != "Function") continue;
+            try
+            {
+                if (pkg.ExportsLazy[i].Value is not UFunction fn) throw new Exception("missing function");
+                count++; funcs++;
+                if (fn.ScriptBytecode == null) { bad++; continue; }
+                var data = JObject.FromObject(fn);
+                foreach (var n in data["ScriptBytecode"]?.OfType<JObject>() ?? [])
+                {
+                    foreach (var t in n.DescendantsAndSelf().OfType<JObject>())
+                    {
+                        if (t["Function"] is not JToken target) continue;
+                        var call = (target as JObject)?["ObjectName"]?.ToString().TrimEnd('\'').Split(':').Last() ?? target.ToString();
+                        if (!names.IsMatch(call) || call.StartsWith("ExecuteUbergraph_")) continue;
+                        log.WriteLine($"{name}\t{fn.Name}\t{n["StatementIndex"]}\t{call}\t{(target as JObject)?["ObjectPath"]}\t{t["Token"]}");
+                    }
+                }
+            }
+            catch (Exception) { bad++; }
+        }
+        stat.WriteLine($"{name}\t{world}\t{count}\t{bad}\tok");
+    }
+    catch (Exception e) { errors++; stat.WriteLine($"{name}\t{world}\t{count}\t{bad}\t{e.GetType().Name}"); }
+    unreadable += bad;
+    if (++files % 2000 == 0) Console.WriteLine($"{files}/{list.Length} processed, {funcs} functions, {errors} failed packages");
+}
+Console.WriteLine($"Total {files}/{list.Length} packages, {funcs} functions, {errors} failed packages");
+if (errors != 0 || unreadable != 0 || files == 0 || funcs == 0)
+    throw new InvalidDataException($"Incomplete scan. {unreadable} unreadable functions.");

@@ -61,6 +61,7 @@ stats.CharacterHardcodedName=fname("Lune")
 function FindAllOf(class) assert(class=="BP_jRPG_Character_Battle_Base_C") return {actor} end
 
 function require(k)
+    if k=="transitions" then return transitions end
     if k=="rolls" then return rolls end
     if k=="combat_trace" then return combat_trace end
     if k=="battle" then return battle end

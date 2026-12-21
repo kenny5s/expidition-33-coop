@@ -197,6 +197,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             "shared" => "Host navigating shared screen",
             "opening" => "Following host game menu",
             "transition" => "Waiting for host transition",
+            "script" => "Synchronizing scripted transition",
+            "scriptError" => "Scripted transitions differ  /  Restart the campaign",
             "outcome" => "Waiting for confirmed battle outcome",
             "painting" => "Host is choosing a tower trial",
             "dialogue" => "Host is in dialogue",

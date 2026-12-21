@@ -7,6 +7,7 @@ param(
     [ValidateSet('Launcher','Game')][string]$SecondLaunch='Launcher',
     [switch]$Multiprocess,
     [switch]$Compact,
+    [switch]$FirstTrial,
     [string]$PrivateCampaign,
     [ValidatePattern('\A[0-9]{1,4}(/[0-9]{1,4})?\z')][string]$Latency='0',
     [ValidateRange(0,1000)][int]$Jitter=0,
@@ -25,7 +26,7 @@ $base=Split-Path -Parent $View
 $scripts="$View\$bin\ue4ss\Mods\NativeCoop\Scripts"
 $backup="$base\DualBackup"
 $source="$PSScriptRoot\..\NativeCoop\Bridge"
-$files=@('main.lua','battle.lua','rolls.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua','encounter.lua')
+$files=@('main.lua','battle.lua','rolls.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua','encounter.lua','transitions.lua')
 function Assert-TestDirectory([string]$Path) {
     if ($Path -notmatch '^[A-Za-z]:\\' -or $Path.Contains(']]')) {throw 'Expected a simple local folder'}
     for($d=Get-Item -LiteralPath $Path -Force;$d;$d=$d.Parent) {
@@ -50,7 +51,7 @@ function Restore-TestScripts {
     if ([IO.File]::ReadAllText("$backup\view.txt") -cne $meta.id) {throw 'Wrong backup'}
     foreach ($file in $files) {
         $stem=[IO.Path]::GetFileNameWithoutExtension($file)
-        if ($file -in 'rolls.lua','encounter.lua' -and (Test-Path -LiteralPath "$backup\absent-$stem.txt")) {
+        if ($file -in 'rolls.lua','encounter.lua','transitions.lua' -and (Test-Path -LiteralPath "$backup\absent-$stem.txt")) {
             # Older overlays lack some scripts. Archive only the staged copy.
             if (Test-Path -LiteralPath "$scripts\$file") {
                 $item=Get-Item -LiteralPath "$scripts\$file"
@@ -69,6 +70,7 @@ Assert-TestDirectory $scripts
 Assert-TestClosed
 if ($Action -eq 'Restore') {Restore-TestScripts; return}
 if ($PrivateCampaign -and $MenuTestSeconds) {throw 'Choose a menu test or a private campaign.'}
+if ($FirstTrial -and (!$PrivateCampaign -or $Action -ne 'Run')) {throw 'FirstTrial requires a private campaign run.'}
 if (!$PrivateCampaign -and ($Latency -ne '0' -or $Jitter -or $Seed -ne 33)) {throw 'Network simulation requires a private campaign.'}
 $times=$Latency.Split('/')
 $down=[int]$times[0]
@@ -98,7 +100,7 @@ if ($SecondLaunch -eq 'Game' -and !(Get-Command Start-Process).Parameters.Contai
 if (Test-Path -LiteralPath $backup) {throw 'Restore previous test first'}
 foreach ($file in $files) {
     if (!(Test-Path -LiteralPath "$source\$file" -PathType Leaf)) {throw "Missing source script $file"}
-    if ($file -notin 'rolls.lua','encounter.lua' -and !(Test-Path -LiteralPath "$scripts\$file" -PathType Leaf)) {
+    if ($file -notin 'rolls.lua','encounter.lua','transitions.lua' -and !(Test-Path -LiteralPath "$scripts\$file" -PathType Leaf)) {
         throw "Missing installed script $file"
     }
 }
@@ -116,6 +118,13 @@ $code=$code.Replace($config,'').Replace($call,$call+"`n"+@'
             if f then f:write(Config.id) f:close() end
         end
 '@)
+if ($FirstTrial) {
+    $trial=[IO.File]::ReadAllText("$PSScriptRoot\TowerTrial.lua")
+    $code=$trial+"`n"+$code
+    $point='Entry=Entry or require("encounter")'
+    if (!$code.Contains($point)) {throw 'Review changed encounter entry point'}
+    $code=$code.Replace($point,'if not Entry then Entry=require("encounter") firstTrial(Config,Entry) end')
+}
 $wrapper=[IO.File]::ReadAllText("$PSScriptRoot\DualMenu.lua").Replace('-- BRIDGE_BODY',$code)
 $wrapper=$wrapper.Replace('HOST_KEYS',(!$leftPad).ToString().ToLowerInvariant()).Replace('GUEST_KEYS',(!$rightPad).ToString().ToLowerInvariant())
 $wrapper=$wrapper.Replace('TEST_MENU',(!$PrivateCampaign -and $MenuTestSeconds -gt 0).ToString().ToLowerInvariant())
@@ -261,7 +270,7 @@ foreach ($p in $profiles) {
 }
 New-Item -ItemType Directory -Path $backup | Out-Null
 foreach ($file in $files) {
-    if ($file -in 'rolls.lua','encounter.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
+    if ($file -in 'rolls.lua','encounter.lua','transitions.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
         $stem=[IO.Path]::GetFileNameWithoutExtension($file)
         [IO.File]::WriteAllText("$backup\absent-$stem.txt",(Get-FileHash -LiteralPath "$source\$file").Hash)
     } else {Copy-TestScript "$scripts\$file" "$backup\$file"}

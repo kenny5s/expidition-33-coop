@@ -142,6 +142,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     readonly CombatInput first = new(), second = new();
     readonly CombatAgreement agreement = new();
     readonly ChoiceWindow choice = new();
+    readonly Transitions transitions = new();
     bool approved;
     PadCheck check = new(true, 0);
     uint seen;
@@ -194,7 +195,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     // They may neither change that snapshot nor refresh its age.
                     if (lastBattle?.Battle is { } prior && result.Revision <= prior.Revision)
                     {
-                        if (result.Revision != prior.Revision || incoming.State.Text != lastBattle.Text)
+                        if (result.Revision != prior.Revision || incoming.State.Wire != lastBattle.Wire)
                             throw new InvalidDataException("Conflicting or stale battle revision");
                     }
                     else
@@ -232,6 +233,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             string? signal = null;
             string? permission = null;
             bool synchronized = false, sampling = false, repairing = false;
+            bool readyForScript = false;
             Pads input = default;
             bool conflict = !compare && agreement.Blocked(local.State, remote?.State);
             if (remote == null || remote.Echo == 0) reason = "Waiting for peer";
@@ -258,13 +260,16 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                  local.State.Screen?.StartsWith("inventory.")==true && remote.State.Position!=null))
             {
                 var toggle=local.State.Position!=null ? 'O' : 'C';
-                permission = $"{toggle}{local.State.LoadNumber}.{remote.State.Sample} ";
-                reason = "Following host game menu";
+                readyForScript = true;
+                if (Transitions.Proposed(remote.State,toggle))
+                    permission = $"{toggle}{local.State.LoadNumber}.{remote.State.Sample} ";
+                reason = permission==null ? "Waiting for host transition" : "Following host game menu";
             }
             else if (!host && campaign != null && local.State.Position != null && remote.State.Paused &&
                 remote.State.MapKey == local.State.MapKey && local.State.LoadNumber > 0 &&
                 remote.State.Text.Split(' ')[2] is "painting" or "menu" or "dialogue" or "pause")
             {
+                readyForScript = true;
                 permission = $"P{local.State.LoadNumber} ";
                 reason = remote.State.Text.Split(' ')[2] switch
                 {
@@ -273,18 +278,23 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     _ => "Host is in a menu"
                 };
             }
-            else if (!host && campaign != null && TowerTrial.Follow(local.State,remote.State) is {} follow)
+            else if (!host && campaign != null && Transitions.Proposed(remote.State,'T') &&
+                TowerTrial.Follow(local.State,remote.State) is {} follow)
             {
+                readyForScript = true;
                 permission = follow;
                 reason = "Following host tower selection";
             }
-            else if (!host && campaign != null && WorldEnemy.Follow(local.State,remote.State) is {} enemy)
+            else if (!host && campaign != null && Transitions.Proposed(remote.State,'E') &&
+                WorldEnemy.Follow(local.State,remote.State) is {} enemy)
             {
+                readyForScript = true;
                 permission = enemy;
                 reason = "Following host world encounter";
             }
             else
             {
+                readyForScript = true;
                 bool waitingHit = local.State.Battle?.Hit?.Waiting == true || remote.State.Battle?.Hit?.Waiting == true;
                 if (!compare) signal = waitingHit ? HitReceipt.Signal(local.State,remote.State) :
                     local.State.WindupSignal(remote.State);
@@ -330,6 +340,17 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
 
             if (campaign != null)
             {
+                if (readyForScript && (local.State?.Script!=null || remote?.State?.Script!=null || transitions.Failed))
+                {
+                    // Existing local entry adapters can finish preparing their
+                    // matching key. Never permit pads, repairs or a reload here.
+                    var order=transitions.Step(host,local.State?.Script,remote?.State?.Script,now);
+                    synchronized = sampling = repairing = false;
+                    input = default;
+                    signal = null;
+                    permission = transitions.Failed ? null : order + (permission?.StartsWith('P')==true ? null : permission);
+                    reason = transitions.Failed ? "Scripted transitions disagree" : "Synchronizing scripted transition";
+                }
                 approved = choice.Advance(host, synchronized ? local.State : null, remote?.State, remote?.Grant ?? 0);
                 input = CampaignControls.Filter(layout,!host,local.State,input,approved);
                 if (synchronized && (local.State!.Action?.Phase == "choose" || local.State.Battle==null))
@@ -363,6 +384,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     "Host navigating shared screen" => "shared",
                     "Following host game menu" => "opening",
                     "Waiting for host transition" => "transition",
+                    "Synchronizing scripted transition" => "script",
+                    "Scripted transitions disagree" => "scriptError",
                     "Waiting for confirmed battle outcome" => "outcome",
                     "Host is choosing a tower trial" => "painting",
                     "Host is in dialogue" => "dialogue",
@@ -475,7 +498,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 }
                 if (last != null && (frame.Tick == last.Tick || (campaign?.Sending != true && frame.Tick - last.Tick < 40 &&
                     frame.Pads == last.Pads && frame.Revision == last.Revision && frame.Seen == last.Seen &&
-                    frame.Ready == last.Ready && frame.Grant == last.Grant && frame.State?.Text == last.State?.Text))) continue;
+                    frame.Ready == last.Ready && frame.Grant == last.Grant && frame.State?.Wire == last.State?.Wire))) continue;
                 if (campaign != null) await campaign.Write(stream, token);
                 await stream.WriteAsync(frame.Encode(layout.Multi ? layout.Count(host) : 0, campaign != null), token);
                 last = frame;

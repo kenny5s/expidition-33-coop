@@ -44,7 +44,7 @@ local function valid(o) return o and o:IsValid() end
 function Menu.read(folder)
     local f=io.open(folder.."lobby.txt","rb")
     if f then
-        local line=f:read(1024) or ""
+        local line=f:read(1536) or ""
         f:close()
         local time,id,ack,page,role,note=line:match("^(%d+) (%x+) (%d+) (%w+) (%l+) ([^\r\n]+)\n$")
         if time and #id==32 and pages[page] and (role=="host" or role=="join" or role=="idle")
@@ -57,11 +57,19 @@ function Menu.read(folder)
                     hosts=tonumber(hosts),total=tonumber(total),host=role=="host",lead=tonumber(delay)}
                 note=text
                 if text:sub(1,1)=="S" then
-                    local seed,tail=text:match("^S([0-9A-F]+) ([OCPLETUIWR].+)$")
+                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWR].+)$")
                     if not seed or #seed~=8 then return nil end
                     defense.seed=tonumber(seed,16)
                     text=tail
                     defense.campaign=page=="campaignhost" or page=="campaignjoin"
+                    if text:sub(1,1)=="X" then
+                        local id,stamp,op,rest=text:match("^X([1-9]%d*)%.([1-9]%d*)%.([cdvr]) ([OCETW].+)$")
+                        if not defense.campaign or not id or #id>10 or #stamp>10 or
+                            (page=="campaignhost")~=(role=="host") or role=="idle" or
+                            op=="c" and role~="host" or op=="d" and role~="join" then return nil end
+                        defense.command={serial=tonumber(id),tick=tonumber(stamp),op=op}
+                        text=rest
+                    end
                     if text:match("^[OCPLETU]") then
                         local host=page=="campaignhost" and role=="host"
                         if not host and (page~="campaignjoin" or role~="join") then return nil end

@@ -31,6 +31,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Lean verification failed.' }
     & lake env lean -DwarningAsError=true Audit.lean
     if ($LASTEXITCODE -ne 0) { throw 'Axiom audit failed.' }
+    & lake env lean -DwarningAsError=true CheckTransitions.lean
+    if ($LASTEXITCODE -ne 0) { throw 'Transition trace checker failed.' }
     & lake env lean -DwarningAsError=true --run LobbyDemo.lean
     if ($LASTEXITCODE -ne 0) { throw 'Lobby and combat scenario checks failed.' }
     & lake env lean -DwarningAsError=true --run CombatDemo.lean

@@ -31,6 +31,7 @@ internal static class DualLive
                     (b?.Enemy is {} encounter ? $" enemy {encounter.Key}" : "") +
                     (b?.Hit is {} hit ? $" receipt {hit.Serial} {hit.Phase} {hit.Start}/{hit.Peer} {hit.Evidence}" : "") :
                     state.Outcome is {} end ? $"{state.Context} last turn {end.LastTurn} hits {end.Damage.Length/3}" : state.Context;
+                if (state?.Script is {} script) phase+=$" script {script.Serial} {script.Phase} {script.Key}";
                 if (phase!=last)
                 {
                     last=phase;

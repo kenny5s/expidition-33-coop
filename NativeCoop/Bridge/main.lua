@@ -4,6 +4,7 @@ local Battle = require("battle")
 local Config = require("bridge_config")
 local Menu = require("menu")
 local Campaign = require("campaign")
+local Tx = require("transitions")
 local Entry
 local installedRole, launcher, menuError = Config.role, nil, false
 local probe = require("probe")
@@ -15,6 +16,7 @@ local previous, controller, manager, roster, rosterTick = "", nil, nil, nil, 0
 local loads, loading, worldId, mapName = 0, false, nil, "Unknown"
 
 local function invalidate()
+    Tx.leave()
     if Entry then Entry.reset() end
     Battle.reset()
     controller, manager, roster, worldId = nil, nil, nil, nil
@@ -221,6 +223,7 @@ local function update()
         if current or launcher then
             local connected=current and (current.page=="paired" or current.page=="campaignhost" or current.page=="campaignjoin") or false
             if armed~=connected or (current and launcher and current.id~=launcher.id) then
+                Tx.reset()
                 if Entry then Entry.reset() end
                 Battle.reset()
                 armed, loads, lastApplied = connected, 0, tick
@@ -252,7 +255,8 @@ local function update()
     if Campaign.active() then
         Entry=Entry or require("encounter")
         local accepted
-        accepted,entryHint=Entry.step(controller,frame,settings,guest,tick)
+        Tx.begin(controller,frame,guest,tick)
+        accepted,entryHint=Entry.step(controller,frame,settings,guest,tick,Tx)
         if not accepted then
             Battle.release()
             lastApplied=tick
@@ -290,7 +294,11 @@ local function update()
     end
     if frame.trial then frame.combat.header=frame.combat.header..frame.trial end
     local packet=Sync.packet(frame)
-    if #packet>4096 and frame.mode=="B" then
+    if Campaign.active() and not loading then
+        Tx.step(settings,tick)
+        packet=packet..Tx.wire(tick)
+    end
+    if #packet>4096 then
         Battle.release()
         publish(mapKey().." M conflict")
         return
@@ -300,7 +308,7 @@ local function update()
         lastApplied = tick
         return report(Config.role .. " " .. frame.map .. " " .. frame.reason)
     end
-    if guest then
+    if guest and not Tx.pending() then
         local file = io.open(folder .. "target.txt", "rb")
         if file then
             local line = file:read(4200) or ""
@@ -349,7 +357,7 @@ if Key.F7 then RegisterKeyBind(Key.F7, function()
     ExecuteInGameThread(function()
         if armed and launcher and launcher.page=="campaignhost" and not loading and valid(controller)
             and name(controller:GetClass())=="BP_jRPG_Controller_World_C" then
-            if launcher.defense and launcher.defense.reload==loads and launcher.defense.approved and
+            if not Tx.pending() and launcher.defense and launcher.defense.reload==loads and launcher.defense.approved and
                 launcher.defense.approved<=tick and tick-launcher.defense.approved<=6 and
                 not controller:IsAnyMenuVisible() and not controller.BP_DialogueSystemComponent:HasActiveDialogue() and
                 controller:IsInBattle()==false and not controller:IsInBattleBeginTransition() then

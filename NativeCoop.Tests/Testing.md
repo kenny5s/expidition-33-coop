@@ -104,6 +104,12 @@ For an entry test add `-GamepadSide Host -Compact`. Keep the right keyboard wind
 
 This driver does not relay controller reports. It can test automatic menu entry and encounter selection but cannot prove shared cursor movement, combat choices or timing on two PCs. For that test use the actual controller relay. Verify host P1 chooses a guest's action and the named guest responds to its QTE. Check one single-target defense and both result screens before repeating under simulated delay. A `Matched choice` line records the same turn owner and compatible battle state at selection time. Check the confirmed move separately.
 
+### Automated tower entry
+
+Only use `-FirstTrial` with a disposable private host campaign at the reviewed tower painting spawn, with 25 unlocked trials. After both profiles load and host control stabilizes, the test driver calls the host's normal interaction, requires the tower dialogue and 26 widgets including Leave, then selects the first trial once. The guest runs the production bridge. Automation stops sending actions at selection. Close the games normally after recording the first turn. This flag is absent from the player ZIP.
+
+In `Formal`, run `lake env lean --run CheckTransitions.lean <session.log>` on the corresponding driver log. Check map arrival, tower choice and battle entry in order. A report of just map arrival does not establish entry. Verify that each bridge recorded the same trial and that gameplay controls resumed for the same turn. The log checker rejects failed or incomplete events. An unrestricted UE4SS object search missed the streamed painting during a live run. Keep the world-scoped class lookup and test with separate outer world addresses.
+
 The driver prints `Verified hit` only after seeing matching proposals, the guest echo, the host release and the reciprocal guest release for one hit. A release marker by itself is insufficient. Missing any stage makes the result inconclusive. Even a verified hit only covers that contact. Compare both recordings for earlier and later differences.
 
 Once this works at baseline, repeat with simulated latency. The following adds 40 ms toward the guest and 80 ms toward the host, with up to 15 ms of jitter each way.

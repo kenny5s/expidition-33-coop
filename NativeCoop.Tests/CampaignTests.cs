@@ -385,16 +385,60 @@ internal static class CampaignTests
         var world=State.Parse("Level_Side_CleasTower@1 W Hero 0 0 0 0 0 0 0 0 +30");
         hd.Player!.Scene=gd.Player!.Scene=world;
         await SpinUntil(()=>gd.Player.Update?.Text==world.Text);
-        hd.Player.Scene=State.Parse(world.MapKey+" V 35 inventory.1 -");
-        await SpinUntil(()=>g.WindupSettings.StartsWith("O1.35 "));
-        gd.Player.Scene=State.Parse(world.MapKey+" V 36 inventory.1 -");
+        State Head(int revision,char phase)=>State.Parse(world.Text.Replace("+30",$"+{revision}")+
+            $"|1:{phase}:{revision}:zone.Level_Side_CleasTower@1.North");
+        hd.Player.Scene=Head(31,'p');
+        await SpinUntil(()=>g.Status?.Phase=="script" && h.Status?.Phase=="script");
+        check(gd.Player.Output==default && hd.Player.Output==default && gd.Player.Update==null &&
+            !h.WindupSettings.StartsWith('X'),"pending script stops navigation, repairs and unilateral dispatch");
+        gd.Player.Scene=Head(32,'p');
+        await SpinUntil(()=>h.WindupSettings.StartsWith("X1.31.c "));
+        hd.Player.Scene=Head(33,'c');
+        await SpinUntil(()=>g.WindupSettings.StartsWith("X1.32.d "));
+        gd.Player.Scene=Head(34,'d');
+        await SpinUntil(()=>h.WindupSettings.StartsWith("X1.33.v "));
+        hd.Player.Scene=Head(35,'v');
+        await SpinUntil(()=>g.WindupSettings.StartsWith("X1.34.v "));
+        gd.Player.Scene=Head(36,'v');
+        await SpinUntil(()=>h.WindupSettings.StartsWith("X1.35.r "));
+        hd.Player.Scene=world;
+        await SpinUntil(()=>g.WindupSettings.StartsWith("X1.36.r "));
+        check(gd.Player.Output==default && !h.WindupSettings.StartsWith('L'),
+            "verified host waits for guest retirement on a jittered campaign connection");
+        gd.Player.Scene=world;
+        await SpinUntil(()=>gd.Player.Output==pad && h.Status?.Phase=="live");
+        async Task FollowMenu(bool open,int serial,int first)
+        {
+            State Screen(int rev,bool inventory,char? phase=null)
+            {
+                string raw=inventory ? world.MapKey+$" V {rev} inventory.1 -" : world.Text.Replace("+30",$"+{rev}");
+                return State.Parse(phase==null ? raw : raw+$"|{serial}:{phase}:{rev}:menu.{world.MapKey}.{(open?"open":"close")}");
+            }
+            hd.Player.Scene=Screen(first,open,'p');
+            await SpinUntil(()=>g.WindupSettings.StartsWith($"{(open?'O':'C')}1.{first} "));
+            gd.Player.Scene=Screen(first,!open,'p');
+            await SpinUntil(()=>h.WindupSettings.StartsWith($"X{serial}.{first}.c "));
+            hd.Player.Scene=Screen(first+1,open,'c');
+            await SpinUntil(()=>g.WindupSettings.StartsWith($"X{serial}.{first}.d "));
+            gd.Player.Scene=Screen(first+1,open,'d');
+            await SpinUntil(()=>h.WindupSettings.StartsWith($"X{serial}.{first+1}.v "));
+            hd.Player.Scene=Screen(first+2,open,'v');
+            await SpinUntil(()=>g.WindupSettings.StartsWith($"X{serial}.{first+1}.v "));
+            gd.Player.Scene=Screen(first+2,open,'v');
+            await SpinUntil(()=>h.WindupSettings.StartsWith($"X{serial}.{first+2}.r "));
+            hd.Player.Scene=Screen(first+3,open);
+            await SpinUntil(()=>g.WindupSettings.StartsWith($"X{serial}.{first+2}.r "));
+            gd.Player.Scene=Screen(first+3,open);
+        }
+        hd.Player.Scene=State.Parse(world.MapKey+" V 38 inventory.1 -");
+        await SpinUntil(()=>g.Status?.Phase=="transition" && gd.Player.Output==default);
+        check(!g.WindupSettings.StartsWith('O'),"a host page without an open event cannot toggle the guest");
+        await FollowMenu(true,2,40);
         await SpinUntil(()=>g.Status?.Phase=="shared" && gd.Player.Output==pad);
         check(hd.Player.Output==default && gd.Player.Update==null,"only P1 navigates a matching shared page");
-        gd.Player.Scene=State.Parse(world.MapKey+" V 37 inventory.2 -");
+        gd.Player.Scene=State.Parse(world.MapKey+" V 44 inventory.2 -");
         await SpinUntil(()=>g.Status?.Phase=="transition" && gd.Player.Output==default);
-        hd.Player.Scene=world;
-        await SpinUntil(()=>g.WindupSettings.StartsWith("C1.30 "));
-        gd.Player.Scene=world;
+        await FollowMenu(false,3,46);
         await SpinUntil(()=>g.Status?.Phase=="live" && gd.Player.Output==pad);
         hd.Player.Scene=State.Parse(EncounterTests.Host.MapKey+" M painting");
         await SpinUntil(()=>g.Status?.Phase=="painting" && g.WindupSettings.StartsWith("P1 "));
@@ -402,13 +446,30 @@ internal static class CampaignTests
             !h.WindupSettings.StartsWith('L'),"a host menu holds exploration and revokes reload permission");
         long first=Environment.TickCount64;
         int Tick()=>(int)((Environment.TickCount64-first)/50);
-        void ObserveHost() => hd.Player.Scene=State.Parse(EncounterTests.Host.Text.Replace(":102:", $":{102+Tick()}:"));
+        int hostRevision=101;
+        void ObserveHost(char? phase=null)
+        {
+            int rev=++hostRevision;
+            hd.Player.Scene=State.Parse(EncounterTests.Host.Text.Replace(":102:", $":{rev}:")+
+                (phase==null ? "" : $"|4:{phase}:{rev}:tower.{world.MapKey}.1.24.33"));
+        }
         await SpinUntil(()=>{
-            ObserveHost();
+            ObserveHost('p');
             return g.WindupSettings.StartsWith("T1.1.24.33.");
         });
         check(gd.Player.Output==default && hd.Player.Output==default && !h.WindupSettings.StartsWith('T'),
             "only the guest receives the host painting instruction while all relayed controls are neutral");
+        State Waiting(int rev,char phase)=>State.Parse(world.Text.Replace("+30",$"+{rev}")+
+            $"|4:{phase}:{rev}:tower.{world.MapKey}.1.24.33");
+        gd.Player.Scene=Waiting(52,'p');
+        await SpinUntil(()=>{ ObserveHost('p'); return h.WindupSettings.Contains(".c "); });
+        await SpinUntil(()=>{ ObserveHost('c'); return g.WindupSettings.StartsWith("X4.52.d "); });
+        gd.Player.Scene=Waiting(53,'d');
+        await SpinUntil(()=>{ ObserveHost('c'); return h.WindupSettings.Contains(".v "); });
+        await SpinUntil(()=>{ ObserveHost('v'); return g.WindupSettings.StartsWith("X4.53.v "); });
+        gd.Player.Scene=Waiting(54,'v');
+        await SpinUntil(()=>{ ObserveHost('v'); return h.WindupSettings.Contains(".r "); });
+        await SpinUntil(()=>{ ObserveHost(); return g.WindupSettings.StartsWith("X4.54.r "); });
         await SpinUntil(()=>{
             ObserveHost();
             gd.Player.Scene=State.Parse(EncounterTests.Guest.Text.Replace(":59:", $":{59+Tick()}:"));

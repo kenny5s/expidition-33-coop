@@ -20,6 +20,7 @@ internal static class LeanDecisions
     {
         List<State> states = [];
         var script = new Script();
+        var tx=script.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge","transitions.lua"))).Table;
         script.Globals["sync"] = script.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge", "sync.lua")));
         script.Globals["rolls"] = script.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge", "rolls.lua")));
         script.DoString("""
@@ -170,6 +171,13 @@ internal static class LeanDecisions
                         Expect(game.Update != null, 8);
                     }
                     break;
+                case ("X", 5):
+                    if (Transitions.Decide(B(1),p[2].Single(),p[3].Single())!=p[4].Single())
+                        throw new InvalidDataException($"Script decision mismatch at {lineNumber}");
+                    break;
+                case ("Z", 5):
+                    Expect(script.Call(tx.Get("current"),N(1),N(2),N(3)).Boolean,4);
+                    break;
                 case ("T", 5):
                     var combat = new CombatInput();
                     var press = new PadState(0x100, 0, 0, 0, 0, 0, 0);
@@ -187,13 +195,14 @@ internal static class LeanDecisions
             counts[p[0]] = counts.GetValueOrDefault(p[0]) + 1;
         }
         if (!end || counts.GetValueOrDefault("G") != 360 || counts.GetValueOrDefault("H") != 98 || counts.GetValueOrDefault("W") != 576 || counts.GetValueOrDefault("Y") != 48 || counts.GetValueOrDefault("L") != 192 ||
+            counts.GetValueOrDefault("X") != 50 || counts.GetValueOrDefault("Z") != 160 ||
             counts.GetValueOrDefault("U") != 1200 || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
             counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
             counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
             throw new InvalidDataException("Incomplete Lean decision set");
         Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
-            $"{counts["U"]} control grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
+            $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["U"]} control grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
             $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes, {counts["W"]} windup pairs, {counts["H"]} damage pairs, {counts["G"]} shared rolls).");
     }
 }

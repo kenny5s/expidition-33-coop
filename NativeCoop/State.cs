@@ -9,6 +9,8 @@ namespace NativeCoop;
 internal sealed record State(string Text, string Context, double[]? Position)
 {
     public const int MaxSize = 4096;
+    public Transition? Script { get; private init; }
+    public string Wire => Script==null ? Text : Text+"|"+Script.Wire;
     public sealed record BattleAction(string Phase, string Owner, string Skill, int Effect);
     public BattleAction? Action { get; private init; }
     public BattleResult? Battle { get; private init; }
@@ -35,6 +37,15 @@ internal sealed record State(string Text, string Context, double[]? Position)
     public static State Parse(string text)
     {
         if (text.Length > MaxSize) throw new InvalidDataException("Oversize state");
+        int divider=text.IndexOf('|');
+        if (divider>=0)
+        {
+            var report=Transition.Parse(text[(divider+1)..]);
+            var state=Parse(text[..divider]);
+            if (state.LoadNumber==0 || !state.Paused && report.Tick!=(state.Battle?.Revision ?? state.Sample))
+                throw new InvalidDataException("Transition outside its campaign sample");
+            return state with { Script=report };
+        }
         string[] f = text.Split(' ');
         if (f.Length < 3) throw new InvalidDataException("Bad map");
         // A load can recreate the same map and party at nearly the same coordinates.
@@ -142,7 +153,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
 
     public bool Matches(State? other)
     {
-        if (Paused || Context != other?.Context || Action != other.Action || Action?.Phase == "wait" ||
+        if (Script!=null || other?.Script!=null || Paused || Context != other?.Context || Action != other.Action || Action?.Phase == "wait" ||
             Outcome != other.Outcome) return false;
         if (Battle != null || other.Battle != null)
             return Battle != null && other.Battle != null && Battle.Aligned(other.Battle);
@@ -156,7 +167,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
     // accepts a peer revision. An offer is never sufficient to start.
     public string? WindupSignal(State other)
     {
-        if (Battle is not { Opening: { Phase:'w' } here } a || other.Battle is not { Opening: {} there } b ||
+        if (Script!=null || other.Script!=null || Battle is not { Opening: { Phase:'w' } here } a || other.Battle is not { Opening: {} there } b ||
             a.Host == b.Host || Context != other.Context || Action != other.Action || !HitReceipt.Aligned(a.Hit,b.Hit) ||
             !a.SameBattle(b) || !a.SameLife(b) || a.Damage!=b.Damage || !a.SameCue(b) || !a.SameTargets(b)) return null;
         int decision = here.Decision(there);
@@ -166,7 +177,7 @@ internal sealed record State(string Text, string Context, double[]? Position)
     // Corrections and input are independent. An unaligned guest can receive
     // a host result while both virtual controllers remain neutral.
     public bool CanInstall(State update) =>
-        Battle is { Host: false } here && update.Battle is { Host: true } there &&
+        Script==null && update.Script==null && Battle is { Host: false } here && update.Battle is { Host: true } there &&
         Context == update.Context && Action is { Phase: not "wait" } && Action == update.Action && here.SameBattle(there) &&
         HitReceipt.Aligned(here.Hit,there.Hit) && here.SameLife(there) && here.Damage==there.Damage && here.Shape == there.Shape &&
         (here.Opening != null || there.Opening != null
@@ -284,6 +295,7 @@ internal sealed class Bridge(string directory)
             Path.Combine(dir, "Scripts", "campaign.lua"), Path.Combine(dir, "Scripts", "battle.lua"),
             Path.Combine(dir, "Scripts", "rolls.lua"), Path.Combine(dir, "Scripts", "combat_trace.lua"),
             Path.Combine(dir, "Scripts", "encounter.lua"),
+            Path.Combine(dir, "Scripts", "transitions.lua"),
             Path.Combine(bin, "ue4ss", "UE4SS.dll") };
         foreach (var stem in new[] { "expedition33_coop_P", "expedition33_coop_rebinduibuttons_P" })
         {

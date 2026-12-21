@@ -2,9 +2,11 @@
 -- construct a battle, opponent, reward or function name from remote data.
 local Entry={}
 local painting="BP_jRPG_NPC_Dialog_CleaTowerFrame_C"
+local paintingPath="/Game/LevelTools/NPCs/OptionalLevels/BP_jRPG_NPC_Dialog_CleaTowerFrame."..painting
 local dialogue="BP_Dialog_Frame_CleasTower_C"
 local hook="/Game/Gameplay/DialogueSystem/BP_DialogueSystemComponent.BP_DialogueSystemComponent_C:OnChoiceMade"
 local linked,enemyLinked,gateLinked,menuLinked=false,false,false,false
+local npcHook="/Game/LevelTools/NPCs/BP_jRPG_NPC_Dialog.BP_jRPG_NPC_Dialog_C:OnInteractionRequested"
 local run,block,control
 local function valid(o) return o and o:IsValid() end
 local function class(o) return o:GetClass():GetFName():ToString() end
@@ -89,27 +91,61 @@ local function bind()
         end
     end)
     assert(type(a)=="number" or type(b)=="number")
+    pcall(RegisterHook,npcHook,function(ctx)
+        if not run then return end
+        pcall(function()
+            local obj=ctx:get()
+            if not valid(obj) then return end
+            local cls=obj.DialogueToPlay
+            log((run.guest and "guest" or "host").." dialogue actor "..class(obj).." script "..
+                (valid(cls) and cls:GetFName():ToString() or "missing"))
+        end)
+    end)
     linked=true
+end
+
+local function diagnostic(r,reason)
+    if r.status~=reason then log(reason) r.status=reason end
+    return true,"Tower: "..reason
 end
 
 local function findPainting(r,pc,tick)
     if valid(r.npc) or tick<(r.next or 0) then return end
     r.next=tick+20
-    local found
+    local world=pc:GetWorld()
+    local found,source
     for _,obj in ipairs(FindAllOf(painting) or {}) do
         if valid(obj) and class(obj)==painting and valid(obj:GetWorld()) and
-            obj:GetWorld():GetAddress()==pc:GetWorld():GetAddress() then
+            obj:GetWorld():GetAddress()==world:GetAddress() then
             assert(not found,"ambiguous tower painting")
-            found=obj
+            found,source=obj,"class"
         end
     end
-    if found and yes(found.CanBeInteractedWith) then
-        r.npc=found
-        r.disabled=true
-        found.CanBeInteractedWith=false
-        pc.BP_InteractionSystem:UpdateActiveInteraction()
-        log("guest painting reserved for host")
+    -- One instance in the reviewed streamed tower. Query the actual
+    -- play world by its exact generated subclass. A streamed actor's
+    -- outer world address need not match the controller's.
+    if not found and StaticFindObject then
+        local cls=StaticFindObject(paintingPath)
+        if valid(cls) then
+            local statics=require("UEHelpers").GetGameplayStatics()
+            local obj=statics:GetActorOfClass(world,cls)
+            if valid(obj) and class(obj)==painting then found,source=obj,"world" end
+        end
     end
+    if not found then diagnostic(r,"painting missing in current world") return end
+    if not yes(found.CanBeInteractedWith) then
+        diagnostic(r,"painting unavailable via "..source.." flag "..tostring(found.CanBeInteractedWith))
+        return
+    end
+    r.npc=found
+    r.disabled=true
+    found.CanBeInteractedWith=false
+    pc.BP_InteractionSystem:UpdateActiveInteraction()
+    diagnostic(r,"guest painting reserved via "..source)
+end
+
+local function request(r,kind,detail,apply)
+    if r.tx then r.tx.request(kind,detail,apply) else apply() end
 end
 
 local function tower(r,pc,frame,settings,tick)
@@ -139,9 +175,15 @@ local function tower(r,pc,frame,settings,tick)
         if r.opened then
             assert(r.opened.pick==offer.pick and r.opened.count==offer.count and r.opened.battle==offer.battle)
         else
-            if not valid(r.npc) or not valid(pc.Pawn) or d:HasActiveDialogue() or
-                not pc:CanStartBattle() or not pc.BP_InteractionSystem:CanPlayerProcessInteraction() or
-                r.npc:GetDistanceTo(pc.Pawn)>800 then return true,"Waiting near the tower painting" end
+            if not valid(r.npc) then return true,"Waiting near the tower painting" end
+            if not valid(pc.Pawn) then return diagnostic(r,"no pawn") end
+            if d:HasActiveDialogue() then return diagnostic(r,"another dialogue active") end
+            if not pc:CanStartBattle() then return diagnostic(r,"battle start disabled") end
+            if not pc.BP_InteractionSystem:CanPlayerProcessInteraction() then
+                return diagnostic(r,"interaction disabled")
+            end
+            local distance=r.npc:GetDistanceTo(pc.Pawn)
+            if distance>800 then return diagnostic(r,"painting out of range "..math.floor(distance)) end
             r.opened=offer
             r.started=tick
             log("opening private painting for host row "..offer.pick)
@@ -150,11 +192,17 @@ local function tower(r,pc,frame,settings,tick)
         end
     end
     if r.opened and tick-r.started>300 then error("tower entry timeout") end
+    if r.opened and valid(d.ActiveDialogue) and class(d.ActiveDialogue)~=dialogue then
+        error("unexpected local dialogue target")
+    end
     if not valid(d.ActiveDialogue) or class(d.ActiveDialogue)~=dialogue then return true end
     if r.guest and not r.opened then error("unexpected guest painting dialogue") end
     if not valid(d.DialogueUI) or not valid(d.DialogueUI.WBP_DialogueContainer) then return true end
     local box=d.DialogueUI.WBP_DialogueContainer
     local count=#box.CurrentChoiceWidgets
+    if r.guest and offer and not r.sent then
+        diagnostic(r,"guest choices "..count.." waiting "..tostring(d.IsWaitingForDialogInput))
+    end
     if count>0 and not r.choice then
         assert(count>=2 and count<=34)
         r.count=count-1
@@ -184,8 +232,18 @@ local function tower(r,pc,frame,settings,tick)
             if i==offer.pick+1 then option=item:get() end
         end)
         assert(valid(option))
-        box:OnChoiceClicked(option)
-        log("submitted guest row "..offer.pick)
+        request(r,"tower",offer.battle.."."..offer.pick.."."..offer.count,function()
+            assert(run==r and not r.failed and r.sent==offer and not r.choice and valid(box)
+                and valid(option) and valid(d) and valid(d.ActiveDialogue) and class(d.ActiveDialogue)==dialogue
+                and #box.CurrentChoiceWidgets==offer.count+1,"painting changed")
+            local current
+            box.CurrentChoiceWidgets:ForEach(function(i,item)
+                if i==offer.pick+1 then current=item:get() end
+            end)
+            assert(valid(current) and current:GetAddress()==option:GetAddress(),"row replaced")
+            box:OnChoiceClicked(option)
+            log("submitted guest row "..offer.pick)
+        end)
     end
     return true,"Following host trial"
 end
@@ -305,10 +363,16 @@ local function worldEnemy(r,pc,frame,settings,tick)
     end
     if not match then return true,"Waiting for matching nearby enemy" end
     r.triggered=true
-    match.LastPlayerCharacterSeen=pc.Pawn
-    match.HasBeenAttacked=struck
-    match:PlayBattleBeginTransition()
-    log("requested matching local enemy transition")
+    request(r,"enemy",offer.battle.."."..offer.key,function()
+        assert(run==r and not r.failed and valid(match) and valid(pc.Pawn) and
+            match:GetWorld():GetAddress()==r.world and match:GetDistanceTo(pc.Pawn)<=800 and
+            not yes(match.IsInBattle) and identity(match,struck)==offer.key and
+            pc:CanStartBattle() and eligible(r,match,pc.Pawn),"enemy changed")
+        match.LastPlayerCharacterSeen=pc.Pawn
+        match.HasBeenAttacked=struck
+        match:PlayBattleBeginTransition()
+        log("requested matching local enemy transition")
+    end)
     return true,"Joining host encounter"
 end
 
@@ -343,13 +407,17 @@ local function screen(r,pc,frame,settings,tick,load)
             r.toggle=toggle
         elseif not r.toggle.sent and toggle.revision>r.toggle.revision then
             if pc:IsInBattleBeginTransition() then return end
-            lock(pc,false)
-            r.toggling=true
-            local ok=pcall(function() pc:OpenMainMenu() end)
-            r.toggling=nil
-            assert(ok,"failed to toggle game menu")
             r.toggle.sent=true
-            log(toggle.open and "opening host menu" or "closing host menu")
+            request(r,"menu",toggle.open and "open" or "close",function()
+                assert(run==r and not r.failed and valid(pc) and not pc:IsInBattleBeginTransition()
+                    and yes(pc.IsGameMenuVisible)~=toggle.open and not yes(pc.IsPauseMenuVisible),"menu changed")
+                lock(pc,false)
+                r.toggling=true
+                local ok=pcall(function() pc:OpenMainMenu() end)
+                r.toggling=nil
+                assert(ok,"failed to toggle game menu")
+                log(toggle.open and "opening host menu" or "closing host menu")
+            end)
         end
     else
         r.toggle=nil
@@ -378,10 +446,10 @@ local function cinematic(r,frame,waiting)
     end
 end
 
-function Entry.step(pc,frame,settings,guest,tick)
+function Entry.step(pc,frame,settings,guest,tick,tx)
     if not frame or not valid(pc) then return true end
     if not frame.map:match("@%d+$") then return true end
-    if not run then run={guest=guest,map=frame.map} end
+    if not run then run={guest=guest,map=frame.map,tx=tx} end
     if run.failed or run.guest~=guest or run.map~=frame.map then return false end
     local load=tonumber(frame.map:match("@(%d+)$"))
     if frame.mode=="W" then
@@ -399,9 +467,12 @@ function Entry.step(pc,frame,settings,guest,tick)
         return false
     end
     if frame.mode=="W" or frame.mode=="V" then frame.sample=tick end
-    local waiting=not approved(frame,settings,tick)
+    if tx then tx.observe(frame) end
+    local pending=tx and tx.pending()
+    if pending then control=nil end
+    local waiting=pending or not approved(frame,settings,tick)
     local held=guest and settings and settings.hold==load
-    lock(pc,held or waiting and not following and (frame.mode~="W" or guest))
+    lock(pc,pending or held or waiting and not following and (frame.mode~="W" or guest))
     cinematic(run,frame,waiting)
     if waiting and frame.mode=="B" then hint="Waiting for host turn agreement" end
     return result,hint

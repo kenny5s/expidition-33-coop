@@ -17,7 +17,9 @@ The original local co-op mod handles character assignments, parries and **START*
 
 ## Private campaign authority
 
-Use [Campaign.cmd and the private campaign guide](START-HERE.md#who-controls-a-private-campaign) on both PCs. Campaign protocol 2 requires a matching update. The host's first controller navigates for everyone. Both sides filter remote input. A guest can send attack QTEs and defenses for assigned seats. Individual group defense uses the living party's assignment mask. The original local controller assignments return on exit.
+Use [Campaign.cmd and the private campaign guide](START-HERE.md#who-controls-a-private-campaign) on both PCs. Campaign protocol 3 requires a matching update. The host's first controller navigates for everyone. Both sides filter remote input. A guest can send attack QTEs and defenses for assigned seats. Individual group defense uses the living party's assignment mask. The original local controller assignments return on exit.
+
+The [transition protocol](TRANSITIONS.md) is the common authority path for private campaigns. All new scripted actions must identify the point where the game can still wait, bind a local continuation there, and verify the resulting state. When that point is unknown, record the observation and suspend further synchronized actions until both games agree.
 
 For movement, supported menus, cutscenes, victory screens and turn selection, the host sends the revision of a matching guest observation and the guest echoes it. The guest checks the observation against its current screen and the host requires the echo for shared controls. A grant expires after six bridge ticks. Different load numbers, pages, scene IDs, turn owners or observed battle results suspend the relay. Interpolation never grants a transition. Exploration uses bounded position and camera corrections. There is no replay of past game logic.
 

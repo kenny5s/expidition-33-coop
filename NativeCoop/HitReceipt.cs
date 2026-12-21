@@ -87,6 +87,7 @@ internal sealed record HitReceipt(char Phase, int Serial, int Start, int Peer, s
     // 1 = guest acknowledges an offer, 2 = host commits, 3 = guest releases.
     public static string? Signal(State local, State remote)
     {
+        if (local.Script!=null || remote.Script!=null) return null;
         if (local.Battle?.Hit is not { Waiting:true } x || remote.Battle?.Hit is not {} y ||
             local.Battle.Host == remote.Battle.Host || local.MapKey != remote.MapKey ||
             local.Battle.Encounter != remote.Battle.Encounter || x.Serial != y.Serial ||

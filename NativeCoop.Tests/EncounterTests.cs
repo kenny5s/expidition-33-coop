@@ -86,9 +86,10 @@ internal static class EncounterTests
         Script Start()
         {
             var vm=new Script();
-            foreach (var key in new[]{"encounter","menu","sync"})
+            foreach (var key in new[]{"encounter","menu","sync","transitions"})
                 vm.Globals[key]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge",key+".lua")));
             vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"BridgeFixture.lua")));
+            vm.Globals["firstTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"TowerTrial.lua"))+"\nreturn firstTrial");
             vm.DoString("""
                 local function wrap(v) return {get=function() return v end} end
                 local callback
@@ -150,7 +151,7 @@ internal static class EncounterTests
                 w={mode="W",map="Level_Side_CleasTower@1"}
                 b={mode="B",map=w.map,action="choose:Verso:-:0",round=1,combat={encounter=1}}
                 function step(t,f,cmd,guest)
-                    return encounter.step(pc,f or w,cmd or {},guest~=false,t)
+                    return encounter.step(pc,f or w,cmd or {},guest~=false,t,gate)
                 end
                 function offer(rev,pick)
                     local line="T1.1."..(pick or 24)..".33."..rev
@@ -202,6 +203,49 @@ internal static class EncounterTests
             return step(3,b,{},false) and b.trial=="^24.33" and npc.CanBeInteractedWith
             ""","host reports the native row only after the trial choice event");
         Lua("""
+            function FindAllOf() return nil end
+            local cls=object(199,"BP_jRPG_NPC_Dialog_CleaTowerFrame_C")
+            function StaticFindObject(path)
+                assert(path=="/Game/LevelTools/NPCs/OptionalLevels/BP_jRPG_NPC_Dialog_CleaTowerFrame.BP_jRPG_NPC_Dialog_CleaTowerFrame_C")
+                return cls
+            end
+            local api=require("UEHelpers")
+            function require(k) assert(k=="UEHelpers") return api end
+            api.GetGameplayStatics=function() return {GetActorOfClass=function(_,w,c)
+                assert(w==world and c==cls) return npc end} end
+            assert(step(1) and not npc.CanBeInteractedWith)
+            return step(2,w,offer(100)) and opened==1
+            ""","streamed painting resolves by its exact local UClass and current world");
+        Lua("""
+            function FindAllOf() return {} end
+            function pc.BP_InteractionSystem:OnInteract() error("must never guess by proximity") end
+            function pawn:K2_GetActorLocation() return {X=-32359,Y=-4519,Z=269} end
+            return step(1,w,offer(100)) and step(2,w,offer(101)) and opened==0
+            ""","proximity alone never authorizes a guest interaction");
+        Lua("""
+            local streamed=object(90,"Streaming package")
+            function npc:GetWorld() return streamed end
+            local cls=object(199,"BP_jRPG_NPC_Dialog_CleaTowerFrame_C")
+            function StaticFindObject() return cls end
+            local api=require("UEHelpers")
+            function require() return api end
+            api.GetGameplayStatics=function() return {GetActorOfClass=function(_,w,c)
+                assert(w==world and c==cls) return npc end} end
+            return step(1) and not npc.CanBeInteractedWith and step(2,w,offer(100)) and opened==1
+            ""","world-scoped result is valid even when a streamed actor has a different outer world");
+        Lua("""
+            firstTrial({role="host"},encounter)
+            unlocked=25
+            gate={pending=function() return false end,observe=function() end}
+            function pc.BP_InteractionSystem:OnInteract() npc:OnInteractionRequested(pawn,false) end
+            w.pos={X=-32359,Y=-4519,Z=269}
+            for i=1,85 do
+                w.mode="W"
+                step(i,w,{campaign=true,reload=1,approved=i-1},false)
+            end
+            return opened==1 and advanced==1 and clicks==1 and selected==0 and step(86,b,{},false) and b.trial=="^0.25"
+            ""","opt-in dual driver only selects trial one once on the isolated known host checkpoint");
+        Lua("""
             assert(step(1) and not npc.CanBeInteractedWith and updated and opened==0)
             assert(step(2,w,offer(102)) and opened==1)
             assert(step(3,w,offer(102)) and advanced==0)
@@ -212,6 +256,22 @@ internal static class EncounterTests
             encounter.reset()
             return npc.CanBeInteractedWith and box.enabled and not pc.BP_InputManager.Blocked
             ""","tower guest follows one fresh selection, then restores owned input locks");
+        Lua("""
+            gate=transitions
+            function StaticFindObject() return nil end
+            gate.begin(pc,w,true,1)
+            local function dispatch(id,t,op)
+                lobby="1000 "..string.rep("b",32).." 0 campaignjoin join D1.1.2.0 S00000001 X"..id.."."..t.."."..op..
+                    " T1.1.24.33.110 W0.0.0 R121/Party/Ken/Sam|Waiting\n"
+                gate.step(menu.read("").defense,t+1)
+            end
+            assert(gate.wire(1)=="|1:p:1:map.Level_Side_CleasTower@1.arrive")
+            dispatch(1,1,"d") dispatch(1,2,"v") dispatch(1,3,"r")
+            assert(step(5,w,offer(105)) and step(6,w,offer(106)) and step(7,w,offer(107)))
+            assert(clicks==0 and gate.wire(7)=="|2:p:7:tower.Level_Side_CleasTower@1.1.24.33")
+            dispatch(2,7,"d") dispatch(2,8,"d")
+            return clicks==1 and selected==24 and gate.wire(9):find("|2:d:9:",1,true)~=nil
+            ""","campaign painting only dispatches once the local serial receives the host commit");
         Lua("""
             unlocked=25
             step(1,w,offer(101)) step(2,w,offer(102))

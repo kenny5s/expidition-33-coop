@@ -435,6 +435,7 @@ foreach (var role in new[] { "host", "join" })
     vm.Globals["campaign"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "campaign.lua")));
     vm.Globals["sync"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "sync.lua")));
     vm.Globals["battle"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "battle.lua")));
+    vm.Globals["transitions"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "transitions.lua")));
     vm.Globals["rolls"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "rolls.lua")));
     vm.Globals["combat_trace"] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", "combat_trace.lua")));
     vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
@@ -763,6 +764,7 @@ await MultiPadTests.Run(Check);
 await RosterTests.Run(Check, Bad);
 ShadowTests.Run(Check, Bad);
 EncounterTests.Run(Check, Bad);
+TransitionTests.Run(Check, Bad);
 await BattleTests.Run(Check, Bad);
 Check(TraceTests.Capture().Contains("D.BP_LU_Feint"), "read-only combat trace, nested hits, late hooks and loss detection");
 await CampaignTests.Run(Check);

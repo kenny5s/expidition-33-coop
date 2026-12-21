@@ -232,6 +232,16 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
     for current in [1,6,7,8,13,19,20,21,26,27] do
       for receipt in [0:30] do
         out.putStrLn s!"U {first} {current} {receipt} {bit (SharedControl.fresh first current receipt)}"
+  let phases : List Transitions.Phase := [.prepared,.committed,.applied,.verified,.failed]
+  for host in [true,false] do
+    for p in phases do
+      for q in phases do
+        let cmd := Transitions.decision host p q
+        out.putStrLn s!"X {bit host} {Transitions.code p} {Transitions.code q} {Transitions.wire cmd}"
+  for start in [1,7] do
+    for now in [1,2,8,13,14,601,602,608] do
+      for stamp in [0,1,2,6,7,8,13,600,601,607] do
+        out.putStrLn s!"Z {start} {now} {stamp} {bit (Transitions.current start now stamp)}"
   out.putStrLn "END"
 
 def main (args : List String) : IO Unit := do

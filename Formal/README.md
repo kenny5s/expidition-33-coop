@@ -10,6 +10,12 @@ This project contains a Lean 4 model of those decisions, an executable compariso
 
 See [scope and assumptions](Combat.md#one-hit-from-defense-to-the-next-beat) and the [executable scenarios](CombatDemo.lean). The offline proof assumes trusted host observations. The [live protocol](../NativeCoop/README.md#confirming-an-enemy-hit) compares a subset of the evidence after local callbacks. The proof leaves the native engine, observation hooks and actual transport outside its scope.
 
+## Private campaign transitions
+
+[Transitions.lean](Coop/Transitions.lean) models one queue head for the [campaign protocol](../NativeCoop/TRANSITIONS.md). It checks agreement on the event key and serial, host commit before guest execution, verification before retirement, local deadlines and at most one invocation per serial across arbitrary command lists. The oracle compares all 50 role and phase combinations with the companion and 160 timing cases with the actual Lua guard. The proof assumes honest observations, ordered delivery, a correctly bound continuation and a fresh session. It cannot establish that Unreal will call a hook, that its output parameter is writable, or that side effects inside a Blueprint are reversible.
+
+Run `lake env lean --run CheckTransitions.lean <private-log>` in this directory on a completed two-instance driver log. The checker reads the host and guest observations, rejects skipped, regressed or unauthorized phases, and requires consecutive serials and both verifications. An incomplete log cannot establish agreement. Keep these logs out of the repository.
+
 ## Proposed lobby and synchronized controls
 
 Run `lake build` and then `lake env lean --run LobbyDemo.lean` in this folder. The [walkthrough](LobbyDemo.lean) uses synthetic saves, six PCs and seven named controllers. Two players on one guest PC share a character and Party. Try changing the second controller's PC to see the cross-PC grant rejected.

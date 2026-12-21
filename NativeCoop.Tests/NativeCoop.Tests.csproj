@@ -11,6 +11,7 @@
     <None Update="BridgeFixture.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="MenuFixture.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="DualMenu.lua" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="TowerTrial.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="CampaignFixture.lua" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

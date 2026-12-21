@@ -1,0 +1,37 @@
+# Host authority in private campaigns
+
+The host decides travel, encounters, shared menus and story progression. A guest owns assigned attack timing and defensive responses only while both games agree on the combat context. Position interpolation never authorizes an interaction. Both computers run their own game code. Use separate private saves and the same campaign build.
+
+## One ordered queue
+
+1. The [bridge](Bridge/transitions.lua) records a local event. A key includes the operation, origin map and load number, and local details. For example, a tower choice includes the encounter number, zero-based row and unlocked count. The serial increases throughout a campaign, including travel. Only local adapters can queue executable callbacks.
+2. The [companion](Transitions.cs) compares the queue heads over the existing authenticated channel. A report travels with its game sample. A pending event suspends controller relay, turn grants, combat repairs and checkpoint hotkeys. Menu and encounter offers can prepare an action only when the host's head matches the operation, map, load and actual selection.
+3. Both sides report prepared (`p`). The host commits (`c`) first. The guest can then apply (`d`). Each bridge consumes its own continuation before calling the game, so nested calls and repeated messages cannot run it twice. A command carries only a local serial, tick and operation. A remote key cannot select a callable, property or object path.
+4. After seeing the guest apply, the host acknowledges (`v`). The guest echoes that acknowledgment. The host retires the event and the guest follows on idle or the next proposal. The next screen, turn or world still needs its own agreement before controls resume.
+5. A local command must refer to a published sample from the last six ticks. Duplicate remote samples cannot renew the 250 ms freshness window. Conflicting reports, an invalidated continuation, an exception, queue overflow or an unresolved head after 600 bridge ticks stop progress. Quit normally and use a known matching host checkpoint. There is no automatic retry of side effects.
+
+## Where the game can wait
+
+| Path | Enforcement point | Remaining exposure |
+| --- | --- | --- |
+| Tower painting | Guest submits its own checked widget only after the host commits the exact trial. | Host has already selected the row. Earlier host-side healing and refill can already have run. |
+| Ordinary enemy | Guest eligibility guard and a single nearby local enemy with matching identity, encounter row and opening flags. | Scripted starts can bypass ordinary contact. |
+| Inventory | Guest menu toggle waits for the host. Page agreement gates subsequent P1 controls. | Cursor positions, local system menus and raw desktop input can differ. |
+| Trigger zone overlap | The reviewed eligibility predicate returns before its parent dispatches the wrapper. Hold a true output and re-evaluate the local parent on commit. | Requires the hook and writable output on that game build. Interact prompts also call eligibility queries and need a separate adapter. |
+| Travel | Observe named and asset travel helpers and compare arrival on the new map and load. | Level exits, streaming and direct engine travel can already have started. |
+| Cinematics and game actions | Observe cinematic IDs and selected transition-bearing action classes. The guest can hold a recognized sequence at its first sample. | Earlier script effects, latent calls and short sequences may precede observation. |
+| Combat and results | Compare arrival, roster, turn, damage history and confirmed result. Check the result again after the screen disappears. | Native victory, defeat, rewards and save writes can precede a receipt. |
+
+An observation without a callback is a barrier for later inputs. It provides no veto over work Unreal has already done. Missing hooks, native code, dynamic delegates, unloaded classes and different local timing can still cause divergence. Never manufacture a result, replay an entire Blueprint or call an arbitrary remote function to recover.
+
+## Live evidence
+
+Two private Steam instances on one PC reached Clea's Tower from the same checkpoint. The original actor search missed the guest's painting. The first run stopped on timeout. A world-scoped lookup by exact generated class worked once it used Unreal's own result without filtering it by the streamed actor's outer world address. The guest resolved the same dialogue class, confirmed 25 trials plus Leave and selected the first trial after the host commit. The [Lean trace checker](../Formal/CheckTransitions.lean) verified the map, tower and battle events in sequence. At the first decision both instances showed Verso with the same party, opponents, HP and AP.
+
+This test stopped before a combat command. It used loopback and separate private profiles. It did not validate a second computer, an entire battle, every tower trial or all other triggers. Follow-up checks for unrelated menu or encounter offers ran in the simulated campaign.
+
+## Extending coverage
+
+Run the [static inventory](../Tools/TransitionAtlas/README.md) on the local build. Inspect the caller, including effects before the named call and the branch taken when it returns false. Choose a predicate or explicit local action that can safely wait. Add a scoped adapter with a stable local identity, a recheck at release and an arrival observation. Keep callbacks off the network and network waits off the game thread. Exercise it in the Lua fixture, the jittered campaign test and two disposable game profiles. Record which effects were already possible before the hold.
+
+[Lean](../Formal/Coop/Transitions.lean) proves safety properties for this protocol under the modeled assumptions. The production relay and Lua freshness guard are compared with its executable decisions by [Verify.ps1](../Formal/Verify.ps1). Static calls are review candidates. A matching log confirms only the observed run.

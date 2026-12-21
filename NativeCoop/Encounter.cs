@@ -90,7 +90,7 @@ internal static class CampaignControls
     // combat reaction. Apply this policy at both ends of the connection.
     public static Pads Filter(PadLayout layout,bool senderHost,State? state,Pads pads,bool approved)
     {
-        if (state is not { Paused:false }) return default;
+        if (state is not { Paused:false, Script:null }) return default;
         if (state.Battle is { Cue:'g' or 'q' or 's' } reaction)
             return layout.Route(senderHost,reaction.Seat,pads.WithoutStart());
         if (state.Battle is { Cue:'i' } group)
