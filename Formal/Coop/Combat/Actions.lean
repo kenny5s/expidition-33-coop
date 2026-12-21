@@ -580,7 +580,7 @@ def project (book : Book) (a : Arena) (sk : Skill) (c : Cast) (q fuel : Nat) :
     let some selected := c.itemRecipient | throw .missingBranch
     if sk.cost != .item || c.targets != [selected] || ![30,65,100].contains sk.value then throw .stale
   else if c.itemRecipient.isSome then throw .stale
-  if a.pendingAureole || a.fields.any (·.pending > 0) then throw .pending
+  if !a.revivals.isEmpty || a.pendingRevives > 0 || a.pendingAureole || a.fields.any (·.pending > 0) then throw .pending
   if !sk.qte && q != 0 then throw .unmatchedPrompt
   let u ← a.get c.actor
   if a.fields.any (fun f => f.holder == c.actor && f.kind == .rage) then throw .wrongPhase

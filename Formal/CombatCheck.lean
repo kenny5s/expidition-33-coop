@@ -1,4 +1,5 @@
 import Coop.Combat.Operands
+import Coop.Combat.Order
 
 /-! Reconcile the typed model against every row of the pinned local build.
 Run only on the private JSON produced by Encode.py. -/
@@ -176,14 +177,21 @@ def rankChains (c : Catalog) : IO Unit := do
   let risen ← expect (resolve book 120 blessed [.gain 0 2 ⟨.aim,1⟩ none])
   ensure ((← points risen) == 0 && risen.roster[0]?.any (·.aureole)) "Aureole on S drops to D"
   let death := Event.hit ⟨2,0,{amount := 100,loss := some 0}⟩
-  let first ← expect (resolve book 120 {risen with aureoleChecks := [(0,0,true)]} [death])
+  let first ← expect (resolve book 120 {risen with aureoleChecks := [(0,0,true)],competing := [(0,false)]}
+    [death,.completeRevive 0 0])
   ensure (first.roster[0]?.any (fun u => u.hp == 100 && u.shields == 1 && !u.aureole && u.spent.isEmpty))
-    "Aureole first leaves Second Chance unused"
-  let other ← expect (resolve book 120 {risen with aureoleChecks := [(0,2,false)]} [death])
+    "Aureole first and denied Second Chance leaves its use available"
+  let other ← expect (resolve book 120 {risen with aureoleChecks := [(0,2,false)]} [death,.completeRevive 0 0])
   ensure (other.roster[0]?.any (fun u => u.hp == 100 && u.shields == 1 && u.aureole && u.spent.contains chance))
     "Second Chance first preserves Aureole"
-  ensure (resolve book 120 {risen with aureoleChecks := [(0,2,true)]} [death]).toOption.isNone
-    "a stale eligibility result cannot resurrect twice"
+  ensure (resolve book 120 {risen with aureoleChecks := [(0,0,true)]} [death]).toOption.isNone
+    "competing revival eligibility unresolved"
+  let both ← expect (resolve book 120 {risen with aureoleChecks := [(0,2,true)]} [death])
+  ensure (both.revivals.length == 1 && both.roster[0]?.any (fun u =>
+    u.life == .dead && u.shields == 0 && !u.aureole && u.spent.contains chance)) "one pending actor"
+  let once ← expect (resolve book 120 both [.completeRevive 0 0])
+  ensure (once.roster[0]?.any (fun u => u.battle.revivals == 1 && u.shields == 1) &&
+    (resolve book 40 once [.completeRevive 0 0]).toOption.isNone) "one resurrection callback"
   let bad := {verso 0 with style.meter := some ⟨⟨5,5,8,9,9⟩,0⟩}
   ensure (resolve book 1 (scene.put 0 bad) []).toOption.isNone "duplicate thresholds"
   let burn ← id "Perfection_Perfection+1OnBurn"
@@ -389,14 +397,23 @@ def hitChains (c : Catalog) : IO Unit := do
   ensure ((← get boundary).has .powerful && !(← get boundary).immediateTurn &&
     (← expect (boundary.get 2)).has .frozen) "inclusive freeze at 30%, strict shortcut"
   let under ← run boundary [hit 1]
-  ensure ((← get under).immediateTurn && (← get under).spent.length == 2) "cross below 30%"
+  ensure ((← get under).immediateTurn && (← get under).spent.length == 3) "cross below 30%"
   let later ← run under [.endTurn 0,.effect 1 0 .heal 100,hit 80]
   ensure (!(← get later).immediateTurn) "Shortcut stays spent"
   let ko ← run low [hit 100]
-  ensure ((← get ko).spent.isEmpty && !(← expect (ko.get 2)).has .frozen) "death skips low HP"
+  ensure (!(← get ko).has .powerful && (← expect (ko.get 2)).has .frozen &&
+    !(← get ko).immediateTurn) "zero HP can freeze, SOS needs positive HP"
+  let healFromLow ← run (low.put 0 {(← get low) with hp := 10}) [.effect 1 0 .heal 5]
+  ensure ((← get healFromLow).has .powerful && !(← get healFromLow).immediateTurn)
+    "SOS reads new HP, Shortcut requires crossing"
+  let order := ko.trace.reverse.filterMap fun e => match e with
+    | .callback 0 _ sig _ => if [.atMostThirty,.belowThirty].contains sig then some sig else none
+    | .signal 0 _ .death => some Signal.death
+    | _ => none
+  ensure (order == [.belowThirty,.atMostThirty,.death]) "HP listeners before death in the supplied order"
   let lives ← start ["FirstLife","SecondChance","DamageBonusOnRevive","EmpoweringDeath","LongerPowerful"]
   ensure ((← delta (← get lives)) == [25]) "first life"
-  let up ← run lives [hit 100,hit 1]
+  let up ← run lives [hit 100,.completeRevive 0 0,hit 1]
   ensure ((← delta (← get up)) == [-20,30] && (← get up).hp == 99 &&
     (← expect (up.get 1)).statuses == [⟨.powerful,1,some 5⟩]) "death effects before next hit"
   let again ← run up [hit 100,.effect 1 0 .revive 100]
@@ -494,7 +511,30 @@ def callbackChains (c : Catalog) : IO Unit := do
   ensure (on.nextDraw == 1 && on.roster[2]?.any (·.has .burning)) "on-contact draw"
   IO.println "Ordered draws, delayed Mark, buff cycles and wheel resets passed."
 
+def revivalChecks (c : Catalog) : IO Unit := do
+  let chance ← lookup c.passives (·.key == "SecondChance")
+  let actor := {hero with equipped := [chance]}
+  let a := (scene.put 0 actor).put 1 actor
+  let h := fun i => Event.hit ⟨2,i,{amount := 20}⟩
+  let queue ← expect (resolve c.book 100 a [h 1,h 0])
+  ensure (queue.revivals.map Revival.actor == [1,0] && outcome queue == .wait)
+    "death requests keep insertion order, not actor order"
+  ensure ((resolve c.book 40 queue [.completeRevive 1 0]).toOption.isNone &&
+    (resolve c.book 40 queue [.completeRevive 0 0]).toOption.isNone) "no out-of-order revival"
+  let first ← expect (resolve c.book 40 queue [.completeRevive 0 1])
+  let last ← expect (resolve c.book 40 first [.completeRevive 1 0])
+  ensure (outcome first == .wait && outcome last == .fighting && last.revivals.isEmpty &&
+    (resolve c.book 40 last [.completeRevive 1 0]).toOption.isNone) "no replay or early completion"
+  let all ← expect (resolve c.book 500 a [h 1,h 0,.completeRevive 0 1,.completeRevive 1 0])
+  ensure (last.trace == all.trace && last.roster == all.roster) "split and joined host deliveries"
+  let partialHP := scene.put 0 {hero with hp := 1,maxHP := 101}
+  let healed ← expect (resolve c.book 50 partialHP [.effect 1 0 .heal 50])
+  let revived ← expect (resolve c.book 50 partialHP [h 0,.effect 1 0 .revive 25])
+  ensure (healed.roster[0]?.any (·.hp == 52) && revived.roster[0]?.any (·.hp == 26))
+    "nearest integer for healing and ceiling for resurrection"
+
 def rules (c : Catalog) : IO Unit := do
+  revivalChecks c
   hitChains c
   callbackChains c
   let book := c.book
@@ -562,11 +602,11 @@ def rules (c : Catalog) : IO Unit := do
       | .effect _ _ op n => op == (if r.op == .almightyRevive then .revive else r.op) && n == r.amount
       | _ => false) p.key
     if r.op == .almightyRevive then
-      ensure (b.roster[0]?.any (fun v => v.hp == 100 && v.spent.contains i)) p.key
+      ensure (b.roster[0]?.any (fun v => v.hp == 0 && v.spent.contains i) && outcome b == .wait) p.key
       ensure (resolve book 80 a [.signal 0 0 .death]).toOption.isNone "unreported revive gate"
       let blocked ← expect (resolve book 80 {a with almightyChecks := [(0,false)]} [.signal 0 0 .death])
       ensure (blocked.roster[0]?.any (fun v => v.life == .dead && !v.spent.contains i)) p.key
-      let again ← expect (resolve book 80 b [.hit ⟨2,0,{amount := 101}⟩])
+      let again ← expect (resolve book 80 b [.completeRevive 0 0,.hit ⟨2,0,{amount := 101}⟩])
       ensure (again.roster[0]?.any (·.life == .dead)) "once per battle"
     if r.op == .reverseWheel then
       ensure (b.roster[0]?.any (·.style.mask == some .agile)) "reverse wheel"
@@ -581,7 +621,11 @@ def rules (c : Catalog) : IO Unit := do
   let gear ← expect (equip c {pictos := [pic],luminas := [heal,shield,chance,aegis]} [heal,shield,chance,aegis])
   let alive := scene.put 0 {hero with equipped := gear}
   let h := fun i => Event.hit ⟨2,i,{amount := 80}⟩
-  let b ← expect (resolve book 120 alive [h 0,h 1])
+  let pending ← expect (resolve book 120 alive [h 0,h 1])
+  ensure (pending.roster[0]?.any (fun u => u.hp == 0 && u.shields == 0) &&
+    pending.roster[1]?.any (fun u => u.hp == 100 && u.shields == 2) &&
+    outcome pending == .wait) "ally protected before queued revive"
+  let b ← expect (resolve book 120 pending [.completeRevive 0 0])
   ensure (b.roster[1]?.any (fun u => u.hp == 100 && u.shields == 2)) "ally saved between hits"
   ensure (b.roster[0]?.any (fun u => u.hp == 100 && u.shields == 1)) "revive before Aegis"
   let first ← expect (resolve book 120 alive [h 1,h 0])
@@ -1821,7 +1865,31 @@ def timings (c : Catalog) : IO Unit := do
     "interrupt before third hit"
   IO.println s!"Lean matched all 1777 baseline forecasts ({ok} fits, {hold} hold, {review} review) and 11 interrupt markers."
 
+def engineOrder (lib : Flow.Library) : IO Unit := do
+  let get := fun owner name => do
+    let some f := lib.find? (fun f => f.owner == owner && f.name == name) | throw <| IO.userError name
+    pure f
+  let stats := get "AC_jRPG_CharacterBattleStats"
+  let manager := get "AC_jRPG_BattleManager"
+  let damage ← stats "ReceiveDamageFromObject"
+  ensure (DamageOrder.guardPaths damage) "shield, HP, Break, public damage, death and cleanup order"
+  -- A reordering of the continuation stack must fail even when all calls remain.
+  let some target := damage.body.find? (·.pc == 16630) | throw <| IO.userError "missing death continuation"
+  let wrong := {damage with body := damage.body.map fun s =>
+    if s.pc == 16640 then {s with dest := target.dest} else s}
+  ensure (!DamageOrder.guardPaths wrong) "reordered death continuation"
+  ensure (DamageOrder.resurrectionPaths (← stats "Resurrect")) "queued and immediate revival paths"
+  ensure (DamageOrder.playerDeathPaths (← manager "OnPlayerCharacterKilled")) "killed broadcast"
+  let managerGraph ← manager "ExecuteUbergraph_AC_jRPG_BattleManager"
+  let sites := [67996,68070,37644,10523,10559]
+  ensure (DamageOrder.path managerGraph 68198 [(67982,true)] sites == some [67996,68070,37644])
+    "dequeue before latent continuation"
+  ensure (DamageOrder.path managerGraph 10081 [] sites == some [10523,10559])
+    "resume revival separately"
+  IO.println "Lean checked 16 damage routes, four death broadcasts, both revival paths and latent dequeue."
+
 def controlFlow (c : Catalog) (lib : Flow.Library) : IO Unit := do
+  engineOrder lib
   ensure (lib.size == 8544 && Flow.valid lib c) "function graph references"
   let mut statements := 0
   let mut branches := 0

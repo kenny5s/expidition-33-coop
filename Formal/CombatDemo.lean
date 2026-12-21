@@ -74,7 +74,10 @@ def exercise : IO Unit := do
   let effects : Book := #[some ⟨.death,.others,.shield,3,.always,[],none,none,none,none⟩,some ⟨.death,.owner,.revive,100,.battle,[],none,none,none,none⟩]
   let groupScene := scene.put 0 {hero with equipped := [0,1]}
   let hit := fun i => Event.hit ⟨2,i,{amount := 100}⟩
-  let b ← expect (resolve effects 60 groupScene [hit 0,hit 1,hit 0])
+  let pending ← expect (resolve effects 60 groupScene [hit 0,hit 1])
+  check (pending.roster[0]?.any (·.life == .dead) && pending.roster[1]?.any (·.shields == 2) &&
+    outcome pending == .wait) "shield applies before pending resurrection"
+  let b ← expect (resolve effects 60 pending [.completeRevive 0 0,hit 0])
   check (b.roster[0]?.any (·.life == .dead) && b.roster[1]?.any (·.shields == 5)) "one revive and two deaths"
   check (blocked (resolve effects 1 groupScene [hit 0]) .overflow) "no partial result"
   check (blocked (resolve #[] 60 groupScene [hit 0]) .unverified) "unknown loadout"

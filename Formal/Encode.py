@@ -526,7 +526,7 @@ add("RewardingMark", "hitMarked", "ap", 2, limit="turn")
 add("Shortcut", "belowThirty", "play", 1, limit="battle")
 add("SlowOnBreak", "breakEnemy", "slow", 3, "target")
 for name, effect in (("Power", "powerful"), ("Precision", "precision"), ("Rush", "rush"), ("Shell", "shell")):
-    add("Sos" + name, "belowHalf", effect, 5)
+    add("Sos" + name, "belowHalf", effect, 5, limit="battle")
 add("TimeTint", "energyTint", "rush", 3, "target")
 add("UnfreezeAndHeal", "turn", "thaw", 30)
 add("WeaknessGain", "weakness", "ap", 1, limit="turn")
@@ -1531,6 +1531,8 @@ def check_fate_handler(key, package):
 # Check the handler sites as well as the numeric rows. A child with no
 # implementation has to inherit the expected implementation on this build.
 HIT_SITES = {
+    "BP_LU_SosStatusEffect": {10: "GetDataTableRowFromName", 249: "MarkBuffForRemoval",
+                              268: "Greater_DoubleDouble", 397: "Less_DoubleDouble"},
     "BP_LU_StatusShotParent": {113: "LessEqual_DoubleDouble", 616: "ActivateBuff"},
     "BP_LU_DodgeCanInflictStatus": {348: "Less_DoubleDouble", 761: "ActivateBuff", 1389: "ActivateBuff"},
     "BP_LU_FreeAimShotEffectParent": {214: "LessEqual_DoubleDouble", 229: "ActivateBuff", 333: "Delay"},
@@ -1624,6 +1626,7 @@ HIT_PARENTS = {
     "BP_LU_Perfection_HealMediumOnRankDown": "Perfection_HealLowOnRankDown",
 }
 HIT_SETTINGS = {
+    "SosShell_Duration": "5",
     "AttackBurnWhilePowerful_BurnDamageMultiplier": "1",
     "AttackBurnWhilePowerful_ChanceToBurn": "0.2",
     "AttackBurnWhilePowerful_Duration": "3",
@@ -1698,7 +1701,11 @@ def check_hit_handler(key, package):
             raise ValueError("Review Free Aim class defaults " + key)
         if key == "BP_LU_FreeAimMarkingShot" and default["DelayBeforeApplyingBuff"] != 0.2:
             raise ValueError("Review delayed Mark")
-    if key.startswith(("BP_LU_Sos", "BP_LU_Perfection_Heal")):
+    if key == "BP_LU_SosStatusEffect":
+        graph, = [x["operands"] for x in items if x["name"] == "ExecuteUbergraph_" + key]
+        if graph["10"][2][2][1] != ["name", "SosShell_Duration"] or graph["119"][1] != ["field", "BuffTurnDuration"]:
+            raise ValueError("Review SOS duration source")
+    elif key.startswith(("BP_LU_Sos", "BP_LU_Perfection_Heal")):
         default, = [f["fields"] for f in items if f["name"].startswith("Default__")]
         if key.startswith("BP_LU_Sos"):
             if default["TurnDuration"] != 5:
@@ -1822,7 +1829,174 @@ def action_evidence(raw, skills):
     return bonuses, observed
 
 
+# A trace request is an investigation plan. It cannot authorize replay.
+TRACE_REQUESTS = dict(CONFLICTS)
+
+
+def require_trace(keys, note):
+    for key in keys.split():
+        if key in TRACE_REQUESTS or key in RULES:
+            raise ValueError("Ambiguous passive coverage " + key)
+        TRACE_REQUESTS[key] = note
+
+
+require_trace("""
+    AlmightyConsumeBurn AttackConsumeShieldForExtraDMG ConsumingAttack DamageBonusDarkStains
+    FullEnergyAttack GradientOvercharge More4ApDamageBonus ShotApplyAttackConsumeForetell
+    Stains_ConsumeFourDarkStainsDMG+OnSkills ThunderSkillConsumeBurn
+""", "Record the pre-hit resources, amount consumed, beneficiary, damage multiplier and next-hit state.")
+require_trace("""
+    AlmightyDoubleBurn AlternatingCritical Augmented1stStrike CriticalHavoc
+    DMG+OnAlternatingPhysicalLight DMG+WhenNoDMGTaken DamageBonusPerHit EmpoweredHealer Feint
+    FirstOffensive Frenzy FrenzyAttack ReinforcementParade Sniper Stains_ElementalCyclingDMG+
+    TriggerHappy Versatile
+""", "Trace hit ordinals, bonus activation, reset event and scope across a missed or repeated hit.")
+require_trace("""
+    AttackPropagatesBurn Foretell_ApplyForetellPerChargeOnTwilightSwitch
+    Foretell_DealAOEDamagePerChargeOnTwilightSwitch Foretell_PropagateForetellOnApplication
+    Foretell_PropagationOnApplication Foretell_PropagationOnKill FreeAimDoubleShot LightDMGBurnOnCrit
+    LightDamageBurn LightSkillsRegenHP TriggerLightningOnCrit
+""", "Capture the source, eligible recipients, actual draws, child events and their order.")
+require_trace("""
+    AutoDispelEnergy BeneficialContamination BurnDurationIncrease BurningMark CharybdeToScylla
+    DispelOnAPConsume DoubleMark GainAPOnApplyBuffsDebuffs LongerBreak MarkBreakShields MarkIsBurn
+    PowerfulOnGivingAP SecondHitDontConsumeMark firstHitApplyMark
+""", "Trace status application, attempted replacement, charges, removal and passive attribution.")
+require_trace("""
+    BaseAttackToDarkStain Stains_AdditionalFire Stains_GenerateDarkStainRandom
+    Stains_GenerateLightOrDarkStainRandom Stains_GenerateLightStainRandom
+""", "Record the stain queue, gain reason, draw, overflow and per-turn gate.")
+require_trace("""
+    BigEnergyTint BigHealingTint GreatHealingTint SOSHealingTint
+""", "Capture item use, inventory debit, affected allies and recovery eligibility.")
+require_trace("""
+    BrambleSkin BreakEarthBurst DamageShare DoubleHit HealingShare LuneDoubleHit SharedCare
+""", "Trace redirected or secondary hits and heals with source, amount, recipients and recursion guards.")
+require_trace("""
+    CanStealShield DefensiveMode FreezeSelfOnLowHP2 InMediasRes ProtectionSpirit ShieldAffinity
+    SoulEater TheOne
+""", "Trace shield and HP debits, absorption, clamps and ordering against lethal checks.")
+require_trace("""
+    Cheater FasterThanStrong FirstStrike HazardousChoice InstantReplayOnHittingStunEnemy PostGradient
+    ProRetreat
+""", "Capture turn insertion or cancellation, initiative, eligibility and removal timing.")
+require_trace("""
+    CleasDeath Foretell_ApplyGreaterRushSlowOnSunMoon Foretell_ApplyGreaterRushSlowOnTwilight
+    Foretell_BuffsOnStates Foretell_DeathDefenseless Foretell_EmpressPowerful GreaterDefenseless
+    GreaterPowerful GreaterPowerless GreaterPrecision GreaterShell GreaterSlow GreaterSpeed
+    InvertedAffinity LastStandPowerful LastStandShell LastStandSpeed Perfection_PowerfulOnB
+    Perfection_RushOnS Stance_ShellOnHighHP
+""", "Track each buff instance, its creator, duration and removal when the source condition changes.")
+require_trace("""
+    Foretell_DrawFoolOnForetellStacks Foretell_FoolEverySecondTurn Foretell_TryConsumeForDMG+
+""", "Trace the deck, current phase, charge totals, available cards and actual draw.")
+require_trace("""
+    GradientAttackAndCounterDMG+ GradientCure InflictMarkIfSkillLess4Ap MoreGradientDamageLessCharge
+    OverPowered PhysicalFighter WeakeningMark
+""", "Capture the action reason, raw values, effective cost, stacking order and final clamp.")
+require_trace("""
+    ManOfParry PerfectHeal PerfectReward PowerOfPain
+""", "Trace prompts, verdicts, native AP or healing credit and order of modifier callbacks.")
+require_trace("""
+    PerfectionOnDamage Perfection_Perfection+butDMG+ Perfection_PerfectionBaseOnCurrentHP
+    Perfection_PerfectionBonusDamageShare Perfection_PerfectionLostOnHeal
+""", "Capture Perfection before and after each change, recipients, rank limits and other listeners.")
+require_trace("""
+    PowerBreakerDodge SpeedSterDodge
+""", "Resolve the inherited status class and recipient against the in-game effect.")
+require_trace("""
+    RandomDefense Roulette
+""", "Capture each random outcome, its multiplier and the damage stage where it applies.")
+require_trace("""
+    SelfBurnButDmg+
+""", "Trace self-inflicted Burn, stack attribution, duration and damage conversion.")
+require_trace("""
+    Debug_Lune Debug_Maelle Debug_Monoco Debug_Sciel Debug_Verso
+""", "Editor-only row. Verify an actual combat use before enabling it.")
+require_trace("""
+    Foretell_DMG+PerForetell FromBehind GathererA LearnerA PierceDefense ProBlocker ProtectingFire
+    Stains_Overflow
+""", "Marked work in progress. Confirm a reachable implementation on this build.")
+require_trace("""
+    Weapon_ATKDMGUpNoAP Weapon_ATKLifestealHigh Weapon_ATKLifestealLow Weapon_ATKLifestealMedium
+    Weapon_ATKSPDUpNoAP
+""", "Verify a concrete weapon link, trigger, scaling and runtime handler.")
+
+
+def check_queue_operands(manager, stats):
+    """Match the flag read, the inverted branch and the exact actor dequeued."""
+    killed = manager["OnPlayerCharacterKilled"]["operands"]
+    processing = ["field", "IsProcessingKilledCharacter"]
+    flag = manager["ShouldQueueRevive"]["operands"]["0"]
+    call = stats["Resurrect"]["operands"]
+    if (killed["5"] != ["assign", processing, ["bool", True]]
+            or killed["748"] != ["assign", processing, ["bool", False]]
+            or flag != ["assign", ["out", "ReturnValue"], processing]
+            or call["175"][1] != ["field", "NextResurrectParameters"]
+            or call["249"][2][2] != ["call", "ShouldQueueRevive", []]
+            or call["295"][2] != ["call", "Not_PreBool", [call["249"][1]]]
+            or call["324"] != ["guard", call["295"][1]]):
+        raise ValueError("Review killed-character revival branch")
+    pending = ["field", "PendingResurrects"]
+    add = manager["RegisterPendingResurrect"]["operands"]["426"][2][2]
+    graph = manager["ExecuteUbergraph_AC_jRPG_BattleManager"]
+    g = graph["operands"]
+    first = [pending, ["int", 0]]
+    if (add != ["call", "Array_AddUnique", [pending, ["out", "CharacterStats"]]]
+            or g["67996"][2][:2] != ["call", "Array_Get"] or g["67996"][2][2][:2] != first
+            or g["68051"][2] != g["67996"][2][2][2]
+            or g["68070"][2] != ["call", "Array_Remove", first]
+            or g["10523"] != ["context", g["68051"][1], ["call", "ResurrectInternal", []]]
+            or [(s[0], s[3]) for s in graph["steps"] if s[0] in (10559, 37644)] != [(10559, 10057), (37644, 10081)]):
+        raise ValueError("Review revival queue, release and continuation")
+
+
+def check_engine_order(raw):
+    actors = {owner: {f["name"]: f for f in items if f["type"] == "Function"}
+              for owner, items in packages(raw, "engine")}
+    manager = actors["AC_jRPG_BattleManager"]
+    stats = actors["AC_jRPG_CharacterBattleStats"]
+    check_queue_operands(manager, stats)
+    # Flow.walk checks actual visitation order. Check the meaning of each
+    # selected PC separately so a renamed call cannot silently change it.
+    def sites(f, expected):
+        by_pc = {s[0]: s for s in f["steps"]}
+        for pc, label in expected.items():
+            s = by_pc[pc]
+            if label not in s[4] and label != s[1]:
+                raise ValueError(f"Review {f['name']} at {pc}, expected {label}")
+
+    sites(stats["ReceiveDamageFromObject"], {
+        15814: "GetIgnoreShields", 15899: "TryConsumeShieldPoints", 16167: "SetAbsorbedByShield",
+        17502: "NotifyListeners", 16240: "ApplyTargetClampAndRounding", 16393: "ReduceHP",
+        16578: "AddBreakBarDamage", 16928: "OnCharacterReceivedDamage", 17447: "OnDamageReceivedPublic",
+        17386: "CallMulticastDelegate", 17362: "CheckForDeath", 17253: "ProcessRemovedBuffs", 17311: "ProcessRemovedBuffs"})
+    damage = stats["ReceiveDamageFromObject"]["operands"]
+    if (damage["16690"][2] != ["call", "Greater_DoubleDouble", [damage["16645"][2][2][0], ["decimal", "0.0"]]]
+            or damage["16728"] != ["guard", damage["16690"][1]]
+            or damage["17253"][1][1] != ["local", "local_DamageSourceCharacter"]
+            or damage["17311"][1][1] != ["self"]):
+        raise ValueError("Review positive damage and buff removal order")
+    sites(manager["OnPlayerCharacterKilled"], {
+        35: "CallMulticastDelegate", 63: "Internal_MakePlayerCharacterDead", 86: "UpdateBattleTurns",
+        424: "OnCharacterKilled", 493: "HasPendingResurrect", 574: "Array_AddUnique", 665: "Array_RemoveItem",
+        760: "CheckBattleEnd"})
+    sites(stats["Resurrect"], {396: "TryForceUnregisterPendingResurrect", 441: "ResurrectInternal",
+                                518: "RegisterPendingResurrect"})
+    sites(stats["RecoverHP"], {1300: "GetCurrentAmount", 1354: "Round64", 1474: "FClamp", 1529: "SetHP"})
+    sites(stats["ResurrectInternal"], {841: "FClamp", 905: "FCeil", 979: "SetHP", 1115: "OnResurrected"})
+    heal = stats["RecoverHP"]["operands"]
+    revive = stats["ResurrectInternal"]["operands"]
+    if (heal["1354"][2][2] != [heal["1300"][1]] or heal["1391"][2][2] != [heal["1354"][1]]
+            or heal["1428"][2][2] != [heal["1391"][1], ["field", "CurrentHP"]]
+            or heal["1474"][2][2][0] != heal["1428"][1] or heal["1529"][2] != [heal["1474"][1]]
+            or revive["905"][2][2] != [revive["841"][1]] or revive["942"][2][2] != [revive["905"][1]]
+            or revive["979"][2] != [revive["942"][1]]):
+        raise ValueError("Review recovery rounding")
+
+
 def encode(db, raw):
+    check_engine_order(raw)
     db.row_factory = sqlite3.Row
 
     def rows(table, order="rowid"):
@@ -1896,8 +2070,9 @@ def encode(db, raw):
 
     passive_rows = rows("passives", "id")
     pids = index(passive_rows, "id")
-    if missing := (RULES.keys() | CONFLICTS.keys()) - pids.keys():
-        raise ValueError(f"Missing passives: {sorted(missing)}")
+    reviewed = RULES.keys() | TRACE_REQUESTS.keys()
+    if reviewed != pids.keys() or RULES.keys() & TRACE_REQUESTS.keys():
+        raise ValueError(f"Review passive coverage: {sorted(reviewed ^ pids.keys())}")
     checked_modifiers = 0
     for p in passive_rows:
         keys = parts(p["balance_keys"])
@@ -2068,9 +2243,8 @@ def report(c, path):
         out.writerow(["kind", "id", "model", "evidence or blocker"])
         for p in c["passives"]:
             r = p["rule"]
-            note = CONFLICTS.get(p["key"], " / ".join(p["triggers"]))
-            out.writerow(["passive", p["key"], model(r),
-                          str(r) if r else note])
+            note = str(r) if r else TRACE_REQUESTS[p["key"]]
+            out.writerow(["passive", p["key"], model(r), note])
         for s in c["skills"]:
             out.writerow(["skill", s["key"], s["program"],
                           "raw enemy selector, require native ally recipient" if s["conflict"] else s["target"]])

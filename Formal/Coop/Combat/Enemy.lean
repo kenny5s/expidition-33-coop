@@ -84,7 +84,7 @@ def start (a : Arena) (caster enc seq : Nat) (possible : List Actor) : Except Er
 
 def defend (book : Book) (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
     (answers : List Verdict) (fuel : Nat) : Except Err (Log × Attack) := do
-  if t.phase != .awaiting || t.arena.pendingRevives != 0 || t.arena.pendingAureole then throw .wrongPhase
+  if t.phase != .awaiting || !t.arena.revivals.isEmpty || t.arena.pendingRevives != 0 || t.arena.pendingAureole then throw .wrongPhase
   let w := cue.expected
   let .defense potential affected := w.prompt | throw .unmatchedPrompt
   if w.encounter != t.encounter || w.sequence != t.sequence || w.beat != t.beat ||
@@ -133,10 +133,19 @@ def allParried (t : Attack) (hero : Actor) : Bool :=
     match v.reaction with | .parry _ => true | _ => false
 
 def counter (t : Attack) (hostEligible : Bool) : Bool :=
-  hostEligible && t.phase == .deciding && t.arena.pendingRevives == 0 && !t.arena.pendingAureole &&
+  hostEligible && t.phase == .deciding && t.arena.pendingRevives == 0 &&
+  (!t.arena.pendingAureole && t.arena.revivals.isEmpty && t.arena.pendingMarks.isEmpty) &&
   t.arena.roster[t.caster]?.any Fighter.alive &&
   !t.atStart.isEmpty && t.atStart.all (fun i =>
     t.arena.roster[i]?.any Fighter.alive && allParried t i)
+
+theorem no_counter_before_revival (t : Attack) (eligible : Bool)
+    (pending : t.arena.revivals.isEmpty = false) : counter t eligible = false := by
+  simp [counter,pending]
+
+theorem no_counter_before_mark (t : Attack) (eligible : Bool)
+    (pending : t.arena.pendingMarks.isEmpty = false) : counter t eligible = false := by
+  simp [counter,pending]
 
 theorem no_counter_waiting_for_aureole (t : Attack) (eligible : Bool)
     (pending : t.arena.pendingAureole = true) : counter t eligible = false := by

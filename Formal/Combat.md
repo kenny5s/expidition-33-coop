@@ -25,13 +25,21 @@ Import-Csv .\dist\combat-lean\coverage.csv | Group-Object kind,model | Select-Ob
 | Source | Evidence in Lean | Executable scope |
 | --- | --- | --- |
 | 165 abilities and 9 consumables | Actor, cost type, target category, balance references, script evidence, candidate sequences and QTE indicators | 165 ability and 9 item projections. Six Tints require explicit confirmation of an ally target. |
-| 657 passives | Event folders, handlers, effects and settings | 278 event callbacks (23 with observed draws), 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 148 block standalone resolution when equipped. |
+| 657 passives | Event folders, handlers, effects and settings | 278 event callbacks (23 with observed draws), 163 modifier-only rules, 24 Perfection rules, 35 Foretell rules, 7 stance rules and 2 wheel rules. The remaining 148 block standalone resolution when equipped. Each has an evidence request in the local CSV. |
 | 342 Pictos | 288 explicit links, 54 unresolved | 209 point to a projected rule. A missing link blocks the loadout. |
-| 117 weapons | 351 effect slots | 290 point to projected rules. Supply active slots and the host callback order. |
+| 117 weapons | 351 effect slots | 290 point to projected rules. 71 weapons have a rule for every listed slot. Supply active slots and the host callback order. |
 | 434 enemy definitions including 181 boss rows | 3,126 possible action handlers, inherited moves, sequence associations and 1,914 balance settings across all families | Supply the selected move, per-hit targets and final damage. The Grosse Tête interruption condition has a dedicated model. |
 | 1,075 sequences | 13,094 markers including 12,494 active, 5,346 speed keys, 3,075 decision points | 1,777 hit groups with 3,271 dependencies. See [timing assumptions](README.md#forecast). |
 | 1,000 animations and 158 montages | 1,727 notifies and 3,346 section links, of which 748 lack a matching extracted clip | Track metadata only. No skeleton playback or gameplay notify dispatch. |
 | 7,529 functions and 1,015 shared event graphs | 177,948 statements, 12,666 conditional jumps, 5,239 graph entries and 2,831 latent continuations | Stack, jumps, address-matched guard answers, dispatch and delayed work. Most expression operands and native calls require runtime evidence. |
+
+Of the 148 unprojected passives, 122 have an explicit weapon or Picto link. The other 26 include editor and legacy records. The exporter requires a projection or a specific trace request for every passive and rejects overlap. To list the open questions locally, run the following from the checkout.
+
+```powershell
+Import-Csv .\dist\combat-lean\coverage.csv |
+  Where-Object { $_.kind -eq 'passive' -and $_.model -eq 'needs host' } |
+  Select-Object id,'evidence or blocker'
+```
 
 Counts describe this scan, which includes variants and test content. A linked asset supplies evidence of a potential relationship. Even a projected callback may have unobserved native listeners. A scripted operation can have different outcomes on different branches. A successful projection proves no claim of parity with the game.
 
@@ -80,7 +88,7 @@ Wheel draws use the actual landing slot, preserving orientation. Parry can advan
 
 `BattleHistory` belongs to each combatant. A mid-battle snapshot needs that history along with the current HP, meter and statuses. The model counts revivals separately from the first death and caps the dodge streak at ten. HP loss clears parry and promotion bonuses. A shield that completely absorbs a hit preserves them. Power Dodge Combo also needs the native damage reason to decide whether to clear the dodge streak. The clean-turn recovery requires a prior turn and no intervening HP loss. These are projections of the ordinary damage path. Damage redirected by another effect or observed only by a raw-damage listener needs separate evidence.
 
-The reducer samples HP before and after each hit. At 30% HP, Freeze on Low HP can fire. Shortcut requires crossing from at least 30% to strictly below it. Lethal hits skip both. The death queue can apply Powerful to surviving allies and revive the wearer before the next hit. Order therefore matters even when an attack has one animation for the entire party.
+The HP broadcast samples one old and new value for every listener in the supplied order. SOS and Solidifying check for positive HP below half, even on healing, and are one-use. Freeze on Low HP tests the new value at or below 30%. Shortcut tests a crossing from at least 30% to strictly below it. Neither script tests for positive HP at that comparison. At zero the model allows the Freeze attempt but cannot grant an immediate turn to a dead actor. The host still needs to confirm native buff acceptance and actual turn scheduling.
 
 `validateDefense` checks the affected fighter's equipment for each successful parry or dodge, including when one player supplies the input for the party. A window modifier requires the unmodified span and the elapsed input time on the owner's clock. The assumed interval includes the opening tick and excludes the closing tick. Conflicting adjustments need a stacking policy. Arrival time never extends the window. This is a Lean replay check. The live bridge still needs to capture the local samples and validate their correspondence to the attack.
 
@@ -206,7 +214,31 @@ Perfect Defense replaces the ordinary rank bonus. The optional value projection 
 
 Angel's Eyes and the rank S to D passive can grant Aureole. The extracted resurrection call uses maximum HP and is gated by `CheckCanResurrect`. The host supplies an entry in `Arena.aureoleChecks` for each death with Aureole. Each entry records the actor, how many equipped callbacks precede the check, and the eligibility result at that point.
 
-If Aureole revives first, Second Chance remains available. If Second Chance resolves first, the Aureole check must decline the duplicate revival. A successful revival consumes Aureole only when Aureole performed it. A failed check on a still-dead character leaves the outcome pending until the host supplies a later eligibility event. Pending Aureole blocks new casts, further defense decisions and counterattacks. Tests cover both callback orders, a delayed revival, duplicate rejection and Aegis Revival firing once.
+During the player death broadcast, a successful request consumes its passive but leaves the character dead until the queue resumes. If Aureole requests resurrection before Second Chance runs, the host must supply the latter's eligibility in `Arena.competing`. A denied request preserves the unused passive. Two accepted requests for one actor update one queue entry. They do not produce two revivals or two Aegis Revival notifications. If Aureole remains unresolved on a dead actor, the model holds for a later eligibility event.
+
+## What is deterministic
+
+[Order.lean](Coop/Combat/Order.lean) defines a fuel-independent relation called `Ordered`. A step expands the head event and puts its children before the remaining siblings. The initial arena includes all supplied observations, pending work and ordered equipment.
+
+* `Ordered.unique` proves that any two complete derivations from the same book, arena and ordered events agree on the **entire chronological trace and final arena**.
+* `Ordered.append` proves that a completed batch and a subsequent batch compose in order, including all children. The second starts with the state the first produced.
+* `resolve_ordered` connects a successful executable replay to that relation. `deterministic_resolution` and `extra_budget_preserves_result` cover different execution budgets. Extra steps cannot change a completed result. A missing host observation or insufficient budget can still prevent completion.
+* `queued_revival_is_silent` proves that an accepted request during the broadcast changes no fighter and emits no resurrection event. `revival_order_preserved` proves that updating a pending request preserves the actor order. `only_queue_head` proves that an accepted completion must match the first queued actor and serial. Pending requests block counters and battle settlement.
+
+### Evidence from Steam build 23765773
+
+The local verification walks the extracted Blueprint instructions with their continuation stack. The numbers below are instruction addresses, not elapsed time. The importer separately checks the names and selected operands of these calls.
+
+| Path | Order observed in the extracted program |
+| --- | --- |
+| Committed damage tail in `ReceiveDamageFromObject`, starting at 15804 | Shield check and optional absorption → damage-object listeners at 17502 → target clamp → reduce HP → Break bar → reaction on positive damage → public notification at 17447 → multicast at 17386 → death check at 17362 → source then target buff removal at 17253 and 17311 |
+| `OnPlayerCharacterKilled` | Set processing flag → broadcast at 35 → mark dead and update turns → secondary listeners → reconcile pending resurrection → clear flag at 748 → check battle end |
+| `Resurrect` | Store the parameters, then read the processing flag. While set, register a unique pending actor. Otherwise unregister any pending entry and revive directly. |
+| Pending resurrection | Read and remove queue index zero before the latent wait. A separate continuation calls `ResurrectInternal`. Report that continuation as `completeRevive serial actor`. The model rejects another actor, an obsolete serial or a second completion. |
+
+`checked_damage_order` proves the milestone list for every assignment to the four local guards whenever the extracted script passes the checker. The catalog test exercises all 16 combinations, four player-death paths with zero or one secondary listener, both resurrection branches and the split dequeue. It also corrupts a continuation and checks that verification fails.
+
+These checks establish call order on the selected paths. They do not establish a universal ordering inside Unreal multicast delegates, native code or asynchronous work. The host supplies actual listener, victim and continuation order. `healing_order_matters` proves a concrete difference. An ally at 10/100 HP who heals for 100 and then takes 80 damage ends at 20. Reversing those events leaves the ally dead at zero. A shield granted by an earlier death can likewise protect an ally while the dying character still awaits revival. No fixed timer establishes whether that revival precedes the next hit. Nested player-death broadcasts without enough ordering information stop replay.
 
 ## How a fight proceeds
 
@@ -224,6 +256,6 @@ For Heavy Bounce, hit two occurs at tick 96,400. The next interruption check is 
 
 [Audit.lean](Audit.lean) checks the transitive axiom dependencies of the library. Theorems cover resource conservation, discount bounds, rank thresholds, damage-loss floors, immunity, confirmed misses, revival and trigger limits, damage bounds, branch and interruption behavior, and the timing implication for each declared consumer. [CombatDemo.lean](CombatDemo.lean) runs synthetic fights. [CombatCheck.lean](CombatCheck.lean) checks this build's references and exercises every listed projection. These executable tests do not prove that the scanner found every game path.
 
-The projection assumes an ordered host callback stream, one application per passive ID, integral HP with percentage rounding down, minimum one HP on revival, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies meter thresholds, ordinary Perfection events, attack-specific conditions, other immunities, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events. The two-versus-three-turn duration on Revive With Regen and the five-versus-ten-percent gain on Gradient Counter Charge remain unresolved.
+The projection assumes an ordered host callback stream, one application per passive ID, integral HP, nearest-integer positive healing and upward rounding for positive resurrection amounts, target-relative status expiry and a modeled cleanse set. Stain generation at capacity requires a host decision. Sun and Moon counters reflect supplied deltas before any automatic phase change. The host supplies meter thresholds, ordinary Perfection events, attack-specific conditions, other immunities, random choices, exact final damage, variable targets and target order. Duration and damage for ongoing effects such as Burn still need native events. The two-versus-three-turn duration on Revive With Regen and the five-versus-ten-percent gain on Gradient Counter Charge remain unresolved.
 
-To add a rule, check the handler, settings, conditions and target policy on the pinned build. Record the projection in [Encode.py](Encode.py) and implement any new operation in Lean. Add a positive and a blocking scenario, update the expected coverage counts and rerun verification. Reassess the build pin and evidence after game updates.
+To add a rule, check the handler, settings, conditions and target policy on the pinned build. Replace its trace request with the projection in [Encode.py](Encode.py) and implement any new operation in Lean. Add a positive and a blocking scenario, update the expected coverage counts and rerun verification. Reassess the build pin and evidence after game updates.
