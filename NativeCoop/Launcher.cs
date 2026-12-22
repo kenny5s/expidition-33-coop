@@ -139,7 +139,11 @@ internal static class Launcher
                 var backup = await BackupSingleplayer(normal, Path.GetDirectoryName(view)!, source!, account, ct);
                 Console.WriteLine($"Verified backup of {Path.GetFileName(source)} and its index in {backup}");
             }
+            if (role!=null && !solo && (Listed("SandFall-Win64-Shipping") || Listed("Expedition33_Steam")))
+                throw new InvalidOperationException("Close the game before copying a campaign.");
             CampaignGame? campaign = role == null || solo ? null : await CampaignGame.Create(bridge.Folder, mailbox.Id, role, source, ct);
+            if (campaign?.Backup is {} saved)
+                Console.WriteLine($"Verified mode-change backup in {saved}");
             if (campaign != null) build = CampaignGame.BuildId(build);
             await Overlay("Mount", view);
             try
@@ -151,6 +155,28 @@ internal static class Launcher
                     await Overlay("Launch", view);
                     using var soloGame = Process.GetProcessesByName("SandFall-Win64-Shipping").Single();
                     await soloGame.WaitForExitAsync(ct);
+                    return;
+                }
+                if (campaign is {Solo:true})
+                {
+                    Console.WriteLine("Playing a private campaign alone. Steam saves stay separate. Keep this window open.");
+                    mailbox.PublishSolo(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    await Overlay("Launch",view,campaign.UserDir);
+                    using var privateGame=Process.GetProcessesByName("SandFall-Win64-Shipping").Single();
+                    long deadline=Environment.TickCount64+120000;
+                    bool loaded=false;
+                    while (!privateGame.HasExited && !loaded)
+                    {
+                        if (Environment.TickCount64>=deadline)
+                            throw new TimeoutException("Private solo load unconfirmed. Close the game. Your previous campaign is still current.");
+                        await Task.Delay(100,ct);
+                        mailbox.PublishSolo(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                        if (!campaign.Started && campaign.Isolated) campaign.Begin(1,null);
+                        if (campaign.Started) loaded=campaign.Loaded(1);
+                    }
+                    if (!loaded) throw new InvalidDataException("Game closed before confirming the private campaign.");
+                    Console.WriteLine("Private campaign loaded. Choose campaign host or campaign solo to continue this run.");
+                    await privateGame.WaitForExitAsync(ct);
                     return;
                 }
                 await using var lobby = new Lobby(new LobbyDevices(bridge), build, campaign, simulation);

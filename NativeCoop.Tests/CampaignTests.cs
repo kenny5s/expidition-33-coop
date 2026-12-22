@@ -93,6 +93,16 @@ internal static class CampaignTests
             catch (ScriptRuntimeException e) { throw new Exception(e.DecoratedMessage, e); }
             check(true, $"game-side {role} isolation={isolated} gates requests, world transitions and reloads");
         }
+        foreach (bool wrongIndex in new[] {false,true})
+        {
+            var vm=new Script();
+            vm.Globals["role"]="host";
+            vm.Globals["campaign"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge","campaign.lua")));
+            vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"CampaignFixture.lua")));
+            vm.Call(vm.Globals["testPrivateSolo"],wrongIndex);
+            check(true,wrongIndex ? "private solo rejects a mismatched selected slot before loading" :
+                "private solo loads once without arming multiplayer or installing a reload hook");
+        }
         const string account = "76561000000000001";
         string source = Directory.CreateDirectory(Path.Combine(normal, account)).FullName;
         CampaignFiles.Install(source, checkpoint);
@@ -172,6 +182,50 @@ internal static class CampaignTests
         var resumed = await CampaignGame.Prepare(root, host, Guid.NewGuid().ToString("N"), account, "host", null, default);
         check((await resumed.Capture(default)).Encode().SequenceEqual(Sample(17).Encode()) &&
             CampaignFiles.Read(source,0).Encode().SequenceEqual(checkpoint.Encode()), "continue uses private host progress and preserves import");
+        check(resumed.Backup==null && copy.Backup!=null &&
+            CampaignArchive.Verify(copy.Backup,"solo",account,0).Encode().SequenceEqual(checkpoint.Encode()),
+            "first import archives the exact source pair and reopening in multiplayer preserves it");
+        var beforeLaunch=File.ReadAllText(Path.Combine(root,"last-"+account+".txt"));
+        var abandoned=await CampaignGame.Prepare(root,host,Guid.NewGuid().ToString("N"),account,"solo",null,default);
+        check(abandoned.Backup!=null && !abandoned.Isolated && !abandoned.Loaded(1) &&
+            File.ReadAllText(Path.Combine(root,"last-"+account+".txt"))==beforeLaunch,
+            "an interrupted private solo launch preserves the last confirmed host reference");
+        var soloId=Guid.NewGuid().ToString("N");
+        var solo=await CampaignGame.Prepare(root,host,soloId,account,"solo",null,default);
+        var soloPath=Path.Combine(solo.UserDir,"Saved","SaveGames",account);
+        var soloArchive=solo.Backup!;
+        check(solo.Solo && CampaignArchive.Verify(soloArchive,"multi",account,0).Encode().SequenceEqual(Sample(17).Encode()) &&
+            CampaignFiles.Read(soloPath,0).Encode().SequenceEqual(Sample(17).Encode()) && abandoned.Backup!=soloArchive,
+            "retry stages a new private solo image and preserves prior multiplayer backups");
+        File.WriteAllText(Path.Combine(host,"campaign-status.txt"),soloId+" isolated 0\n");
+        check(!solo.Isolated,"private solo requires the game-created marker for this account");
+        File.WriteAllText(Path.Combine(soloPath,"EnhancedInputUserSettings.sav"),"test");
+        solo.Begin(1,null);
+        File.WriteAllText(Path.Combine(host,"campaign-status.txt"),soloId+" loaded 1\n");
+        check(!solo.Loaded(2) && solo.Loaded(1),"only the confirmed private solo load becomes current");
+        Reject(()=>solo.Begin(2,null),"private solo cannot receive a second shared load");
+        CampaignFiles.Install(soloPath,Sample(18));
+        var again=await CampaignGame.Prepare(root,host,Guid.NewGuid().ToString("N"),account,"solo",null,default);
+        var back=await CampaignGame.Prepare(root,host,Guid.NewGuid().ToString("N"),account,"host",null,default);
+        check(again.Backup==null && back.Backup!=null &&
+            CampaignArchive.Verify(back.Backup,"solo",account,0).Encode().SequenceEqual(Sample(18).Encode()) &&
+            (await back.Capture(default)).Encode().SequenceEqual(Sample(18).Encode()) &&
+            CampaignFiles.Read(source,0).Encode().SequenceEqual(checkpoint.Encode()) &&
+            CampaignArchive.Verify(soloArchive,"multi",account,0).Encode().SequenceEqual(Sample(17).Encode()),
+            "return to multiplayer archives private solo progress without overwriting Steam or earlier backups");
+        Reject(()=>CampaignArchive.Verify(soloArchive,"multi","76561000000000002",0),"backup receipt rejects another profile");
+        var interruptedArchive=abandoned.Backup!;
+        CampaignFiles.Publish(interruptedArchive,CampaignFiles.Index,Sample(30).Index);
+        Reject(()=>CampaignArchive.Verify(interruptedArchive,"multi",account,0),"archive verification rejects a swapped save index");
+        var interrupted=Directory.CreateDirectory(Path.Combine(folder,"partial-transfer")).FullName;
+        Directory.CreateDirectory(Path.Combine(interrupted,CampaignFiles.Index));
+        try { CampaignFiles.Install(interrupted,Sample(31)); throw new Exception("Unexpected partial installation"); }
+        catch (Exception err) when (err is IOException or UnauthorizedAccessException)
+        {
+            check(File.Exists(Path.Combine(interrupted,Checkpoint.FileName(0))) &&
+                CampaignFiles.Read(source,0).Encode().SequenceEqual(checkpoint.Encode()),
+                "interrupted index write leaves only a disposable partial profile, never the original slot");
+        }
         var guestBridge = Directory.CreateDirectory(Path.Combine(folder, "guest-bridge")).FullName;
         var guestId = Guid.NewGuid().ToString("N");
         var fresh = await CampaignGame.Prepare(root, guestBridge, guestId, account, "join", null, default);
@@ -228,6 +282,44 @@ internal static class CampaignTests
         BinaryPrimitives.WriteInt32LittleEndian(bad.AsSpan(8), int.MaxValue);
         await RejectBlock(b, "oversized block refused before allocation");
         var timed = new CampaignLink(new Game(false, guest));
+        // Break a transfer after one complete block and a partial second
+        // one. Reconnect from zero with a different image in the same slot.
+        var retryPath=Directory.CreateDirectory(Path.Combine(folder,"retry")).FullName;
+        CampaignFiles.Install(retryPath,original);
+        var receiving=new Game(false,retryPath);
+        var interruptedLink=new CampaignLink(receiving);
+        static MemoryStream Block(byte[] bytes,int offset,bool truncated=false)
+        {
+            int length=Math.Min(CampaignLink.Chunk,bytes.Length-offset);
+            byte[] packet=new byte[14+length-(truncated ? 1 : 0)];
+            BinaryPrimitives.WriteInt32LittleEndian(packet,1);
+            BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(8),bytes.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(12),(ushort)length);
+            bytes.AsSpan(offset,packet.Length-14).CopyTo(packet.AsSpan(14));
+            return new MemoryStream(packet);
+        }
+        await interruptedLink.Read(Block(checkpoint.Encode(),0),ct);
+        interruptedLink.Advance(1,ct);
+        try
+        {
+            await interruptedLink.Read(Block(checkpoint.Encode(),CampaignLink.Chunk,true),ct);
+            throw new Exception("Truncated transfer accepted");
+        }
+        catch (EndOfStreamException)
+        {
+            check(!interruptedLink.Ready && receiving.Begun==0 &&
+                CampaignFiles.Read(retryPath,0).Encode().SequenceEqual(original.Encode()),
+                "lost second block cannot replace the prior guest pair or arm controls");
+        }
+        var retry=new CampaignLink(receiving);
+        var replacement=Sample(42).Encode();
+        for(int offset=0;offset<replacement.Length;offset+=CampaignLink.Chunk)
+        {
+            await retry.Read(Block(replacement,offset),ct);
+            retry.Advance(2,ct);
+        }
+        check(receiving.Begun==1 && !retry.Ready && CampaignFiles.Read(retryPath,0).Encode().SequenceEqual(replacement),
+            "fresh session installs only the retried image once and still waits for both confirmations");
         Array.Clear(bad, 8, 6);
         await timed.Read(new MemoryStream(bad), ct);
         timed.Advance(10, ct);

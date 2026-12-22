@@ -9,6 +9,7 @@ param(
     [switch]$Compact,
     [switch]$FirstTrial,
     [switch]$StopAtChoice,
+    [switch]$SoloLoad,
     [string]$PrivateCampaign,
     [ValidatePattern('\A[0-9]{1,4}(/[0-9]{1,4})?\z')][string]$Latency='0',
     [ValidateRange(0,1000)][int]$Jitter=0,
@@ -79,6 +80,7 @@ if ($Action -eq 'Restore') {Restore-TestScripts; return}
 if ($PrivateCampaign -and $MenuTestSeconds) {throw 'Choose a menu test or a private campaign.'}
 if ($FirstTrial -and (!$PrivateCampaign -or $Action -ne 'Run')) {throw 'FirstTrial requires a private campaign run.'}
 if ($StopAtChoice -and !$FirstTrial) {throw 'StopAtChoice needs FirstTrial.'}
+if ($SoloLoad -and (!$privateTree -or !$PrivateCampaign -or $FirstTrial -or $Action -ne 'Run')) {throw 'Solo requires a separate private load.'}
 if (!$PrivateCampaign -and ($Latency -ne '0' -or $Jitter -or $Seed -ne 33)) {throw 'Network simulation requires a private campaign.'}
 $times=$Latency.Split('/')
 $down=[int]$times[0]
@@ -151,8 +153,9 @@ if ($PrivateCampaign -and $Action -eq 'Run') {
     $session="$base\DualRuns\session-$([guid]::NewGuid().ToString('N'))"
     [IO.Directory]::CreateDirectory($session) | Out-Null
     Assert-TestDirectory $session
+    $mode=if ($SoloLoad) {'--dual-solo'} else {'--dual-live'}
     $driver=Start-Process -FilePath (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source -WindowStyle Hidden -PassThru `
-        -ArgumentList ('"'+$dll+'" --dual-live "'+$session+'" "'+$previous+'" --latency '+$Latency+' --jitter '+$Jitter+' --seed '+$Seed) `
+        -ArgumentList ('"'+$dll+'" '+$mode+' "'+$session+'" "'+$previous+'" --latency '+$Latency+' --jitter '+$Jitter+' --seed '+$Seed) `
         -RedirectStandardOutput "$base\DualRuns\$([IO.Path]::GetFileName($session)).log" `
         -RedirectStandardError "$base\DualRuns\$([IO.Path]::GetFileName($session)).err"
     for($attempt=0;$attempt -lt 120 -and !$driver.HasExited -and !(Test-Path "$session\prepared");$attempt++) { Start-Sleep -Milliseconds 100 }
@@ -391,6 +394,11 @@ try {
             }
         }
         if ($driver.HasExited -and $driver.ExitCode -ne 0) {throw "Dual session ended. See $session.err"}
+        if ($SoloLoad) {
+            $done=Get-Content -LiteralPath "$session.log" -Tail 1
+            if (!$driver.HasExited -or $done -cne 'PASS Isolated solo load, verified backup and new host continuation.') {throw 'Private solo test incomplete.'}
+            $done
+        }
         if ($StopAtChoice -and !$matched) {throw 'Incomplete trial.'}
     }
 } finally {

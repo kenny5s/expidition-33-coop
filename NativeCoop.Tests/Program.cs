@@ -4,9 +4,9 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
-if (args is ["--dual-live",var rootDirectory,var privateSource,.. var profile])
+if (args is ["--dual-live" or "--dual-solo",var rootDirectory,var privateSource,.. var profile])
 {
-    try { await DualLive.Run(rootDirectory,privateSource,NetworkSimulation.Parse(profile)); }
+    try { await DualLive.Run(rootDirectory,privateSource,NetworkSimulation.Parse(profile),args[0]=="--dual-solo"); }
     catch (OperationCanceledException) when (File.Exists(Path.Combine(rootDirectory,"stop"))) { }
     catch (Exception ex)
     {

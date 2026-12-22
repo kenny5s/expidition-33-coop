@@ -59,7 +59,7 @@ internal static class DualLive
             ? Ticket : throw new InvalidDataException("Local invitations only.");
     }
 
-    public static async Task Run(string root,string prior,NetworkSimulation? simulation)
+    public static async Task Run(string root,string prior,NetworkSimulation? simulation,bool solo=false)
     {
         root=CampaignFiles.Ordinary(root);
         prior=CampaignFiles.Ordinary(prior);
@@ -82,10 +82,37 @@ internal static class DualLive
         string gf=Directory.CreateDirectory(file("join-mail")).FullName;
         var hm=new MenuMailbox(hf);
         var gm=new MenuMailbox(gf);
-        var hc=await CampaignGame.Prepare(root,hf,hm.Id,null,"host",source,token);
+        string account=Path.GetFileName(profile);
+        if (solo)
+        {
+            // Seed a disposable last-host reference. Never point a test at
+            // real continuation metadata or run a game in the source folder.
+            var seed=Guid.NewGuid().ToString("N");
+            await CampaignGame.Prepare(root,hf,seed,null,"host",source,token);
+            CampaignFiles.Publish(root,"last-"+account+".txt",System.Text.Encoding.ASCII.GetBytes(seed+" 0"));
+        }
+        var hc=await CampaignGame.Prepare(root,hf,hm.Id,null,solo?"solo":"host",solo?null:source,token);
         var gc=await CampaignGame.Prepare(root,gf,gm.Id,null,"join",null,token);
         CampaignFiles.Publish(root,"prepared",System.Text.Encoding.ASCII.GetBytes($"{hm.Id} {gm.Id}"));
         while (!File.Exists(file("play"))) await Pause();
+        if (solo)
+        {
+            if (hc.Backup==null || !CampaignArchive.Verify(hc.Backup,"multi",account,0).Encode()
+                .SequenceEqual(CampaignFiles.Read(profile,0).Encode()))
+                throw new InvalidDataException("Unexpected private solo backup");
+            while (true)
+            {
+                hm.PublishSolo(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                if (!hc.Started && hc.Isolated) hc.Begin(1,null);
+                if (hc.Started && hc.Loaded(1)) break;
+                await Pause();
+            }
+            if (!CampaignArchive.Verify(hc.Backup,"multi",account,0).Encode().SequenceEqual(CampaignFiles.Read(profile,0).Encode()) ||
+                File.ReadAllText(file("last-"+account+".txt"))!=hm.Id+" 0")
+                throw new InvalidDataException("Private solo continuation mismatch");
+            Console.WriteLine("PASS Isolated solo load, verified backup and new host continuation.");
+            return;
+        }
         var monitor=new DualMonitor(text => Console.WriteLine($"{DateTime.UtcNow:HH:mm:ss.fff} {text}"));
         var hd=new Devices(hf,monitor);
         var gd=new Devices(gf,monitor);

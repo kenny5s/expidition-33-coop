@@ -51,6 +51,9 @@ internal sealed class MenuMailbox(string folder)
         _ => Roster.Allowed(page,action)
     };
 
+    internal void PublishSolo(long now) =>
+        CampaignFiles.Publish(folder,"lobby.txt",Encoding.ASCII.GetBytes($"{now} {Id} 0 campaignsolo host Loading private campaign\n"));
+
     internal void Publish(long now, Lobby lobby)
     {
         string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.BridgeSettings}{lobby.RosterSettings}{lobby.Note}\n";

@@ -11,6 +11,7 @@ if (args.Contains("--help"))
         NativeCoop singleplayer <EXPEDITION_N.sav> [Play folder]   Back up one normal Steam slot, then play locally
         NativeCoop campaign host [EXPEDITION_N.sav]    Import a private copy or continue the last campaign
         NativeCoop campaign join                      Use an empty guest profile
+        NativeCoop campaign solo                      Continue your private host campaign alone
         NativeCoop host <game folder> [private IPv4] [port] [--pads 1+1|2+1|1+2]
         NativeCoop join <game folder> [--pads 1+1|2+1|1+2]
         NativeCoop check <game folder> host|join
@@ -52,7 +53,7 @@ try
         await Launcher.Run(args.Length == 3 ? args[2] : null, ct, "singleplayer", args[1]);
         return 0;
     }
-    if (args is ["campaign", "host" or "join"] or ["campaign", "host", _])
+    if (args is ["campaign", "host" or "join" or "solo"] or ["campaign", "host", _])
     {
         await Launcher.Run(null, ct, args[1], args.Length == 3 ? args[2] : null, simulation);
         return 0;

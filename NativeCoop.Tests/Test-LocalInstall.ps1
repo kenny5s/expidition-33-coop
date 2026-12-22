@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Game,
-    [ValidateSet('Prepare','Check','Menu','Trial')][string]$Action='Check',
+    [ValidateSet('Prepare','Check','Menu','Trial','Solo')][string]$Action='Check',
     [string]$PrivateCampaign,
     [string]$Latency='0',
     [int]$Jitter=0,
@@ -89,12 +89,13 @@ if ($meta.kind -cne 'NativeCoop-Dual-1' -or $meta.game -ne $Game -or $meta.view 
 if (Test-Path -LiteralPath $link) {throw 'Unexpected content path. Inspect the previous test before running.'}
 "Verified $($files.Count) private runtime files. Installed mods present."
 if ($Action -in 'Prepare','Check') {return}
-if (($Action -eq 'Trial') -ne [bool]$PrivateCampaign) {throw 'Only Trial accepts and requires a private checkpoint.'}
+if (($Action -in 'Trial','Solo') -ne [bool]$PrivateCampaign) {throw 'Trial and Solo require a private checkpoint.'}
 $options=@{View=$view; Action='Run'; SecondLaunch='Game'; Multiprocess=$true; Compact=$true}
 if ($PrivateCampaign) {
     $options.PrivateCampaign=$PrivateCampaign
-    $options.FirstTrial=$true
-    $options.StopAtChoice=$true
+    $options.FirstTrial=$Action -eq 'Trial'
+    $options.StopAtChoice=$Action -eq 'Trial'
+    $options.SoloLoad=$Action -eq 'Solo'
     $options.Latency=$Latency
     $options.Jitter=$Jitter
     $options.Seed=$Seed

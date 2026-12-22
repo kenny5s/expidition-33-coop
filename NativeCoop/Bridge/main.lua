@@ -174,7 +174,13 @@ local function capture()
     if not loading and name(controller:GetClass())=="BP_jRPG_Controller_World_C" then
         pcall(Trace.world,controller)
     end
-    if not armed then return nil, "standby " .. label end
+    if not armed then
+        if Campaign.solo() and not loading and name(controller:GetClass())=="BP_jRPG_Controller_World_C" and
+            valid(controller.Pawn) and controller:IsInBattle()==false then
+            Campaign.observe({mode="W"})
+        end
+        return nil, "standby " .. label
+    end
     if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) and not Tx.holding() and not Tx.turnHeld()
         and not Tx.gradeHeld() and not Tx.forcedHeld() then
         return {mode="M", map=map, reason="pause"}
@@ -244,7 +250,7 @@ local function update()
     end
     local frame, message = capture()
     if armed and Battle.failed() then frame={mode="M",map=mapKey(),reason="conflict"} end
-    Campaign.observe(frame)
+    if not Campaign.solo() then Campaign.observe(frame) end
     if Campaign.active() and not Campaign.ready() then
         Battle.release()
         lastApplied=tick

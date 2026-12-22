@@ -21,6 +21,8 @@ internal sealed class CampaignGame : ICampaignGame
     public string UserDir { get; }
     public string Page => Host ? "campaignhost" : "campaignjoin";
     public bool Started => started;
+    public bool Solo { get; private init; }
+    internal string? Backup { get; private init; }
 
     // Keep legacy clients and save sessions separate even with identical script builds.
     public static byte[] BuildId(byte[] build) => SHA256.HashData((byte[])[.. "campaign-3"u8, .. build]);
@@ -44,6 +46,9 @@ internal sealed class CampaignGame : ICampaignGame
     internal static async Task<CampaignGame> Prepare(string root, string folder, string id, string? account,
         string role, string? source, CancellationToken ct)
     {
+        bool solo=role=="solo";
+        if (solo && source!=null) throw new InvalidDataException("Private solo continues a confirmed host campaign only.");
+        if (solo) role="host";
         if (role is not ("host" or "join") || account != null && !Account(account) ||
             !Guid.TryParseExact(id, "N", out _) || (role == "join" && source != null))
             throw new InvalidDataException("Invalid campaign setup.");
@@ -70,8 +75,11 @@ internal sealed class CampaignGame : ICampaignGame
         account ??= "";
         int slot = -1;
         Checkpoint? snapshot = null;
+        string? backup=null;
+        string mode=solo ? "solo" : "multi";
         if (role == "host")
         {
+            string priorMode="solo";
             if (source == null)
             {
                 string last = Path.Combine(root, "last-" + account + ".txt");
@@ -79,20 +87,32 @@ internal sealed class CampaignGame : ICampaignGame
                 var parts = File.ReadAllText(CampaignFiles.Ordinary(last)).Split(' ');
                 if (parts.Length != 2 || !Guid.TryParseExact(parts[0], "N", out var previous) || !int.TryParse(parts[1], out slot))
                     throw new InvalidDataException("Bad campaign reference.");
-                source = Path.Combine(root, "host-" + previous.ToString("N"), "Saved", "SaveGames", account, Checkpoint.FileName(slot));
+                string prior=CampaignFiles.Ordinary(Path.Combine(root,"host-"+previous.ToString("N")));
+                priorMode=CampaignArchive.ModeOf(prior,account,slot);
+                source = Path.Combine(prior, "Saved", "SaveGames", account, Checkpoint.FileName(slot));
             }
             var file = CampaignFiles.Ordinary(source);
             slot = Enumerable.Range(0, Checkpoint.MaxSlot+1).FirstOrDefault(
                 i => string.Equals(Path.GetFileName(file), Checkpoint.FileName(i), StringComparison.OrdinalIgnoreCase), -1);
             if (slot < 0 || Path.GetFileName(Path.GetDirectoryName(file)) != account)
                 throw new InvalidDataException("Select an EXPEDITION_N.sav from the active Steam account.");
+            var run=Directory.GetParent(Path.GetDirectoryName(file)!)?.Parent?.Parent;
+            if (run?.Parent?.Name=="Campaigns" && run.Name.StartsWith("host-",StringComparison.Ordinal))
+                priorMode=CampaignArchive.ModeOf(run.FullName,account,slot);
             snapshot = await CampaignFiles.Stable(Path.GetDirectoryName(file)!, slot, ct);
+            if (mode!=priorMode) backup=CampaignArchive.Preserve(root,priorMode,account,snapshot);
         }
-        var game = new CampaignGame(root, folder, id, account, role, slot, verifyProfile);
+        ct.ThrowIfCancellationRequested();
+        var game = new CampaignGame(root, folder, id, account, role, slot, verifyProfile || solo)
+            {Solo=solo,Backup=backup};
         if (Directory.Exists(game.UserDir)) throw new InvalidDataException("Campaign directory already exists.");
         Directory.CreateDirectory(game.profile);
         CampaignFiles.Ordinary(game.profile);
-        if (snapshot != null) CampaignFiles.Install(game.profile, snapshot);
+        if (snapshot != null)
+        {
+            CampaignFiles.Install(game.profile, snapshot);
+            CampaignFiles.Publish(game.UserDir,CampaignArchive.Marker,Encoding.ASCII.GetBytes($"{mode} {account} {slot}"));
+        }
         CampaignFiles.Publish(game.saved, $"NativeCoop-{id}.marker", Encoding.ASCII.GetBytes(id));
         game.Order("probe", 0, 0);
         Console.WriteLine($"Private {role} saves in {game.UserDir}. Keep this folder private.");
@@ -187,7 +207,7 @@ internal sealed class CampaignGame : ICampaignGame
 
     public void Begin(int n, Checkpoint? received)
     {
-        if (n != epoch + 1 || Host != (received == null) || epoch == 0 && !Isolated)
+        if (n != epoch + 1 || Host != (received == null) || epoch == 0 && !Isolated || Solo && n!=1)
             throw new InvalidDataException("Campaign isolation or load order check failed.");
         pending = received;
         started = true;
@@ -199,6 +219,7 @@ internal sealed class CampaignGame : ICampaignGame
 
     public bool Loaded(int n)
     {
+        if (n!=epoch || n<=0) return false;
         if (Environment.TickCount64 < poll) return false;
         poll = Environment.TickCount64 + 50;
         string status = ReadStatus();

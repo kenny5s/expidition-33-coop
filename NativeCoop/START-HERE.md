@@ -37,6 +37,10 @@ The command line is `.\NativeCoop.exe singleplayer "path\to\EXPEDITION_0.sav"` w
 
 ## Host-owned campaign
 
+**To continue a hosted campaign alone**, close the game and choose **4** in `Campaign.cmd` or run `.\NativeCoop.exe campaign solo`. The launcher loads a private copy of your last confirmed host slot. No guest or network is required. On the next launch, **1** hosts that progress again and **4** continues it alone. Use **Singleplayer.cmd** for normal Steam progress.
+
+On first import and each switch between private solo and hosting, the launcher backs up the source slot and index under `Campaigns\Backups`, verifies both and starts in a fresh directory. A failed load keeps the previous continuation. Keep the package, campaign folders and backups private. No private progress is copied back to Steam.
+
 This mode is experimental. Only play with someone you trust. Both PCs need [the prerequisites](#before-you-start). Finish Steam updates, close the game, unmount older views and extract the same build into a fresh folder outside Steam and cloud-synced folders. Keep all the files together. Start Steam and Tailscale.
 
 If Steam does not report the active account, the launcher waits for the game to write its input settings in exactly one Steam profile in the new private folder. On the host, that profile must match the selected save. A missing or ambiguous profile blocks the connection and save sharing. If **Continue** cannot identify a single campaign, choose **2** and select the intended slot explicitly.

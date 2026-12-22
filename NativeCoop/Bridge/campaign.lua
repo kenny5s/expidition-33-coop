@@ -2,6 +2,7 @@
 -- campaign requests. No strings or paths from the network are executed.
 local Campaign={}
 local id,role,folder,epoch,slot,phase
+local solo=false
 local hooked,internal,travelling,worldSeen=false,false,false,false
 local stable,previous,checked=0,"",nil
 local function valid(o) return o and o:IsValid() end
@@ -31,7 +32,7 @@ local function private(key)
 end
 
 local function onRequest(context,request)
-    if internal or not id or phase~="loaded" then return end
+    if internal or not id or solo or phase~="loaded" then return end
     local ok,match=pcall(function()
         local data=request:get()
         local value=str(data.SlotName_8_25B121D2426F67EB5FBFD692AE35F65A)
@@ -68,13 +69,16 @@ function Campaign.poll(current,gi)
         end
         checked=current.id
     end
+    local localPlay=current.page=="campaignsolo" and current.role=="host"
     if current.id~=id then
-        if current.page~="campaignhost" and current.page~="campaignjoin" then return end
+        if current.page~="campaignhost" and current.page~="campaignjoin" and not localPlay then return end
         id,role,folder=current.id,current.role,current.folder
+        solo=localPlay
         epoch,slot,phase,previous=0,nil,"init",""
         stable,worldSeen=0,false
     end
-    if current.role~=role or (current.page~="campaignhost" and current.page~="campaignjoin") then id=nil return end
+    if current.role~=role or solo~=localPlay or
+        (not localPlay and current.page~="campaignhost" and current.page~="campaignjoin") then id=nil return end
     if travelling or not valid(gi) or phase=="failed" then return end
     local line=read(folder.."campaign.txt")
     local key,owner,action,n,s=line:match("^(%x+) (%l+) (%l+) (%d+) (%d)\n$")
@@ -84,13 +88,14 @@ function Campaign.poll(current,gi)
     if not valid(sm) then return end
     if phase=="init" then
         if not private(id) then status("failed") return end
-        if not hooked then
+        if not hooked and not solo then
             local path=sm:GetClass():GetFullName():match("^%S+ (.+)")
             RegisterHook(path..":RequestLoadGame",onRequest)
             hooked=true
         end
         status("isolated")
     end
+    if solo and (action~="load" or n~=1 or epoch~=0) then return end
     if slot and s~=slot then return end
     if action=="prepare" and role=="join" and n==epoch+1 and (phase=="isolated" or phase=="loaded") then
         if sm:IsSaveOrLoadInProgress() then return end
@@ -134,7 +139,8 @@ function Campaign.observe(frame)
     if phase then status(phase) end
 end
 
-function Campaign.active() return id~=nil end
+function Campaign.solo() return id~=nil and solo end
+function Campaign.active() return id~=nil and not solo end
 function Campaign.ready() return id==nil or phase=="loaded" end
 function Campaign.failed() if id then status("failed") end end
 return Campaign

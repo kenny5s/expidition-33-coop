@@ -28,7 +28,7 @@ function StaticFindObject(name)
     assert(name=="/Game/Gameplay/Save/BP_FL_SaveGameHelpers.Default__BP_FL_SaveGameHelpers_C")
     return {IsValid=valid,ForceLoadLastSave=function(_,world)
         assert(world=="localworld" and refreshed)
-        request(sm:GetSaveNameForSelectedSlot())
+        if hook then request(sm:GetSaveNameForSelectedSlot()) end
         calls=calls+1
     end}
 end
@@ -107,4 +107,27 @@ function testCampaign(allowed)
         assert(calls==2)
         expect("loaded 2")
     end
+end
+
+function testPrivateSolo(mismatch)
+    current.page="campaignsolo"
+    files["private/NativeCoop-"..id..".marker"]=id
+    order("probe",0)
+    expect("isolated 0")
+    assert(campaign.solo() and not campaign.active() and not hook)
+    if mismatch then
+        function sm:GetSaveNameForSelectedSlot() return "EXPEDITION_4" end
+    end
+    order("load",1)
+    if mismatch then
+        expect("failed 1")
+        assert(calls==0)
+        return
+    end
+    expect("loading 1")
+    enterWorld()
+    expect("loaded 1")
+    order("load",1)
+    order("load",2)
+    assert(calls==1 and not hook and not campaign.active())
 end

@@ -6,16 +6,21 @@ echo.
 echo [1] Host - continue my last private campaign
 echo [2] Host - start from a copy of a Steam save
 echo [3] Join - use a new private guest folder
+echo [4] Solo - play my private host campaign alone
 echo [Q] Quit
 echo.
-choice /C 123Q /N /M "Choose 1, 2, 3 or Q "
-if errorlevel 4 exit /b
+choice /C 1234Q /N /M "Choose 1, 2, 3, 4 or Q "
+if errorlevel 5 exit /b
+if errorlevel 4 goto solo
 if errorlevel 3 goto guest
 if errorlevel 2 goto import
 if errorlevel 1 goto resume
 exit /b
 :guest
 "%~dp0NativeCoop.exe" campaign join
+goto done
+:solo
+"%~dp0NativeCoop.exe" campaign solo
 goto done
 :resume
 "%~dp0NativeCoop.exe" campaign host
