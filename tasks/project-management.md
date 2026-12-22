@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next offline** — [T004](004-defense-windows/README.md) needs a safe gate before the native jump counter. **Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers.
+**Next offline** — [T004](004-defense-windows/README.md) needs a real multi-target jump and counter after both players' windows close. **Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers.
 
 ## Design declarations
 

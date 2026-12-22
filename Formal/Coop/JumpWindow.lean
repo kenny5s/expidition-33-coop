@@ -96,4 +96,65 @@ theorem once (w : Window) (p q : Permission)
     simp [release, allowed, request]
   · simp [release, ha] at h
 
+/- One Defender. Each hero still has a local jump flag and native
+   contact. A party-wide request cannot close the other heroes' windows.
+   The caller has already checked world, attacker and ability equality. -/
+namespace Party
+
+structure Report where
+  heroes : List Nat
+  contacts : List (Nat × Bool)  -- true is an evade, false is an observed hit
+  hostOpening : Nat
+  guestOpening : Nat
+  seat : Nat
+  deriving DecidableEq
+
+def covered (r : Report) (asked : List Nat) : Bool :=
+  decide (2 ≤ r.heroes.length ∧ r.heroes.length ≤ 3 ∧ r.heroes.Nodup ∧
+    (r.contacts.map Prod.fst).Nodup ∧ r.contacts.length = r.heroes.length ∧
+    asked ≠ [] ∧ asked.Pairwise (· < ·)) &&
+    r.heroes.all (fun i => (r.contacts.map Prod.fst).contains i) &&
+    asked.all (fun i => r.heroes.contains i && r.contacts.contains (i,true))
+
+def grant (localReport peer : Report) (asked : List Nat) (hero : Nat)
+    (w : Window) (p : Permission) : Window × List Event :=
+  if localReport == peer && covered localReport asked && asked.contains hero && w.key.hero == hero
+  then release w p else (w, [])
+
+theorem pending_contact (r q : Report) (asked : List Nat) (hero target : Nat) (w : Window)
+    (p : Permission) (required : target ∈ r.heroes)
+    (silent : target ∉ r.contacts.map Prod.fst) :
+    grant r q asked hero w p = (w, []) := by
+  have incomplete : covered r asked = false := by
+    cases valid : covered r asked with
+    | false => rfl
+    | true =>
+      simp only [covered, Bool.and_eq_true] at valid
+      exact (silent (by simpa using List.all_eq_true.mp valid.1.2 target required)).elim
+  simp [grant, incomplete]
+
+theorem only_requested_evades (r q : Report) (asked : List Nat) (hero : Nat)
+    (w : Window) (p : Permission) (effect : damage ∈ (grant r q asked hero w p).2) :
+    r = q ∧ hero ∈ asked ∧ (hero,true) ∈ r.contacts ∧ w.key.hero = hero ∧
+      w.live ∧ w.requested ∧ p.verified ∧ p.presented ∧ p.earned := by
+  unfold grant at effect
+  split at effect
+  · rename_i permitted
+    simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at permitted
+    obtain ⟨⟨⟨eq,ok⟩,member⟩,key⟩ := permitted
+    simp only [covered, Bool.and_eq_true] at ok
+    have evades := List.all_eq_true.mp ok.2 hero member
+    simp only [Bool.and_eq_true, List.contains_iff_mem] at evades
+    obtain ⟨_,live,req,_,verified,presented,earned⟩ := damage_authorized w p effect
+    exact ⟨eq, member, evades.2, key,
+           live,req,verified,presented,earned⟩
+  · simp at effect
+
+#guard covered ⟨[2,3],[(2,true),(3,true)],11,12,1⟩ [2,3]
+#guard covered ⟨[2,3],[(3,false),(2,true)],11,12,1⟩ [2]
+#guard !(covered ⟨[2,3],[(2,true)],11,12,1⟩ [2])
+#guard !(covered ⟨[2,3],[(2,true),(2,true)],11,12,1⟩ [2])
+#guard !(covered ⟨[2,3],[(2,true),(3,false)],11,12,1⟩ [3])
+
+end Party
 end Coop.JumpWindow

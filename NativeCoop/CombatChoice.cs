@@ -62,6 +62,35 @@ internal static class CombatChoice
         return true;
     }
 
+    // A group jump counter can interrupt the original attack. Require
+    // one observed contact per declared living target, on both games.
+    // The local bridge also proves a jump window exists for every request.
+    static bool Jump(PadLayout layout,State host,State guest,string key,out string? suffix)
+    {
+        suffix=null;
+        if (host.Battle is not { Cue:'g', Opening.Phase:'a' } h ||
+            guest.Battle is not { Cue:'g', Opening.Phase:'a' } g ||
+            !h.SameOpening(g) || !h.SameCue(g) || h.Seat>layout.Total ||
+            h.Acquired!=h.Targets || h.Single!="-" && !h.Targets.Split(',').Contains(h.Single)) return false;
+        var prefix=$"jump.{host.MapKey}.{h.Encounter}.{host.Round}.{h.Opening.Start}.{g.Opening.Start}.{h.Seat}.";
+        if (!key.StartsWith(prefix,StringComparison.Ordinal)) return false;
+        var declared=h.Targets.Split(',');
+        var results=h.Reactions.Split(',');
+        if (declared.Length is <2 or >3 || results.Length!=declared.Length ||
+            declared.Distinct().Count()!=declared.Length || results.Any(x=>x[0] is not ('h' or 'd')) ||
+            !declared.All(idx=>Index(idx,h.Life.Length,out int n) && n>0 && h.Life[n-1]=='a' &&
+                results.Count(o=>o[1..]==idx)==1)) return false;
+        var requested=key[prefix.Length..];
+        int prior=0;
+        foreach (string actor in requested.Split('-'))
+        {
+            if (!Index(actor,h.Life.Length,out int n) || n<=prior || !results.Contains("d"+actor)) return false;
+            prior=n;
+        }
+        suffix=$"{h.Opening.Start}.{g.Opening.Start}.{requested}";
+        return true;
+    }
+
     static bool Same(State host,State guest) =>
         host.Battle is {Host:true} h && guest.Battle is {Host:false} g &&
         host.LoadNumber>0 && host.Round>0 && host.Context==guest.Context &&
@@ -72,6 +101,7 @@ internal static class CombatChoice
     internal static bool Agree(PadLayout layout,State host,State guest,string key) =>
         Same(host,guest) && (key.StartsWith("grade.",StringComparison.Ordinal)
             ? Grade(layout,host,guest,key,out _)
+            : key.StartsWith("jump.",StringComparison.Ordinal) ? Jump(layout,host,guest,key,out _)
             : host.Battle!.SameCue(guest.Battle!) && (Pick(host,key) || Forced(host,key)));
 
     internal static string? Prepare(bool localHost,PadLayout layout,State local,State remote,Transition proposal)
@@ -81,6 +111,8 @@ internal static class CombatChoice
         var self=local.Battle!;
         var stamp=$"{local.LoadNumber}.{proposal.Serial}.{self.Revision}";
         if (!localHost && self is {Cue:'t',Seat:1} && Pick(host,proposal.Key)) return $"K{stamp} ";
+        if (localHost!=(self.Seat<=layout.Host) && Jump(layout,host,guest,proposal.Key,out var heroes))
+            return $"Y{stamp}.{heroes} ";
         if (localHost!=(self.Seat<=layout.Host) && Grade(layout,host,guest,proposal.Key,out var suffix))
             return $"Q{stamp}.{suffix} ";
         return null;

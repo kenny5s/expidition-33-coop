@@ -65,7 +65,7 @@ function Menu.read(folder)
                     text=text:sub(3)
                 end
                 if text:sub(1,1)=="S" then
-                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWRJKQNB].+)$")
+                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWRJKQNBY].+)$")
                     if not seed or #seed~=8 then return nil end
                     defense.seed=tonumber(seed,16)
                     text=tail
@@ -78,7 +78,7 @@ function Menu.read(folder)
                         defense.command={serial=tonumber(id),tick=tonumber(stamp),op=op}
                         text=rest
                     end
-                    if text:match("^[OCPLETUJKQN]") then
+                    if text:match("^[OCPLETUJKQNY]") then
                         local host=page=="campaignhost" and role=="host"
                         if not host and (page~="campaignjoin" or role~="join") then return nil end
                         if text:match("^[OCL]") then
@@ -101,6 +101,21 @@ function Menu.read(folder)
                             local kind,load,serial,stamp,rest=text:match("^([JK])([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*) (W.+)$")
                             if host or not load or #load>10 or #serial>10 or #stamp>10 then return nil end
                             defense[kind=="J" and "interact" or "pick"]={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp)}
+                            text=rest
+                        elseif text:sub(1,1)=="Y" then
+                            local load,serial,stamp,h,g,heroes,rest=text:match(
+                                "^Y([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([%d%-]+) (W0%.0%.0 R.+)$")
+                            if not load or #load>10 or #serial>10 or #stamp>10 or #h>10 or #g>10 or
+                                #heroes>8 or localSeat or defense.seat==0 then return nil end
+                            local prior,count=0,0
+                            for actor in (heroes.."-"):gmatch("(%d*)%-") do
+                                local n=tonumber(actor)
+                                if not n or tostring(n)~=actor or n<=prior or n>32 then return nil end
+                                prior,count=n,count+1
+                            end
+                            if count<1 or count>3 then return nil end
+                            defense.jump={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp),
+                                h=tonumber(h),g=tonumber(g),heroes=heroes}
                             text=rest
                         elseif text:sub(1,1)=="Q" then
                             local load,serial,stamp,h,g,n,code,track,rest=text:match(

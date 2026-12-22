@@ -8,7 +8,7 @@ internal sealed class JumpWindowTests
     readonly Script vm=new();
     public JumpWindowTests(RoomDecision opening,bool automatic)
     {
-        vm.Globals["Jump"]=vm.DoFile(Path.Combine(AppContext.BaseDirectory,"JumpWindow.lua"));
+        vm.Globals["Jump"]=vm.DoFile(Path.Combine(AppContext.BaseDirectory,"Bridge","jump.lua"));
         vm.Globals["ticket"]=opening.ToString();
         vm.Globals["auto"]=automatic;
         vm.DoString("""
@@ -88,7 +88,7 @@ internal sealed class JumpWindowTests
         {
             var s = new Script();
             s.Globals["trial"]=trial;
-            s.Globals["window"]=s.DoFile(Path.Combine(AppContext.BaseDirectory,"JumpWindow.lua"));
+            s.Globals["window"]=s.DoFile(Path.Combine(AppContext.BaseDirectory,"Bridge","jump.lua"));
             var driver=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"JumpTrial.lua"));
             var trace=s.DoString(driver+"""
 

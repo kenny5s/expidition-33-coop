@@ -49,7 +49,7 @@ $base=Split-Path -Parent $View
 $scripts="$View\$bin\ue4ss\Mods\NativeCoop\Scripts"
 $backup="$base\DualBackup"
 $source="$PSScriptRoot\..\NativeCoop\Bridge"
-$files=@('main.lua','battle.lua','rolls.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua','encounter.lua','inventory.lua','transitions.lua')
+$files=@('main.lua','battle.lua','rolls.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua','encounter.lua','inventory.lua','transitions.lua','jump.lua')
 function Assert-TestDirectory([string]$Path) {
     if ($Path -notmatch '^[A-Za-z]:\\' -or $Path.Contains(']]')) {throw 'Expected a simple local folder'}
     for($d=Get-Item -LiteralPath $Path -Force;$d;$d=$d.Parent) {
@@ -74,7 +74,7 @@ function Restore-TestScripts {
     if ([IO.File]::ReadAllText("$backup\view.txt") -cne $meta.id) {throw 'Wrong backup'}
     foreach ($file in $files) {
         $stem=[IO.Path]::GetFileNameWithoutExtension($file)
-        if ($file -in 'rolls.lua','encounter.lua','inventory.lua','transitions.lua' -and (Test-Path -LiteralPath "$backup\absent-$stem.txt")) {
+        if ($file -in 'rolls.lua','encounter.lua','inventory.lua','transitions.lua','jump.lua' -and (Test-Path -LiteralPath "$backup\absent-$stem.txt")) {
             # Older overlays lack some scripts. Archive only the staged copy.
             if (Test-Path -LiteralPath "$scripts\$file") {
                 $item=Get-Item -LiteralPath "$scripts\$file"
@@ -136,7 +136,7 @@ if ($SecondLaunch -eq 'Game' -and !(Get-Command Start-Process).Parameters.Contai
 if (Test-Path -LiteralPath $backup) {throw 'Restore previous test first'}
 foreach ($file in $files) {
     if (!(Test-Path -LiteralPath "$source\$file" -PathType Leaf)) {throw "Missing source script $file"}
-    if ($file -notin 'rolls.lua','encounter.lua','inventory.lua','transitions.lua' -and !(Test-Path -LiteralPath "$scripts\$file" -PathType Leaf)) {
+    if ($file -notin 'rolls.lua','encounter.lua','inventory.lua','transitions.lua','jump.lua' -and !(Test-Path -LiteralPath "$scripts\$file" -PathType Leaf)) {
         throw "Missing installed script $file"
     }
 }
@@ -165,7 +165,7 @@ if ($FirstTrial -or $InventoryTest) {
     if (!$code.Contains($point)) {throw 'Review changed encounter entry point'}
     $attach='firstTrial(Config,Entry)'
     if ($JumpProbe) {
-        $jump=[IO.File]::ReadAllText("$PSScriptRoot\JumpWindow.lua")
+        $jump=[IO.File]::ReadAllText("$source\jump.lua")
         $probe=[IO.File]::ReadAllText("$PSScriptRoot\JumpTrial.lua")
         $code="local jumpGate=(function()`n$jump`nend)()`n$probe`n$code"
         $attach+=' jumpTrial(Config,Entry,jumpGate,'+$NestedJumpProbe.ToString().ToLowerInvariant()+')'
@@ -368,7 +368,7 @@ r.DynamicGlobalIlluminationMethod=0
 }
 New-Item -ItemType Directory -Path $backup | Out-Null
 foreach ($file in $files) {
-    if ($file -in 'rolls.lua','encounter.lua','inventory.lua','transitions.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
+    if ($file -in 'rolls.lua','encounter.lua','inventory.lua','transitions.lua','jump.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
         $stem=[IO.Path]::GetFileNameWithoutExtension($file)
         [IO.File]::WriteAllText("$backup\absent-$stem.txt",(Get-FileHash -LiteralPath "$source\$file").Hash)
     } else {Copy-TestScript "$scripts\$file" "$backup\$file"}

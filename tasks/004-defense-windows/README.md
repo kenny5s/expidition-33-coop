@@ -18,13 +18,23 @@ On Steam 23765773, the character sets its jump flag and attacker at 58027 and 58
 
 [TestJump.py](../../Formal/TestJump.py) checks the two entry points and the manual call, follows the execution stack through both automatic settings and both flag values, and tests six graph mutations. The extracted traces are checked against [JumpWindow](../../Formal/Coop/JumpWindow.lean) by `Formal/Verify.ps1 -Kismet`. The model permits a single release after the matching beat, all responders and presentation. Native expiry wins over a late request.
 
-[JumpWindow.lua](../../NativeCoop.Tests/JumpWindow.lua) and [JumpWindowTests](../../NativeCoop.Tests/JumpWindowTests.cs) exercise the early callback in a private fixture. Nested automatic and repeated manual jump attempts stay held until the room commits both defenders' results and every viewer finishes. A different skill, actor, load, expired attacker or failed invocation cannot reuse the flag. All 1,113 checks passed over `aa5bbef`. The game package does not load the fixture.
+[Jump adapter](../../NativeCoop/Bridge/jump.lua) and [JumpWindowTests](../../NativeCoop.Tests/JumpWindowTests.cs) exercise the early callback in a private fixture. Nested automatic and repeated manual jump attempts stay held until the room commits both defenders' results and every viewer finishes. A different skill, actor, load, expired attacker or failed invocation cannot reuse the flag. All 1,113 checks passed over `aa5bbef`. The game package does not load the fixture.
 
 ### Native jump callback
 
 On the changes over `10e7876`, the [first-turn probe](../../NativeCoop.Tests/JumpTrial.lua) opened Verso’s jump window at the shared first choice on two isolated Steam games. The guest invoked the real counter function from inside the success sound callback. Both games then attempted a manual counter. Every attempt remained blocked and the game cleared the attacker on expiry without damage. The log checker requires both files and the automatic host save download. The negative control used the guest’s private automatic jump setting. That run took only the manual branch and failed the nested check as intended. The test no longer relies on the setting.
 
 This demonstrates a veto before the parent returns. The nested attempt was explicitly requested by the test. A natural jump during an enemy group attack, timed release and native counter damage need their own evidence.
+
+### Party counter agreement
+
+The private campaign now binds the [jump callback](../../NativeCoop/Bridge/jump.lua) for an admitted One Defender group with matching declared and acquired lists of two or three living heroes. `PerformStandardHitOnCharacter` writes the jumpable flag at 19 and enters damage at 161. The callback checks that flag inside the same invocation. The stats script tests jumpability at 12926, opens the window at 13181, cancels damage with reason 3 and reports DodgeSuccess. [TestJump](../../Formal/TestJump.py) checks these paths and eight negative controls.
+
+An assigned counter request waits for one contact per target. A successful evade still requires that hero's real jump flag. [CombatChoice](../../NativeCoop/CombatChoice.cs) checks both opening revisions and the exact sorted subset of countering heroes. Both games hold at the host decision and spend their own flags at verification. [The Lean party proof](../../Formal/Coop/JumpWindow.lean) shows that a missing contact blocks the entire group. Any modeled counter damage requires a requested, verified, presented and earned evade for that hero.
+
+[JumpGroupTests](../../NativeCoop.Tests/JumpGroupTests.cs) use the actual Lua hooks with simulated actors. The flag exists only inside the callback. A second contact for the first hero cannot substitute for the other hero. Tests cover P1 and P2, replayed approvals, lost pauses, native expiry and travel. The private first-turn probe tests the native veto independently of the two-game release. Individual controllers, changing targets, mixed partial reactions and a naturally occurring jump still need live checks.
+
+On the changes over `3aeff91`, all 1,181 checks, the proof audit, 23,086 differential cases and three network runs passed. Both distribution ZIPs included the tested jump module and passed installation checks. The two-game first-turn probe with 40/80 ms delay and ±15 ms jitter again verified the guest-only nested attempt, expiry on both copies and a byte-identical host save transfer. No player save was used for these tests.
 
 ### Native enemy contacts
 

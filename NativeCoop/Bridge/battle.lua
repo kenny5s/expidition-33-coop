@@ -6,7 +6,7 @@ local history,byActor,known = {},{},{}
 local damage,targetsByAddress,finalTurn,result={},{},0,nil
 local listening,failed=false,false
 local rolls,stream,criticalHooks
-local hold,reaction
+local hold,reaction,jump
 local deaths,revivals=false,false
 local group,slow,solo,roster
 local assignments={"Character1Assignment","Character2Assignment","Character3Assignment"}
@@ -142,6 +142,7 @@ local function releaseCue()
     -- Once a viewer accepted an order, losing the original camera before
     -- its native callback cannot count as a completed defense.
     if solo and solo.play and solo.play.grant then failed=true end
+    if jump then jump.clear(group) end
     endReaction(true)
     resume(slow)
     restoreAssignments()
@@ -757,6 +758,23 @@ function Battle.controls(frame,settings,controller,tick,instance)
     c.cue=":g"..settings.seat..":"..(#group.hits==0 and "-" or table.concat(group.hits,","))
     c.header=c.header..c.cue
     timing(group,actor,settings.delay,tick,frame,settings)
+    if settings.campaign and group.windup and group.windup.phase=="a" then
+        local g=group
+        local function abort(err)
+            failed=true
+            endReaction(true)
+            print("[NativeCoop] jump gate stopped "..tostring(err).."\n")
+        end
+        local ok,waiting=pcall(function()
+            jump=jump or require("jump")
+            local world=frame.world
+            return jump.poll(g,frame,settings,tick,require("transitions"),
+                function() assert(g==group and not failed) guardContact(g,world) end,
+                function() endReaction(false) end,abort)
+        end)
+        if not ok then abort(waiting) return false end
+        if waiting then Battle.hint="Confirming Party jump counter" end
+    end
 end
 
 -- Passive effects can run even when a death and a revive both fit between

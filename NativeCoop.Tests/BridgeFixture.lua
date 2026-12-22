@@ -65,6 +65,7 @@ function require(k)
     if k=="transitions" then return transitions end
     if k=="rolls" then return rolls end
     if k=="combat_trace" then return combat_trace end
+    if k=="jump" then return jump end
     if k=="battle" then return battle end
     if k=="campaign" then return campaign end
     if k=="menu" then return menu end

@@ -301,7 +301,7 @@ internal sealed class Bridge(string directory)
             Path.Combine(dir, "Scripts", "campaign.lua"), Path.Combine(dir, "Scripts", "battle.lua"),
             Path.Combine(dir, "Scripts", "rolls.lua"), Path.Combine(dir, "Scripts", "combat_trace.lua"),
             Path.Combine(dir, "Scripts", "encounter.lua"), Path.Combine(dir, "Scripts", "inventory.lua"),
-            Path.Combine(dir, "Scripts", "transitions.lua"),
+            Path.Combine(dir, "Scripts", "transitions.lua"), Path.Combine(dir, "Scripts", "jump.lua"),
             Path.Combine(bin, "ue4ss", "UE4SS.dll") };
         foreach (var stem in new[] { "expedition33_coop_P", "expedition33_coop_rebinduibuttons_P" })
         {

@@ -11,7 +11,7 @@ internal static class BattleTests
         var vm = new Script();
         var dir = AppContext.BaseDirectory;
         vm.Globals["role"] = host ? "host" : "join";
-        foreach (var file in new[] { "sync", "battle", "menu", "campaign", "combat_trace", "rolls", "transitions" })
+        foreach (var file in new[] { "sync", "battle", "menu", "campaign", "combat_trace", "rolls", "transitions", "jump" })
             vm.Globals[file] = vm.DoString(File.ReadAllText(Path.Combine(dir, "Bridge", file + ".lua")));
         vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
         vm.DoString("""

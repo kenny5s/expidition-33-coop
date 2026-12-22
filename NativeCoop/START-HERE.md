@@ -99,6 +99,8 @@ This is an experimental timing aid. Some skills have no controllable sequence at
 
 When **GROUP ATTACK / P2 defends all** appears, only P2 should dodge, parry, jump or trigger a jump counter. Wait for your normal cue to counter. After opening synchronization, the other PC can briefly slow the enemy sequence to allow P2's controller report to arrive. Controllers on the same PC share one animation clock. Single-target attacks still use your regular assignments.
 
+**Confirming Party jump counter** applies to private campaigns with One Defender. When both games identify the same two or three targets, the counter waits for a hit or evade from each and for the host to confirm which heroes can counter. Press jump and counter normally. A missing result or an expired window cannot earn a counter. This path is experimental. Individual defense and attacks with changing target lists can still have the original timing issue.
+
 The warning uses the in-game latency display and needs a compatible HUD. It appears when the game declares an area counter or identifies multiple living hero targets. Attacks that reveal targets one at a time can be missed. If the display reports individual defense, follow the normal assignments. Avoid opening the original mod's assignment settings during a group attack.
 
 - **Syncing host combat** means the guest has a different target. Wait for the two screens to agree before pressing another button.

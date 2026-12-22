@@ -4,6 +4,23 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
+if (args is ["--party-jump"])
+{
+    try
+    {
+        JumpGroupTests.Run((ok,name)=>{
+            if (!ok) throw new InvalidOperationException(name);
+            Console.WriteLine("PASS "+name);
+        });
+    }
+    catch (ScriptRuntimeException e)
+    {
+        Console.Error.WriteLine(e.DecoratedMessage);
+        Environment.ExitCode=1;
+    }
+    return;
+}
+
 if (args is ["--dual-live" or "--dual-solo",var rootDirectory,var privateSource,.. var profile])
 {
     try { await DualLive.Run(rootDirectory,privateSource,NetworkSimulation.Parse(profile),args[0]=="--dual-solo"); }
@@ -780,6 +797,7 @@ ShadowTests.Run(Check, Bad);
 EncounterTests.Run(Check, Bad);
 TransitionTests.Run(Check, Bad);
 await BattleTests.Run(Check, Bad);
+JumpGroupTests.Run(Check);
 Check(TraceTests.Capture().Contains("D.BP_LU_Feint"), "read-only combat trace, nested hits, late hooks and loss detection");
 await CampaignTests.Run(Check);
 await NetworkSimulationTests.Run(Check, Bad);

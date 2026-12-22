@@ -182,6 +182,10 @@ end
 
 function Tx.pending() return run and run.queue[1]~=nil end
 
+function Tx.accepts(serial)
+    return run and not run.failed and not Tx.pending() and serial==run.serial+1
+end
+
 function Tx.request(kind,detail,apply,finish)
     local r=assert(run)
     if r.failed then return end

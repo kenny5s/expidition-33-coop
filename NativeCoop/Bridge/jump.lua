@@ -1,0 +1,226 @@
+-- Reviewed jump-counter prefix for build 23765773. The actor, skill
+-- and flags are always resolved by the local adapter.
+local Jump={}
+local function valid(o) return o and o:IsValid() end
+local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetAddress() end
+local function enabled(v) return v==true or v==1 end
+local function blocked(v) return v==false or v==0 end
+
+function Jump.bind(opening,hero,attacker,skill,current,identity)
+    assert(opening and valid(hero) and valid(attacker) and valid(skill))
+    identity=identity or function() return attacker.CurrentBattleSkill end
+    local world=hero:GetWorld()
+    local window={}
+    local captured,requested,confirmed,spent,expired=false,false,false,false,false
+    local function live()
+        return not expired and not spent and current(opening) and valid(hero) and valid(attacker)
+            and same(hero:GetWorld(),world) and same(attacker:GetWorld(),world)
+            and same(identity(),skill) and same(hero.JumpAttacker,attacker)
+    end
+    -- 58057. The caller supplies the local row handle and context. A
+    -- counter sound or a callback for another hero must never disarm it.
+    function window.sound(handle,who)
+        if not same(who,hero) or spent or expired then return end
+        local own=hero.SD_JumpSuccess
+        if not own or not handle or not same(own.DataTable,handle.DataTable)
+            or own.RowName:ToString()~=handle.RowName:ToString() then return end
+        if not live() or not enabled(hero.CanDoJumpCounterAttack) then return end
+        hero.CanDoJumpCounterAttack=false
+        assert(blocked(hero.CanDoJumpCounterAttack),"jump veto rejected")
+        if captured then expired=true error("second jump in one beat") end
+        captured=true
+        return true
+    end
+    -- Nested automatic or later manual attempt after the native flag test.
+    -- A refused attempt has no native effects. Collapse repeated input.
+    function window.attempt(who)
+        if same(who,hero) and captured and live() and blocked(hero.CanDoJumpCounterAttack) then
+            requested=true
+            return true
+        end
+    end
+    function window.opened(who,source)
+        if not same(who,hero) then return end
+        if confirmed or not captured or not live() or not same(source,attacker)
+            or not blocked(hero.CanDoJumpCounterAttack) then
+            expired=true
+            error("native jump window missed")
+        end
+        confirmed=true
+    end
+    function window.accept(ticket)
+        assert(ticket==opening and confirmed and live() and blocked(hero.CanDoJumpCounterAttack))
+        requested=true
+    end
+    function window.cancel() expired=true end
+    function window.ready()
+        if captured and not live() then expired=true end
+        return confirmed and requested and live() and blocked(hero.CanDoJumpCounterAttack)
+    end
+    -- Call only for a verified room release, never directly from a sound
+    -- or network callback. The engine alone plays and spends the counter.
+    function window.release(ticket)
+        if ticket~=opening or not window.ready() then return false end
+        spent=true
+        hero.CanDoJumpCounterAttack=true
+        local ok=pcall(function() hero:TryTriggerJumpCounterAttack() end)
+        if valid(hero) and enabled(hero.CanDoJumpCounterAttack) and same(hero.JumpAttacker,attacker) then
+            hero.CanDoJumpCounterAttack=false
+            error("native counter did not consume its flag")
+        end
+        assert(ok,"counter invocation failed")
+        return true
+    end
+    return window
+end
+
+-- Only private campaign attacks with the same explicit group on both
+-- games qualify. Register the hooks once. Resolve every receiver locally.
+local active
+local hooks={}
+local function hook(owner,name,fn)
+    if hooks[name] then return end
+    local path="/Game/jRPGTemplate/Blueprints/Basics/"..owner.."."..owner.."_C:"..name
+    local pre,post=RegisterHook(path,function(...)
+        local j=active
+        if not j or j.closed then return end
+        local ok,err=pcall(fn,j,...)
+        if not ok then j.closed=true j.abort(err) end
+    end)
+    assert(type(pre)=="number" or type(post)=="number","jump hook unavailable")
+    hooks[name]=true
+end
+
+local function bindHooks()
+    local actor="BP_jRPG_Character_Battle_Base"
+    local function receiver(j,who)
+        if valid(who) then return j.receivers[who:GetAddress()] end
+    end
+    hook("FL_jRPG_CustomFunctionLibrary","PlaySoundEventRowHandle_UI",function(j,_,handle,context)
+        local hero=context:get()
+        local w=receiver(j,hero)
+        -- PerformStandardHitOnCharacter writes CanBeJumped at offset 19
+        -- and calls ReceiveDamage at 161 in the same script invocation.
+        -- Check it here. Polling between frames can miss the entire flag.
+        if w and enabled(j.source.IsCurrentAttackJumpable) and w.sound(handle:get(),hero) then j.captured=true end
+    end)
+    hook(actor,"TryTriggerJumpCounterAttack",function(j,context)
+        local hero=context:get()
+        local w=receiver(j,hero)
+        if w then w.attempt(hero) end
+    end)
+    hook(actor,"BeginJumpCounterAttackWindow",function(j,context,source)
+        local hero=context:get()
+        local w=receiver(j,hero)
+        if w then w.opened(hero,source:get()) end
+    end)
+end
+
+local function skillOf(actor)
+    if valid(actor.CurrentBattleSkill) then return actor.CurrentBattleSkill end
+    local combo=actor.CurrentComboSequence
+    if valid(combo) then return combo.LevelSequenceActor end
+end
+
+local function start(group,frame,settings,abort)
+    local c=frame.combat
+    local declared=c.targets
+    if #group.hits>0 or declared~=c.heroes or declared=="-" then return end
+    local j={slots={},receivers={},windows={},source=c.source.stats,abort=abort,targets=declared,seat=settings.seat,
+        owner=(settings.seat<=settings.hosts)==settings.host,round=frame.round,encounter=c.encounter}
+    local attacker=c.source.object
+    local w=group.windup
+    j.h,j.g=w.start,w.peer
+    if not settings.host then j.h,j.g=j.g,j.h end
+    for n in declared:gmatch("%d+") do
+        local i=tonumber(n)
+        if c.kinds[i]~="p" or c.life[i]~="a" or j.windows[i] then return end
+        local hero=frame.actors[c.ids[i]].object
+        local function current(key)
+            return active==j and not j.closed and key==w and group.windup==w and w.phase=="a"
+        end
+        local window=Jump.bind(w,hero,attacker,frame.skill,current,function() return skillOf(attacker) end)
+        j.windows[i]=window
+        j.receivers[hero:GetAddress()]=window
+        table.insert(j.slots,i)
+    end
+    if #j.slots<2 or #j.slots>3 or c.single~="-" and not j.windows[tonumber(c.single)] then return end
+    table.sort(j.slots)
+    bindHooks()
+    assert(not active,"overlapping group jumps")
+    group.jump,active=j,j
+    return j
+end
+
+function Jump.clear(group)
+    if group and group.jump and active==group.jump then
+        active.closed=true
+        active=nil
+    end
+end
+
+local function allContacts(j,hits)
+    if #hits~=#j.slots then return end
+    local results={}
+    for _,token in ipairs(hits) do
+        local code,n=token:match("^([dh])(%d+)$")
+        local i=tonumber(n)
+        if not i or results[i] or not j.windows[i] then return end
+        results[i]=code
+    end
+    return results
+end
+
+function Jump.poll(group,frame,settings,tick,tx,hold,release,abort)
+    if not settings.campaign or not group.windup or group.windup.phase~="a" then return end
+    local j=group.jump or start(group,frame,settings,abort)
+    if not j or j.closed or not j.captured then return end
+    local c=frame.combat
+    assert(j==active and j.targets==c.targets and j.targets==c.heroes and j.seat==settings.seat and
+        j.encounter==c.encounter and j.round==frame.round,"changed jump group")
+    local results=allContacts(j,group.hits)
+    if j.pending then
+        assert(results and j.action==frame.action,"lost jump confirmation")
+        hold()
+        return true
+    end
+    -- Neither the sound nor an early automatic attempt closes a second
+    -- character's window. A missing native result grants nothing.
+    if not results or tx.pending() then return end
+    local wanted={}
+    if j.owner then
+        for _,i in ipairs(j.slots) do
+            if j.windows[i].ready() then table.insert(wanted,i) end
+        end
+        if #wanted==0 then return end
+    else
+        local o=settings.jump
+        if not o or not tx.accepts(o.serial) or not tx.current(o.tick,tick,o.tick) or
+            o.load~=tonumber(frame.map:match("@(%d+)$")) or o.h~=j.h or o.g~=j.g then return end
+        for n in o.heroes:gmatch("%d+") do table.insert(wanted,tonumber(n)) end
+        assert(#wanted>0 and #wanted<=#j.slots)
+    end
+    for _,i in ipairs(wanted) do
+        local window=j.windows[i]
+        assert(window and results[i]=="d","no native jump response")
+        if not j.owner then window.accept(group.windup) end
+        assert(window.ready(),"jump window expired")
+    end
+    hold()
+    j.pending,j.action=true,frame.action
+    local detail=table.concat({j.encounter,j.round,j.h,j.g,j.seat,table.concat(wanted,"-")},".")
+    tx.request("jump",detail,nil,function()
+        assert(active==j and j.pending and not j.closed and allContacts(j,group.hits),"expired jump")
+        hold()
+        for _,i in ipairs(wanted) do assert(j.windows[i].ready(),"jump counter no longer live") end
+        -- One host-verified group decision, with at most one native
+        -- invocation per selected hero. Never retry a partial release.
+        j.pending=false
+        for _,i in ipairs(wanted) do assert(j.windows[i].release(group.windup),"jump declined") end
+        j.closed=true
+        release()
+    end)
+    return true
+end
+
+return Jump

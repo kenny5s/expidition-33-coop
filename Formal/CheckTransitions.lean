@@ -87,6 +87,11 @@ private def decisions (lastTurn : Nat) (keys : List String) : Bool := Id.run do
     | "forced", actor :: "skill" :: label :: allow :: targets =>
       if !slot actor || label.isEmpty || label.length > 160 || label == "None" ||
           !["0","1"].contains allow || targets.length > 32 || !targets.all slot then return false
+    | "jump", [h,g,seat,actors] =>
+      let selected := actors.splitOn "-"
+      let ids := selected.filterMap String.toNat?
+      if !positive h || !positive g || !["1","2","3"].contains seat || selected.length > 3 ||
+          !selected.all slot || !(ids.Pairwise (· < ·)) then return false
     | "grade", [h,g,seat,ordinal,result] =>
       if !positive h || !positive g || !["1","2","3"].contains seat || !positive ordinal ||
           !ordinal.toNat?.any (· ≤ 128) || !["p","s","f","m"].contains (result.take 1) ||
@@ -115,6 +120,10 @@ private def inserted (k : String) :=
 #guard returned (inserted s!"forced.{tower}.1.4.2.skill.Recovery_C.1.1") exampleWorld exampleWorld
 #guard !returned (inserted s!"forced.{tower}.1.4.2.p.0") exampleWorld exampleWorld
 #guard !returned (inserted s!"forced.{tower}.1.4.2.skill.Recovery_C.2") exampleWorld exampleWorld
+#guard returned (inserted s!"jump.{tower}.1.4.11.12.2.2-3") exampleWorld exampleWorld
+#guard !returned (inserted s!"jump.{tower}.1.4.11.12.2.3-3") exampleWorld exampleWorld
+#guard !returned (inserted s!"jump.{tower}.1.4.11.12.0.2") exampleWorld exampleWorld
+#guard !returned (inserted s!"jump.{tower}.1.4.11.12.1.1-2-3-4") exampleWorld exampleWorld
 #guard returned (inserted s!"grade.{tower}.1.4.11.12.2.1.p0") exampleWorld exampleWorld
 #guard !returned (inserted s!"grade.{tower}.1.9.11.12.2.1.p0") exampleWorld exampleWorld
 #guard !returned (inserted s!"grade.{tower}.1.4.11.12.2.1.p256") exampleWorld exampleWorld

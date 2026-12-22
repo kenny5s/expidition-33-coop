@@ -14,7 +14,6 @@
     <None Update="TowerTrial.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="AttackTrial.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="DefenseTrial.lua" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="JumpWindow.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="JumpTrial.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="CampaignFixture.lua" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

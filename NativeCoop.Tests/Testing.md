@@ -40,6 +40,8 @@ To use the same simulation on real PCs, follow the [guest playtest instructions]
 
 ## Combat checks
 
+Run `dotnet run --project NativeCoop.Tests -c Release -- --party-jump` for a focused test of the two Lua bridges, controller assignments and the host's group counter decision. The test uses simulated actors and a native flag that is visible only during the jump callback. It covers both ownership directions, missing results, repeated attempts, window expiry, a lost pause and a map change. Use the private trial below for the actual Unreal callback timing.
+
 The paired test exercises the opening handshake with the production mailbox and two simulated game clocks. Both peers must acknowledge the same pair of opening revisions before the relay can go live. The test deliberately reports a parry on one side and a hit on the other. It requires a stop on both sides through the next turn and verifies recovery after a matching simulated load. The excessive-delay case verifies that the watchdog releases the animation without applying controller input.
 
 The single-target scenario delivers two consecutive damage objects. Each must interrupt remote inputs and corrections, exchange matching evidence, reach reciprocal release tickets and restore the sequence rate. The bridge tests also cover fractional HP, a shield charge, queued automatic revival, a canceled defense, unexpected callback order, stale messages, an old watchdog and a missing echo.

@@ -17,7 +17,7 @@ internal sealed record Transition(int Serial, char Phase, int Tick, string Key)
             key.Length is <3 or >384 || !key.Contains('.') || key.EndsWith('.') ||
             key.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-' or '@')) ||
             key.Split('.')[0] is not ("zone" or "interact" or "towerexit" or "portal" or "exit" or "menu" or "tower" or "enemy" or
-                "battle" or "pick" or "forced" or "grade" or "verdict" or "rewards" or "result" or "travel" or "cinema" or "action" or "dialogue" or "screen" or "map" or "fault"))
+                "battle" or "pick" or "forced" or "grade" or "jump" or "verdict" or "rewards" or "result" or "travel" or "cinema" or "action" or "dialogue" or "screen" or "map" or "fault"))
             throw new InvalidDataException("Invalid scripted transition");
         int serial=Natural(id), tick=Natural(stamp);
         if (serial==0 || tick==0) throw new InvalidDataException("Missing transition identity");
@@ -120,7 +120,7 @@ internal sealed class Transitions
         {
             var eventId=local ?? remote ?? prior;
             var label=eventId?.Key.Split('.')[0] switch {
-                "pick" => "Attack target", "grade" => "QTE", "verdict" => "Victory",
+                "pick" => "Attack target", "grade" => "QTE", "jump" => "Jump counter", "verdict" => "Victory",
                 "rewards" => "Rewards", "forced" => "Forced turn", "portal" => "Map portal",
                 "menu" => "Shared menu", _ => "Transition"
             };
@@ -164,7 +164,8 @@ internal sealed class Transitions
         }
         if (next is 'c' or 'd' && (local.Key.StartsWith("pick.",StringComparison.Ordinal) ||
             local.Key.StartsWith("forced.",StringComparison.Ordinal) ||
-            local.Key.StartsWith("grade.",StringComparison.Ordinal)) &&
+            local.Key.StartsWith("grade.",StringComparison.Ordinal) ||
+            local.Key.StartsWith("jump.",StringComparison.Ordinal)) &&
             (sample==null || other==null || layout==null ||
              !CombatChoice.Agree(layout,host ? sample : other,host ? other : sample,local.Key)))
         {
