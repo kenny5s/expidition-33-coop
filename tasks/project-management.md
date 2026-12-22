@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next offline** — [T005](005-effect-order/README.md) checks dependent attacks and delayed revival. **Next in Unreal** — [T002](002-live-combat-guards/README.md) starts from verified automated tower entry and needs positive forced turns and QTEs.
+**Next offline** — [T015](015-mechanics-evidence/README.md) checks an observed passive against the game code. **Next in Unreal** — [T002](002-live-combat-guards/README.md) starts from verified automated tower entry and needs positive forced turns and QTEs.
 
 ## Design declarations
 
@@ -50,7 +50,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | [T002 · Verify the combat hooks in Unreal](002-live-combat-guards/README.md) | Active | R03 | I02, I03, I04, I05 | [T001](001-offline-combat-guards/README.md) |
 | [T003 · Commit one host-ordered combat event](003-host-combat-events/README.md) | Done | R03 | I01, I02, I03, I05 | — |
 | [T004 · Resolve defense on the assigned controller](004-defense-windows/README.md) | Ready | R04 | I02, I03, I04, I05 | [T003](003-host-combat-events/README.md) |
-| [T005 · Resolve dependent effects before the next use](005-effect-order/README.md) | Active | R04 | I03, I04, I05, I06 | [T003](003-host-combat-events/README.md) |
+| [T005 · Resolve dependent effects before the next use](005-effect-order/README.md) | Done | R04 | I03, I04, I05, I06 | [T003](003-host-combat-events/README.md) |
 | [T006 · Bind remaining random choices to combat events](006-combat-randomness/README.md) | Ready | R03 | I02, I03, I05 | [T003](003-host-combat-events/README.md) |
 | [T007 · Find and gate the next scripted transition](007-scripted-transitions/README.md) | Ready | R02 | I02, I03, I07 | — |
 | [T008 · Synchronize shared menu selection and confirmation](008-shared-menus/README.md) | Ready | R02 | I02, I03, I07 | — |

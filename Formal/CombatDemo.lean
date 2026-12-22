@@ -91,7 +91,13 @@ def exercise : IO Unit := do
   check (blocked (resolve bomb 50 loaded [hit 0]) (.missingDamage 0 2)) "no guessed bomb damage"
   let settled ← expect (resolve bomb 50 {loaded with blasts := [⟨0,2,{amount := 50}⟩]} [hit 0])
   check (settled.roster[2]?.any (·.life == .queued) && outcome settled == .wait) "queued caster"
-  let done ← expect (finishAttack bomb {t with phase := .stopped,arena := settled} 50)
+  let deciding := {t with phase := .deciding,arena := settled}
+  check (blocked (advance deciding .needHost) .missingBranch &&
+    blocked (advance deciding .proceed) .pending &&
+    blocked (defend bomb testRoom {} {deciding with phase := .awaiting} group parries 50) .wrongPhase &&
+    !counter deciding true) "unresolved active caster death cannot authorize another beat"
+  let interrupted ← expect (advance deciding .interrupt)
+  let done ← expect (finishAttack bomb interrupted 50)
   check (outcome done.arena == .victory && outcome {done.arena with pendingRevives := 1} == .wait)
     "victory waits for callbacks"
 
@@ -125,6 +131,14 @@ def first : Receipt := {
 def hits : IO Unit := do
   let initial : Arena := {roster := #[{hero with equipped := [0,1]},hero,foe]}
   let s : HitSync.State := {attack := ← expect (start initial 2 7 42 [0,1])}
+  let impact := Event.hit (strike s first)
+  check (blocked (resolve config.book 100 s.attack.arena [.completeRevive 0 0,impact]) .stale)
+    "reversing the request and completion is impossible"
+  let waiting ← expect (resolve config.book 100 s.attack.arena [impact])
+  let deciding := {s.attack with phase := .deciding,arena := waiting}
+  check (snapshot waiting == [⟨0,0,5,.dead⟩,⟨10,3,5,.ready⟩,⟨50,0,0,.ready⟩] &&
+    outcome waiting == .wait && blocked (advance deciding .proceed) .pending && !counter deciding true)
+    "shield already applied but revival request has not completed"
   let z ← expect (step config 100 s first)
   check (z.attack.beat == 1 && z.log.serial == 1 && z.attack.phase == .awaiting &&
     z.attack.arena.roster[0]?.any (fun u => u.battle.died && u.battle.revivals == 1 &&
@@ -144,6 +158,24 @@ def hits : IO Unit := do
     after := [⟨100,0,5,.ready⟩,⟨10,2,5,.ready⟩,⟨50,0,0,.ready⟩], branch := .interrupt}
   let stopped ← expect (step config 100 z second)
   check (stopped.attack.phase == .stopped && stopped.log.serial == 2) "ally shield and interrupt"
+  check (blocked (step config 100 s second) .stale) "second hit cannot precede the shield grant"
+  -- Remove the shared shield. A's revival changes A alone. B should take
+  -- the same hit whether A was revived or was untouched on the first beat.
+  let independent := {s with attack.arena := s.attack.arena.put 0 {hero with equipped := [1]}}
+  let unshielded ← expect (step config 100 independent {first with
+    after := [⟨100,0,5,.ready⟩,⟨10,0,5,.ready⟩,⟨50,0,0,.ready⟩]})
+  let onlyB := {second with
+    base := ⟨4,0,0,1⟩, hit.amount := 4, impact := ⟨2,1,4,10,0,6,0,.hurt⟩,
+    phases := Live.raw ++ Live.tail false,
+    after := [⟨100,0,5,.ready⟩,⟨6,0,5,.ready⟩,⟨50,0,0,.ready⟩]}
+  let withRevive ← expect (step config 100 unshielded onlyB)
+  let direct ← expect (step config 100 independent {onlyB with
+    cue := cue testRoom 0 (.defense [0,1] [1]) [(1,.party,.closed)],
+    after := [⟨10,0,5,.ready⟩,⟨6,0,5,.ready⟩,⟨50,0,0,.ready⟩]})
+  check (withRevive.attack.arena.impacts.head? == direct.attack.arena.impacts.head? &&
+    (snapshot withRevive.attack.arena).drop 1 == (snapshot direct.attack.arena).drop 1 &&
+    blocked (step config 100 z onlyB) .pending)
+    "only the shared shield changes B's otherwise independent damage"
   -- A's controller owns the prompt. B is the physical recipient, so its
   -- event key and shields must be used even though the cue still names A.
   let guarded := {s with attack.arena := s.attack.arena.put 1 {hero with shields := 3,egide := 1}}

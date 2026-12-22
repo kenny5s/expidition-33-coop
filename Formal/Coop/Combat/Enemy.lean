@@ -72,8 +72,15 @@ structure Attack where
   history : List (List Verdict) := []
   deriving Repr
 
+/-- Common precondition for an enemy beat and its counter. In particular,
+an active caster with deferred death cannot take another beat by default.
+This guard does not infer that the game cancels every such move. -/
+def Attack.ready (t : Attack) : Bool :=
+  outcome t.arena == .fighting && t.arena.delayed.isEmpty &&
+    t.arena.roster[t.caster]?.any (fun u => u.alive && u.activeSkill && u.team == .enemy)
+
 def start (a : Arena) (caster enc seq : Nat) (possible : List Actor) : Except Err Attack := do
-  if a.pendingAureole || !a.pendingGradient.isEmpty then throw .pending
+  if outcome a != .fighting || !a.delayed.isEmpty then throw .pending
   let v ← a.get caster
   if !a.valid || !v.alive || v.team != .enemy || v.activeSkill then throw .invalidLife
   if possible.isEmpty || !possible.Nodup then throw .invalidTarget
@@ -85,8 +92,7 @@ def start (a : Arena) (caster enc seq : Nat) (possible : List Actor) : Except Er
 
 def defenseWindowLog (s : Room.State) (log : Log) (t : Attack) (cue : Cue)
     (answers : List Verdict) : Except Err Log :=
-  if t.phase != .awaiting || !t.arena.revivals.isEmpty || t.arena.pendingRevives != 0 ||
-      t.arena.pendingAureole || !t.arena.pendingGradient.isEmpty then .error .wrongPhase else
+  if t.phase != .awaiting || !t.ready then .error .wrongPhase else
   let w := cue.expected
   match w.prompt with
   | .defense potential affected =>
@@ -162,7 +168,18 @@ def advance (t : Attack) (b : Branch) : Except Err Attack :=
   else match b with
     | .needHost => .error .missingBranch
     | .interrupt => .ok {t with phase := .stopped}
-    | .proceed => .ok {t with phase := .awaiting}
+    | .proceed => if t.ready then .ok {t with phase := .awaiting} else .error .pending
+
+theorem proceed_requires_live_caster {t next} (ok : advance t .proceed = .ok next) :
+    outcome t.arena = .fighting ∧ t.arena.delayed = [] ∧
+    ∃ u, t.arena.roster[t.caster]? = some u ∧ u.alive = true ∧ u.activeSkill = true ∧
+      u.team = .enemy := by
+  simp only [advance] at ok
+  split at ok <;> try contradiction
+  split at ok <;> try contradiction
+  have ready : t.ready = true := by assumption
+  cases h : t.arena.roster[t.caster]? <;> simp [Attack.ready,h] at ready ⊢
+  exact ⟨ready.1.1,ready.1.2,ready.2.1.1,ready.2.1.2,ready.2.2⟩
 
 def finishAttack (book : Book) (t : Attack) (fuel : Nat) : Except Err Attack := do
   if t.phase != .deciding && t.phase != .stopped then throw .wrongPhase
@@ -178,26 +195,29 @@ def allParried (t : Attack) (hero : Actor) : Bool :=
 
 def counter (t : Attack) (hostEligible : Bool) : Bool :=
   hostEligible && t.phase == .deciding && t.arena.pendingRevives == 0 &&
-  (!t.arena.pendingAureole && t.arena.revivals.isEmpty && t.arena.pendingMarks.isEmpty && t.arena.pendingGradient.isEmpty) &&
-  t.arena.roster[t.caster]?.any Fighter.alive &&
+  t.ready &&
   !t.atStart.isEmpty && t.atStart.all (fun i =>
     t.arena.roster[i]?.any Fighter.alive && allParried t i)
 
+theorem no_counter_while_waiting (t : Attack) (eligible : Bool)
+    (pending : outcome t.arena = .wait) : counter t eligible = false := by
+  simp [counter,Attack.ready,pending]
+
 theorem no_counter_before_revival (t : Attack) (eligible : Bool)
     (pending : t.arena.revivals.isEmpty = false) : counter t eligible = false := by
-  simp [counter,pending]
+  exact no_counter_while_waiting t eligible (revival_queue_blocks _ pending)
 
 theorem no_counter_before_gradient (t : Attack) (eligible : Bool)
     (pending : t.arena.pendingGradient.isEmpty = false) : counter t eligible = false := by
-  simp [counter,pending]
+  exact no_counter_while_waiting t eligible (gradient_dependency_blocks _ pending)
 
 theorem no_counter_before_mark (t : Attack) (eligible : Bool)
     (pending : t.arena.pendingMarks.isEmpty = false) : counter t eligible = false := by
-  simp [counter,pending]
+  exact no_counter_while_waiting t eligible (delayed_mark_blocks _ pending)
 
 theorem no_counter_waiting_for_aureole (t : Attack) (eligible : Bool)
     (pending : t.arena.pendingAureole = true) : counter t eligible = false := by
-  simp [counter,pending]
+  exact no_counter_while_waiting t eligible (aureole_blocks _ pending)
 
 theorem interrupt_stops (t : Attack) (h : t.phase = .deciding) :
     advance t .interrupt = .ok {t with phase := .stopped} ∧
@@ -211,6 +231,6 @@ theorem counter_requires_party {t ready} (h : counter t ready = true) :
     ready = true ∧ t.phase = .deciding ∧ t.arena.pendingRevives = 0 ∧
     ∀ hero ∈ t.atStart, allParried t hero = true := by
   simp [counter] at h
-  exact ⟨h.1.1.1.1.1.1,h.1.1.1.1.1.2,h.1.1.1.1.2,fun i mem => (h.2 i mem).2⟩
+  exact ⟨h.1.1.1.1.1,h.1.1.1.1.2,h.1.1.1.2,fun i mem => (h.2 i mem).2⟩
 
 end Coop.Combat

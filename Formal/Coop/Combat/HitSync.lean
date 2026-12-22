@@ -128,8 +128,7 @@ death needs a separate finish-skill transition and is outside this path. -/
 def settled (s : State) (p : Receipt) (a : Arena) : Prop :=
   a.impacts = p.impact :: s.attack.arena.impacts ∧ snapshot a = p.after ∧
   a.delayed = [] ∧ outcome a ≠ .wait ∧
-  (p.branch = .interrupt ∨ (p.branch = .proceed ∧ outcome a = .fighting ∧
-    a.roster[s.attack.caster]?.any Fighter.alive = true))
+  (p.branch = .interrupt ∨ (p.branch = .proceed ∧ {s.attack with arena := a}.ready = true))
 
 instance (s p a) : Decidable (settled s p a) := by unfold settled; infer_instance
 
@@ -196,14 +195,22 @@ theorem no_unfinished_revival {c fuel s p z} (ok : step c fuel s p = .ok z) :
     exact ready (revival_queue_blocks _ (by simpa [publish] using h))
   · exact Nat.eq_zero_of_not_pos fun h => ready (pending_blocks _ h)
 
-theorem next_hit_eligible {c fuel s p z} (ok : step c fuel s p = .ok z)
+theorem next_hit_ready {c fuel s p z} (ok : step c fuel s p = .ok z)
     (next : z.attack.phase = .awaiting) :
-    p.branch = .proceed ∧ outcome z.attack.arena = .fighting ∧
-    z.attack.arena.roster[z.attack.caster]?.any Fighter.alive = true := by
+    p.branch = .proceed ∧ z.attack.ready = true := by
   obtain ⟨_,_,_,_,_,_,_,_,⟨_,_,_,_,branch⟩,rfl⟩ := accepted ok
   rcases branch with stop | go
   · simp [publish,stop] at next
   · exact go
+
+theorem next_hit_eligible {c fuel s p z} (ok : step c fuel s p = .ok z)
+    (next : z.attack.phase = .awaiting) :
+    p.branch = .proceed ∧ outcome z.attack.arena = .fighting ∧
+    z.attack.arena.roster[z.attack.caster]?.any Fighter.alive = true := by
+  obtain ⟨go,ready⟩ := next_hit_ready ok next
+  cases h : z.attack.arena.roster[z.attack.caster]? <;>
+    simp [Attack.ready,h] at ready ⊢
+  exact ⟨go,ready.1.1,ready.2.1.1⟩
 
 theorem unique_step {c m n s p x y} (a : step c m s p = .ok x)
     (b : step c n s p = .ok y) : x = y := by
