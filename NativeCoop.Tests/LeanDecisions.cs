@@ -181,6 +181,9 @@ internal static class LeanDecisions
                 case ("VR", 7):
                     Expect(script.Call(tx.Get("canRelease"),N(1),N(2),B(3),B(4),B(5)).Boolean,6);
                     break;
+                case ("QH", 5):
+                    Expect(CombatChoice.History(p[1],p[2],p[3]),4);
+                    break;
                 case ("J", 8):
                     Expect(script.Call(tx.Get("canPrepare"),B(1),B(2),N(3),2,1,N(4),N(5),N(6),10).Boolean,7);
                     break;
@@ -212,14 +215,14 @@ internal static class LeanDecisions
         if (!end || counts.GetValueOrDefault("G") != 360 || counts.GetValueOrDefault("H") != 98 || counts.GetValueOrDefault("W") != 576 || counts.GetValueOrDefault("Y") != 48 || counts.GetValueOrDefault("L") != 192 ||
             counts.GetValueOrDefault("X") != 50 || counts.GetValueOrDefault("Z") != 160 ||
             counts.GetValueOrDefault("VA") != 96 || counts.GetValueOrDefault("VR") != 96 ||
-            counts.GetValueOrDefault("J") != 360 ||
+            counts.GetValueOrDefault("J") != 360 || counts.GetValueOrDefault("QH") != 360 ||
             counts.GetValueOrDefault("U") != 1200 || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
             counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
             counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
             throw new InvalidDataException("Incomplete Lean decision set");
         Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
-            $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["J"]} zone checks, {counts["VA"]+counts["VR"]} victory checks, {counts["U"]} control grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
+            $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["J"]} zone checks, {counts["QH"]} QTE histories, {counts["VA"]+counts["VR"]} victory checks, {counts["U"]} control grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
             $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes, {counts["W"]} windup pairs, {counts["H"]} damage pairs, {counts["G"]} shared rolls).");
     }
 }

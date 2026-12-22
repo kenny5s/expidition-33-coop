@@ -17,7 +17,7 @@ internal sealed record Transition(int Serial, char Phase, int Tick, string Key)
             key.Length is <3 or >384 || !key.Contains('.') || key.EndsWith('.') ||
             key.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-' or '@')) ||
             key.Split('.')[0] is not ("zone" or "interact" or "towerexit" or "portal" or "exit" or "menu" or "tower" or "enemy" or
-                "battle" or "verdict" or "rewards" or "result" or "travel" or "cinema" or "action" or "dialogue" or "screen" or "map" or "fault"))
+                "battle" or "pick" or "grade" or "verdict" or "rewards" or "result" or "travel" or "cinema" or "action" or "dialogue" or "screen" or "map" or "fault"))
             throw new InvalidDataException("Invalid scripted transition");
         int serial=Natural(id), tick=Natural(stamp);
         if (serial==0 || tick==0) throw new InvalidDataException("Missing transition identity");
@@ -84,12 +84,17 @@ internal sealed class Transitions
         local.Outcome is {Result:1} evidence && evidence==remote.Outcome &&
         local.MapKey==remote.MapKey && key==$"verdict.{local.MapKey}.{evidence.Encounter}.{evidence.LastTurn}.1";
 
-    public string? Step(bool host,State local,State remote,long now)
+    public string? Step(bool host,State local,State remote,long now,PadLayout? layout=null)
     {
         // A load marker carries no retirement evidence. An active game
         // dropping an unverified head is a discontinuity, even on both PCs.
         if (local is {Paused:true,Script:null} || remote is {Paused:true,Script:null}) return null;
-        var order=Advance(host,local.Script,remote.Script,now,local,remote);
+        var order=Advance(host,local.Script,remote.Script,now,local,remote,layout);
+        if (!Failed && layout!=null && local.Script==null && remote.Script is {Phase:'p'} proposal &&
+            now-since<=250 && CombatChoice.Prepare(host,layout,local,remote,proposal) is {} command)
+        {
+            return command;
+        }
         if (!host && !Failed && local.Script==null && remote.Script is {Phase:'p'} head && now-since<=250)
         {
             bool zone=head.Key.StartsWith($"interact.{local.MapKey}.",StringComparison.Ordinal) &&
@@ -103,7 +108,7 @@ internal sealed class Transitions
     }
 
     internal string? Advance(bool host, Transition? local, Transition? remote, long now,
-        State? sample=null,State? other=null)
+        State? sample=null,State? other=null,PadLayout? layout=null)
     {
         if (Failed) return null;
         if (here is {Phase:not 'v'} && local==null || peer is {Phase:not 'v'} && remote==null) Failed=true;
@@ -126,6 +131,14 @@ internal sealed class Transitions
         }
         if (local.Key!=remote.Key) { Failed=true; return null; }
         char next=Decide(host,local.Phase,remote.Phase);
+        if (next is 'c' or 'd' && (local.Key.StartsWith("pick.",StringComparison.Ordinal) ||
+            local.Key.StartsWith("grade.",StringComparison.Ordinal)) &&
+            (sample==null || other==null || layout==null ||
+             !CombatChoice.Agree(layout,host ? sample : other,host ? other : sample,local.Key)))
+        {
+            Failed=true;
+            return null;
+        }
         if (next is 'c' or 'd' && local.Key.StartsWith("towerexit.",StringComparison.Ordinal) &&
             (sample?.Outcome is not {Result:>0} final || final!=other?.Outcome ||
              sample.MapKey!=other.MapKey || (host?sample:other).Position==null ||

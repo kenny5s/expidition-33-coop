@@ -525,8 +525,43 @@ internal static class CampaignTests
         await Confirm();
         check(CampaignFiles.Read(Path.Combine(guest.UserDir,"Saved","SaveGames",account),0).Encode()
             .SequenceEqual(Sample(29).Encode()), "integrated lobby reloads changed host save with no guest action");
-        hd.Player.Scene=State.Parse("Zone@2 V 135 verdict.1 !1:8:041:1|6:p:135:verdict.Zone@2.1.8.1");
-        gd.Player.Scene=State.Parse("Zone@2 V 135 verdict.1 !1:8:040:1|6:p:135:verdict.Zone@2.1.8.1");
+        // Keep polling both actual relays. The second choice reverses
+        // the proposer while the host is still the only committer.
+        int revision=win+1000;
+        async Task Decision(bool grade)
+        {
+            int n=grade ? 7 : 6;
+            string key=grade ? "grade.Zone@2.1.8.11.12.2.1.p0" : "pick.Zone@2.1.8.2.5.Recovery.1";
+            State Sample(bool left,char phase)
+            {
+                string action=grade?"act:Verso:Recovery:0":"choose:Verso:-:0";
+                string cue=grade?$"1:-:-:-:q2:{(!left || phase=='v' ? "p0" : "-")}:a{(left?"11.12":"12.11")}":"-:-:-:-:t1:-";
+                return State.Parse($"Zone@2 B 8 {action} !{(left?'H':'G')}:1:{revision}:ep:aa:00:{cue} Boss:30:1:0:1 Verso:70:3:1:1"+
+                    (phase=='-'?"":$"|{n}:{phase}:{revision}:{key}"));
+            }
+            Task Until(char hp,char gp,Lobby who,string op) => SpinUntil(()=>{
+                revision++;
+                hd.Player.Scene=Sample(true,hp);
+                gd.Player.Scene=Sample(false,gp);
+                string line=who.WindupSettings;
+                return op.Length==1 ? line.StartsWith($"X{n}.") && line.Contains($".{op} ") :
+                    line.StartsWith(op) && (!grade || line.Contains(".11.12.1.p0 "));
+            });
+            if (grade) await Until('-','p',h,"Q2.7.");
+            else await Until('p','-',g,"K2.6.");
+            check(hd.Player.Output==default && gd.Player.Output==default && gd.Player.Update==null,
+                $"decision {n} keeps pads and corrections neutral during preparation");
+            await Until('p','p',h,"c");
+            await Until('c','p',g,"d");
+            await Until('c','d',h,"v");
+            await Until('v','d',g,"v");
+            await Until('v','v',h,"r");
+            await Until('-','v',g,"r");
+        }
+        await Decision(false);
+        await Decision(true);
+        hd.Player.Scene=State.Parse($"Zone@2 V {revision+1} verdict.1 !1:8:041:1|8:p:{revision+1}:verdict.Zone@2.1.8.1");
+        gd.Player.Scene=State.Parse($"Zone@2 V {revision+1} verdict.1 !1:8:040:1|8:p:{revision+1}:verdict.Zone@2.1.8.1");
         await SpinUntil(()=>g.Status?.Phase=="conflict" && h.Status?.Phase=="conflict");
         check(h.BridgeSettings=="F " && g.BridgeSettings=="F " && hd.Player.Output==default && gd.Player.Output==default,
             "a contradictory campaign verdict sends both bridges a terminal stop instead of silently withdrawing the seed");

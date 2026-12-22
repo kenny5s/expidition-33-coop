@@ -57,6 +57,7 @@ local function observeQTE()
             local pass,precise=truth(success:get()),truth(perfect:get())
             local code=pass and (precise and "p" or "s") or "f"
             run.hits[#run.hits+1]=code..string.format("%d",index)
+            if run.graded then run.graded(code,index) end
         end)
         if not recorded then run.invalid=true end
     end)
@@ -347,6 +348,10 @@ local function personal(frame,settings,controller,tick,instance,actor,skill,enem
     c.header=c.header..c.cue
     local localSeat=(seat<=settings.hosts)==settings.host
     timing(solo,actor,localSeat and 0 or settings.lead,tick,frame,settings)
+    if not enemy and settings.campaign then
+        solo.localSeat=localSeat
+        c.attack=solo
+    end
 end
 
 function Battle.controls(frame,settings,controller,tick,instance)

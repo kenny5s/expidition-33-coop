@@ -19,6 +19,8 @@ internal sealed record State(string Text, string Context, double[]? Position)
     internal string? Screen { get; private init; }
     internal int Sample { get; private init; }
     internal int ControlRevision => Battle is { Cue:'t', Seat:1 } turn ? turn.Revision : Sample;
+    internal int Round { get; private init; }
+    internal int ActingIndex { get; private init; }
     public bool Paused { get; private init; }
     internal bool Conflict => Paused && Text.EndsWith(" M conflict",StringComparison.Ordinal);
     internal string MapKey => Text[..Text.IndexOf(' ')];
@@ -148,7 +150,8 @@ internal sealed record State(string Text, string Context, double[]? Position)
         if (battle is { Seat: > 0 } or { Cue:'i' } && !hasOwner) throw new InvalidDataException("Combat cue without acting character");
         if (battle != null && header is [_,var hit])
             battle = battle with { Hit = HitReceipt.Parse(hit,battle,owner) };
-        return new(text, context.ToString(), null) { Action = new(a[0], a[1], a[2], effect), Battle = battle, Vitals = vitals?.ToString() };
+        return new(text, context.ToString(), null) { Action = new(a[0], a[1], a[2], effect), Battle = battle,
+            Round=turn, ActingIndex=owner, Vitals = vitals?.ToString() };
     }
 
     internal bool CanPrepareInteraction(State host) =>

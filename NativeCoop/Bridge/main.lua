@@ -175,7 +175,7 @@ local function capture()
         pcall(Trace.world,controller)
     end
     if not armed then return nil, "standby " .. label end
-    if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) and not Tx.holding() and not Tx.turnHeld() then
+    if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) and not Tx.holding() and not Tx.turnHeld() and not Tx.gradeHeld() then
         return {mode="M", map=map, reason="pause"}
     end
     if name(controller:GetClass()) ~= "BP_jRPG_Controller_World_C" then
@@ -218,7 +218,7 @@ end
 
 local function update()
     tick = tick + 1
-    if tick==1 or tick%2==0 or Battle.waiting() then
+    if tick==1 or tick%2==0 or Battle.waiting() or Tx.pending() or Tx.gradeHeld() then
         local current=Menu.read(folder)
         if current or launcher then
             local connected=current and (current.page=="paired" or current.page=="campaignhost" or current.page=="campaignjoin") or false
@@ -306,6 +306,7 @@ local function update()
     if Campaign.active() and not loading then
         Tx.turn(frame,entryWaiting,tick)
         Tx.step(settings,tick)
+        if Tx.gradeHeld() then Battle.hint="Synchronizing attack QTE" end
         packet=packet..Tx.wire(tick)
     end
     if #packet>4096 then

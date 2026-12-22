@@ -91,6 +91,9 @@ internal static class CampaignControls
     public static Pads Filter(PadLayout layout,bool senderHost,State? state,Pads pads,bool approved)
     {
         if (state is not { Paused:false, Script:null }) return default;
+        // A bound campaign combo has a grade channel. Never deliver a
+        // second physical edge to the follower while it awaits that grade.
+        if (state.Battle is { Cue:'q', Opening.Phase:'a' }) return default;
         if (state.Battle is { Cue:'g' or 'q' or 's' } reaction)
             return layout.Route(senderHost,reaction.Seat,pads.WithoutStart());
         if (state.Battle is { Cue:'i' } group)

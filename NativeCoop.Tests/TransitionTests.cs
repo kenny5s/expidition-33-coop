@@ -199,6 +199,7 @@ internal static class TransitionTests
             end
             """);
         void Lua(string code,string name)=>check(lua.DoString(code).Boolean,name);
+        CombatChoices(lua,check);
         Lua("""
             fight(false)
             local f={mode="B",round=3,action="choose:Monoco:-:0",combat={encounter=1,cue=":t1:-"}}
@@ -371,5 +372,193 @@ internal static class TransitionTests
             step(3,10,"c")
             return paused and tx.wire(11):find("|3:x:",1,true)==1
             ""","new damage observations invalidate a pending verdict");
+    }
+
+    static void CombatChoices(Script lua,Action<bool,string> check)
+    {
+        const string pick="pick.Forest@1.1.4.2.5.Recovery.1";
+        State Choice(bool host,string? key=null,char phase='p',int tick=14)
+            => State.Parse($"Forest@1 B 4 choose:Verso:-:0 !{(host?'H':'G')}:1:{tick}:ep:aa:00:-:-:-:-:t1:- Boss:30:1:0:1 Verso:70:3:1:1"+
+                (key==null?"":$"|1:{phase}:{tick}:{key}"));
+        State Grade(bool host,string reactions,string? key=null,int seat=2,int tick=18)
+            => State.Parse($"Forest@1 B 4 act:Verso:Recovery:0 !{(host?'H':'G')}:1:{tick}:ep:aa:00:1:-:-:-:q{seat}:{reactions}:a{(host?"11.12":"12.11")} Boss:30:1:0:1 Verso:70:3:1:1"+
+                (key==null?"":$"|1:p:{tick}:{key}"));
+        string? Decide(bool host, State local, State remote,PadLayout? layout=null)=>
+            new Transitions().Step(host,local,remote,0,layout??PadLayout.Pair);
+        check(Decide(false,Choice(false),Choice(true,pick))=="K1.1.14 " &&
+            Decide(true,Choice(true),Choice(false,pick))==null &&
+            Decide(true,Choice(true,pick),Choice(false,pick))=="X1.14.c " &&
+            Decide(false,Choice(false,pick),Choice(true,pick,'c'))=="X1.14.d ",
+            "only P1 can propose a local selection and both replies require the same targets");
+        foreach (var wrong in new[]{"1.4.2.5.Recovery.0","1.4.2.5.Recovery.3","1.4.2.5.None.1",
+            "1.3.2.5.Recovery.1","1.4.1.5.Recovery.1","1.4.2.5.Recovery.01"})
+        {
+            string key="pick.Forest@1."+wrong;
+            check(Decide(true,Choice(true,key),Choice(false,key))==null,"reject invalid selection "+wrong);
+        }
+        var denied=new Transitions();
+        check(denied.Step(true,Choice(true,pick),Choice(false,pick+".2"),0,PadLayout.Pair)==null && denied.Failed,
+            "an extra selected target cannot execute on either machine");
+        foreach (bool ownerHost in new[]{true,false})
+        foreach (var token in new[]{"p0","s0","f0","m0"})
+        {
+            int seat=ownerHost?1:2;
+            string key=$"grade.Forest@1.1.4.11.12.{seat}.2.{token}";
+            string observed=token=="m0"?"s1":"s1,"+token;
+            State owner=Grade(ownerHost,observed,key,seat);
+            State follower=Grade(!ownerHost,"s1",null,seat);
+            check(Decide(!ownerHost,follower,owner)==$"Q1.1.18.11.12.2.{token} " &&
+                Decide(!ownerHost,Grade(!ownerHost,"-",null,seat),owner)==null &&
+                Decide(!ownerHost,follower,Grade(ownerHost,observed,key.Replace("11.12","11.14"),seat))==null &&
+                Decide(!ownerHost,follower,Grade(ownerHost,observed+",p2",key,seat))==null &&
+                Decide(true,Grade(true,ownerHost?observed:"s1",key,seat),Grade(false,ownerHost?"s1":observed,key,seat))=="X1.18.c ",
+                $"seat {seat} exports only the bound next QTE grade {token}");
+        }
+        const string guestGrade="grade.Forest@1.1.4.11.12.2.1.p0";
+        var held=new Pads(new RemotePlay.PadState(1,0,0,0,0,0,0));
+        check(CampaignControls.Filter(PadLayout.Pair,false,Grade(false,"-"),held,true)==default &&
+            CampaignControls.Filter(PadLayout.Pair,true,Grade(true,"-",seat:1),held,true)==default,
+            "a bound attack exchanges grades without sending another copy of the button press");
+        check(Decide(true,Grade(true,"-"),Grade(false,"p0",guestGrade),PadLayout.TwoHost)==null &&
+            Decide(true,Grade(true,"-"),Grade(false,"s0",guestGrade))==null,
+            "a guest cannot grant Perfect for a host seat or relabel an ordinary success");
+        lua.Globals["menu"]=lua.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge","menu.lua")));
+        lua.Globals["battle"]=lua.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge","battle.lua")));
+        lua.DoString("""
+            function beginChoice(guest)
+                fight(guest)
+                calls=0 pc.fight=true bm.CurrentCharacter=actor bm.TurnCount=4
+                actor.CurrentBattleSkill=nil
+                bm.SelectedAction=5 bm.SelectedSecondaryAction=fname("Recovery")
+                local boss=object(201,"Boss")
+                boss.CanBeTargeted=true
+                t=object(202,"Targets")
+                t["TargetingEnabled?"]=true t.IsPretargeting=false
+                t.TargetedCharacters={boss}
+                function t.TargetedCharacters:ForEach(fn) fn(1,arg(self[1])) end
+                function bm:GetTargetingManager() return t end
+                function t:ConfirmTarget()
+                    local out=arg(not self.refuse)
+                    hooks.ValidateTargetCandidates(arg(self),nil,out)
+                    if out:get() then calls=calls+1 end
+                end
+                selection={round=4,action="choose:Verso:-:0",combat={encounter=1,cue=":t1:-",
+                    active={object=actor},byAddress={[201]=1,[8]=2},kinds={"e","p"},life={"a","a"}}}
+                tx.turn(selection,false,10)
+            end
+            function proposal(s,guest)
+                local page=guest and "campaignjoin join" or "campaignhost host"
+                lobby="1000 0123456789abcdef0123456789abcdef 1 "..page..
+                    " D1.1.2.0 S12345678 "..s.." W0.0.0 R121/Room/Host/Guest|Live\n"
+                return menu.read("").defense
+            end
+            function beginGrade(guest,owner)
+                fight(guest)
+                plays=0
+                bm.TurnCount=4 actor.CurrentBattleSkill=object(55,"Recovery")
+                function bm:GetOwner() return pc end
+                battle.release()
+                local party={{CharacterHardcodedName_2_2A63D4C5433428900D69748563F50580=fname("Lune")}}
+                function party:ForEach(cb) cb(1,arg(self[1])) end
+                local function instance() return {CurrentParty=party} end
+                local pad=object(205,"pad")
+                function pad:GetClass() return object(206,"CoopController_C") end
+                pad.ModActor=object(207,"mod")
+                local cfg=object(208,"config")
+                pad.ModActor.CoopConfig=cfg
+                cfg.Character1Assignment,cfg.Character2Assignment,cfg.Character3Assignment=0,0,0
+                local settings={campaign=true,host=not guest,hosts=1,total=2,lead=0,seat=1,
+                    slots=guest==owner and "211" or "121"}
+                local frame={action="act:Lune:Recovery:0",round=4,skill=actor.CurrentBattleSkill,
+                    combat={ids={"Lune"},header="",source={object=actor,index=1,stats=stats}}}
+                battle.controls(frame,settings,function() return pad end,14,instance)
+                attack=frame.combat.attack
+                assert(attack and attack.localSeat==owner)
+                attack.windup={phase="a",start=guest and 12 or 11,peer=guest and 11 or 12}
+                tx.turn(frame,false,14)
+                function observed(code)
+                    hooks.OnSkillComboAction(arg(bm),arg(code~="f"),arg(0),arg(code=="p"))
+                    assert(attack.hits[1]==code.."0" and not attack.invalid)
+                end
+                tl=object(56,"Timeline")
+                tl.TrackIndex=0 tl.BattleCharacter=actor tl.CanGetInput=true
+                function tl:StopAllowSkillCombo() self.IsInSkillComboWindow=false end
+                actor["Try Activate Skill Combo"]=function(self)
+                    assert(self==actor and tl.CanGetInput)
+                    plays=plays+1
+                    if not tl.IsInSkillComboWindow then observed("f") return end
+                    tl.IsSkillComboSuccessful=true
+                    local precise=arg(not wanted)
+                    hooks.IsInPerfectWindow(arg(tl),precise)
+                    tl.IsSkillComboPerfect=precise:get()
+                    observed(precise:get() and "p" or "s")
+                end
+                hooks.OnSkillComboWindowPreReached(arg(tl))
+                tl.IsInSkillComboWindow=true
+                hooks.OnSkillComboWindowStartReached(arg(tl))
+            end
+            """);
+        void Lua(string code,string name)
+        {
+            try { check(lua.DoString(code).Boolean,name); }
+            catch (ScriptRuntimeException e) { throw new InvalidOperationException($"{name} - {e.DecoratedMessage}",e); }
+        }
+        Lua("""
+            for _,guest in ipairs({true,false}) do
+                beginChoice(guest)
+                t:ConfirmTarget() t:ConfirmTarget()
+                assert(calls==0 and tx.pending()~=guest)
+                if guest then
+                    tx.step(proposal("K1.3.10",true),11)
+                end
+                assert(tx.wire(12)=="|3:p:12:pick.Forest@1.1.4.2.5.Recovery.1")
+                step(3,12,guest and "d" or "c")
+                t:ConfirmTarget() assert(calls==0)
+                step(3,13,"v") step(3,14,"v")
+                assert(calls==1 and not tx.failed())
+            end
+            beginChoice(false) t.refuse=true t:ConfirmTarget()
+            assert(not tx.pending() and calls==0)
+            t.refuse=false t:ConfirmTarget() tx.wire(12)
+            step(3,12,"c") bm.SelectedSecondaryAction=fname("Changed") step(3,13,"v")
+            return tx.failed() and calls==0
+            ""","native confirmation executes once on verification and refuses a changed skill or invalid candidate");
+        Lua("""
+            for _,guest in ipairs({true,false}) do
+                for _,code in ipairs({"p","s","f","m"}) do
+                    beginGrade(guest,true)
+                    assert(tl.CanGetInput and not paused)
+                    if code=="m" then hooks.OnSkillComboWindowEndReached(arg(tl))
+                    else observed(code) end
+                    assert(paused and tx.wire(16)=="|3:p:16:grade.Forest@1.1.4.11.12."..attack.seat..".1."..code.."0")
+                    step(3,16,guest and "d" or "c") assert(paused)
+                    step(3,17,"v")
+                    assert(not paused and not tx.failed() and plays==0)
+                    beginGrade(guest,false)
+                    assert(not tl.CanGetInput and paused)
+                    wanted=code=="p"
+                    tx.step(proposal("Q1.3.15.11.12.1."..code.."0",guest),16)
+                    assert(tx.wire(16):find(":p:16:grade.",1,true))
+                    step(3,16,guest and "d" or "c") assert(plays==0 and paused)
+                    step(3,17,"v") step(3,18,"v")
+                    hooks.OnSkillComboWindowEndReached(arg(tl))
+                    assert(not tx.failed() and not paused and released==1 and plays==(code=="m" and 0 or 1))
+                end
+            end
+            return true
+            ""","both seat directions preserve Perfect, Success, failed press and silent expiry without duplicate effects");
+        Lua("""
+            beginGrade(false,false)
+            tx.step(proposal("Q1.3.6.11.12.1.p0",false),16)
+            assert(not tx.pending() and paused)
+            tx.step(proposal("Q1.3.15.11.12.2.p0",false),16)
+            assert(tx.failed() and plays==0 and paused)
+            tx.reset() assert(not paused and tl.CanGetInput)
+            beginGrade(true,false)
+            hooks.OnSkillComboWindowEndReached(arg(tl))
+            assert(tx.failed() and plays==0)
+            tx.reset() pc.fight=false
+            return not paused
+            ""","late grades, wrong window ordinals and missed deadlines cannot re-enter a native combo");
     }
 }

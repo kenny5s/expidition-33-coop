@@ -63,7 +63,7 @@ function Menu.read(folder)
                     text=text:sub(3)
                 end
                 if text:sub(1,1)=="S" then
-                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWRJ].+)$")
+                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWRJKQ].+)$")
                     if not seed or #seed~=8 then return nil end
                     defense.seed=tonumber(seed,16)
                     text=tail
@@ -76,7 +76,7 @@ function Menu.read(folder)
                         defense.command={serial=tonumber(id),tick=tonumber(stamp),op=op}
                         text=rest
                     end
-                    if text:match("^[OCPLETUJ]") then
+                    if text:match("^[OCPLETUJKQ]") then
                         local host=page=="campaignhost" and role=="host"
                         if not host and (page~="campaignjoin" or role~="join") then return nil end
                         if text:match("^[OCL]") then
@@ -86,10 +86,18 @@ function Menu.read(folder)
                             if host then defense.reload,defense.approved=tonumber(load),tonumber(rev)
                             else defense.toggle={open=action=="O",load=tonumber(load),revision=tonumber(rev)} end
                             text=rest
-                        elseif text:sub(1,1)=="J" then
-                            local load,serial,stamp,rest=text:match("^J([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*) (W.+)$")
+                        elseif text:match("^[JK]") then
+                            local kind,load,serial,stamp,rest=text:match("^([JK])([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*) (W.+)$")
                             if host or not load or #load>10 or #serial>10 or #stamp>10 then return nil end
-                            defense.interact={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp)}
+                            defense[kind=="J" and "interact" or "pick"]={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp)}
+                            text=rest
+                        elseif text:sub(1,1)=="Q" then
+                            local load,serial,stamp,h,g,n,code,track,rest=text:match(
+                                "^Q([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([psfm])(%d+) (W.+)$")
+                            if not load or #load>10 or #serial>10 or #stamp>10 or #h>10 or #g>10 or
+                                tonumber(n)>128 or tonumber(track)>255 or tostring(tonumber(track))~=track then return nil end
+                            defense.grade={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp),
+                                h=tonumber(h),g=tonumber(g),ordinal=tonumber(n),code=code,track=tonumber(track)}
                             text=rest
                         elseif text:sub(1,1)=="P" then
                             local load,rest=text:match("^P(%d+) (W.+)$")

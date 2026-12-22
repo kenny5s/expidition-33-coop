@@ -344,7 +344,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 {
                     // Existing local entry adapters can finish preparing their
                     // matching key. Never permit pads, repairs or a reload here.
-                    var order=transitions.Step(host,local.State!,remote!.State!,now);
+                    var order=transitions.Step(host,local.State!,remote!.State!,now,layout);
                     synchronized = sampling = repairing = false;
                     input = default;
                     signal = null;

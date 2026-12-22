@@ -36,6 +36,9 @@ using var flows = new StreamWriter(Path.Combine(dir, "flows.jsonl"));
 var reviewed = new HashSet<string>(StringComparer.Ordinal)
 {
     "/Game/jRPGTemplate/Blueprints/Components/AC_jRPG_BattleManager",
+    "/Game/jRPGTemplate/Blueprints/Components/AC_jRPG_TargetingManager",
+    "/Game/jRPGTemplate/Blueprints/Basics/BP_jRPG_Character_Battle_Base",
+    "/Game/Gameplay/Battle/SkillCombos/BP_BattleSequenceTimeline",
     "/Game/Gameplay/Exploration/BP_InteractionSystem",
     "/Game/LevelTools/MovementZone/BP_GameActionTriggerZone",
     "/Game/Narrative/Dialogs/LevelsDialogs/SideLevels/CleasTower/BP_Dialog_Frame_CleasTower"
@@ -43,6 +46,8 @@ var reviewed = new HashSet<string>(StringComparer.Ordinal)
 var guards = new HashSet<string>(StringComparer.Ordinal)
 {
     "CanPlayerProcessInteraction", "OnInteract", "OnInteractionRequested", "OnInteractEnd",
+    "ValidateTargetCandidates", "ConfirmTarget", "RequestActionExecution", "Try Activate Skill Combo",
+    "GetBattleTimelineExpiringSoonest", "TryActivate", "OnSkillComboAction",
     "PreStopBattleSystems", "RollBattleRewards", "ReceiveBattleRewards", "OnBattleEndVictory"
 };
 var names = new System.Text.RegularExpressions.Regex(@"Map|(?:^|_)(?:Open|Change|Load|Unload|TravelTo)Level|ClientTravel|ServerTravel|TeleportToManor|StartBattle|BattleBeginTransition|BattleEndFlow|BattleFinished|StartEncounter|TriggerCinematic|StartLevelSequence|ExecuteGameAction|TriggerBattle|OpenMainMenu|ProcessVictoryEndFlow|ChangeAreaName", System.Text.RegularExpressions.RegexOptions.IgnoreCase);

@@ -22,6 +22,10 @@ Check the room name, players, party order and round-trip time on the title scree
 
 The bridge applies the lobby order in memory during combat and restores the prior settings when combat ends. Avoid changing the original mod's assignments while connected. **Waiting for attack QTE**, **Waiting for defense** or **Waiting for matching combat controls** means remote input is paused during a disagreement. Local play can continue. If it persists, follow the checkpoint recovery steps below.
 
+### During a private campaign battle
+
+P1 chooses the action and target. Let the two games confirm the selection before pressing again. Only the player assigned to the attacking hero should press the timed buttons. On supported attacks, **Synchronizing attack QTE** means the game is waiting for the two copies to agree on that player's result. A short pause is expected. Repeated presses on the other computer can interrupt the test. These changes still need a live fight to verify timing. Use the same updated ZIP on both PCs and keep the test in private profiles.
+
 ## Singleplayer with a backup
 
 1. Finish syncing in Steam, close the game and double-click **Singleplayer.cmd** in the extracted overlay package. Select the main `EXPEDITION_N.sav` you plan to play under your normal Steam profile. The launcher verifies a copy of that slot and `SavesContainer.sav` in a new dated folder under `SingleplayerBackups` beside `Play`. Keep these copies private.

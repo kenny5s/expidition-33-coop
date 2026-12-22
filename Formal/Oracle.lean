@@ -249,6 +249,14 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
           for rolled in [true,false] do
             let ok := Victory.canRelease result pending same held rolled
             out.putStrLn s!"VR {result} {pending} {bit same} {bit held} {bit rolled} {bit ok}"
+  for prior in ["-", "p0", "s1,p10"] do
+    for grade in [CombatChoice.Grade.perfect, .success, .failedPress, .expired] do
+      for track in [0,1,10,255,256] do
+        let token := CombatChoice.token grade track
+        let right := CombatChoice.observed prior grade track
+        for actual in [prior, right, right ++ ",p0", "p0", "s0", "f0"] do
+          let ok := CombatChoice.history prior actual grade track
+          out.putStrLn s!"QH {prior} {actual} {token} {bit ok}"
   let win : Victory.Evidence := ⟨"A@1",1,4,"AF1",1⟩
   let cases := [win, {win with world := "A@2"}, {win with encounter := 2},
     {win with turn := 5}, {win with damage := "AF0"}, {win with result := 2}]
