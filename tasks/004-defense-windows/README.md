@@ -20,7 +20,11 @@ On Steam 23765773, the character sets its jump flag and attacker at 58027 and 58
 
 [JumpWindow.lua](../../NativeCoop.Tests/JumpWindow.lua) and [JumpWindowTests](../../NativeCoop.Tests/JumpWindowTests.cs) exercise the early callback in a private fixture. Nested automatic and repeated manual jump attempts stay held until the room commits both defenders' results and every viewer finishes. A different skill, actor, load, expired attacker or failed invocation cannot reuse the flag. All 1,113 checks passed over `aa5bbef`. The game package does not load the fixture.
 
-The production game still needs a safe interception before the native jump counter and damage callbacks. The proof assumes an early callback can hold the flag before the nested trigger. A post-hook on the parent would be too late. These exercises send replies over TLS with synthetic local times. They do not measure a real enemy defense.
+### Native jump callback
+
+On the changes over `10e7876`, the [first-turn probe](../../NativeCoop.Tests/JumpTrial.lua) opened Verso’s jump window at the shared first choice on two isolated Steam games. The guest invoked the real counter function from inside the success sound callback. Both games then attempted a manual counter. Every attempt remained blocked and the game cleared the attacker on expiry without damage. The log checker requires both files and the automatic host save download. The negative control used the guest’s private automatic jump setting. That run took only the manual branch and failed the nested check as intended. The test no longer relies on the setting.
+
+This demonstrates a veto before the parent returns. The nested attempt was explicitly requested by the test. A natural jump during an enemy group attack, timed release and native counter damage need their own evidence.
 
 ### Native enemy contacts
 

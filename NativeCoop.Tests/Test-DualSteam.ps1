@@ -9,6 +9,8 @@ param(
     [switch]$Compact,
     [switch]$FirstTrial,
     [switch]$StopAtChoice,
+    [switch]$JumpProbe,
+    [switch]$NestedJumpProbe,
     [switch]$InventoryTest,
     [switch]$AttackTest,
     [switch]$DefenseTest,
@@ -93,6 +95,8 @@ if ($Action -eq 'Restore') {Restore-TestScripts; return}
 if ($PrivateCampaign -and $MenuTestSeconds) {throw 'Choose a menu test or a private campaign.'}
 if ($FirstTrial -and (!$PrivateCampaign -or $Action -ne 'Run')) {throw 'FirstTrial requires a private campaign run.'}
 if ($StopAtChoice -and !$FirstTrial) {throw 'StopAtChoice needs FirstTrial.'}
+if ($JumpProbe -and (!$privateTree -or !$StopAtChoice)) {throw 'JumpProbe requires an isolated first choice.'}
+if ($NestedJumpProbe -and !$JumpProbe) {throw 'NestedJumpProbe requires JumpProbe.'}
 if ($AttackTest -and (!$privateTree -or !$FirstTrial -or $StopAtChoice)) {throw 'Attack test requires a private first trial.'}
 $timedSkill=$RecoveryTest -or $FollowUpSkill
 if ($timedSkill -and (!$AttackTest -or ($RecoveryTest -and $FollowUpSkill))) {throw 'Select one skill in a private attack test.'}
@@ -160,6 +164,12 @@ if ($FirstTrial -or $InventoryTest) {
     $point='Entry=Entry or require("encounter")'
     if (!$code.Contains($point)) {throw 'Review changed encounter entry point'}
     $attach='firstTrial(Config,Entry)'
+    if ($JumpProbe) {
+        $jump=[IO.File]::ReadAllText("$PSScriptRoot\JumpWindow.lua")
+        $probe=[IO.File]::ReadAllText("$PSScriptRoot\JumpTrial.lua")
+        $code="local jumpGate=(function()`n$jump`nend)()`n$probe`n$code"
+        $attach+=' jumpTrial(Config,Entry,jumpGate,'+$NestedJumpProbe.ToString().ToLowerInvariant()+')'
+    }
     if ($AttackTest) {
         $code=[IO.File]::ReadAllText("$PSScriptRoot\AttackTrial.lua")+"`n"+$code
         $skill=if ($FollowUpSkill) {'"FollowUp"'} elseif ($RecoveryTest) {'"PerfectRecovery"'} else {'nil'}
@@ -171,7 +181,7 @@ if ($FirstTrial -or $InventoryTest) {
         $attach+=' defenseTrial(Config,Entry,Battle,'+$move+')'
     }
     $code=$code.Replace($point,'if not Entry then Entry=require("encounter") '+$attach+' end')
-    if ($InventoryTest -or $AttackTest -or $DefenseTest) {
+    if ($InventoryTest -or $AttackTest -or $DefenseTest -or $JumpProbe) {
         $anchor='local Campaign = require("campaign")'
         if (!$code.Contains($anchor)) {throw 'Review changed campaign entry point'}
         $code=$code.Replace($anchor,$anchor+"`n"+@'
@@ -333,12 +343,12 @@ foreach ($p in $profiles) {
     [IO.File]::WriteAllText("$($p.Dir)\Saved\NativeCoop-$($p.Id).marker",$p.Id)
 }
 foreach ($p in $profiles) {
-    if ($p.Device -eq 'Controller' -and !$DefenseTest) {continue}
+    if ($p.Device -eq 'Controller' -and !$DefenseTest -and !$JumpProbe) {continue}
     # Only newly prepared, private profiles. Never edit an existing INI.
     Assert-TestDirectory "$($p.Dir)\Saved"
     $config=New-Item -ItemType Directory -Path "$($p.Dir)\Saved\Config\Windows"
     Assert-TestDirectory $config.FullName
-    if ($DefenseTest) {
+    if ($DefenseTest -or $JumpProbe) {
         $render=@'
 [SystemSettings]
 t.MaxFPS=30
@@ -400,7 +410,7 @@ try {
     if ($profiles[0].Pid -eq $profiles[1].Pid) {throw 'Reused process'}
     Set-TestLayout
     $both=[datetime]::UtcNow
-    $settle=if ($InventoryTest -or $AttackTest -or $DefenseTest) {20} else {6}
+    $settle=if ($InventoryTest -or $AttackTest -or $DefenseTest -or $JumpProbe) {20} else {6}
     1..$settle | ForEach-Object { Publish-TestMenu; Start-Sleep -Milliseconds 500 }
     foreach ($p in $profiles) {
         $proc=Get-TestProcess $p
@@ -539,10 +549,26 @@ try {
             if ($StopAtChoice) {
                 $log=Get-Content -LiteralPath "$session.log" -Tail 100
                 if ($log -match '\b(conflict|scriptError)\b') {throw 'Private trial conflict.'}
+                if ($JumpProbe) {
+                    $ready=0
+                    foreach ($p in $profiles) {
+                        $file="$($p.Mail)\jump.txt"
+                        if (!(Test-Path -LiteralPath $file)) {continue}
+                        $events=Get-Content -LiteralPath $file
+                        if ($events -match '^FAIL') {throw "Jump interception failed on $($p.Role). See jump.txt."}
+                        if ($NestedJumpProbe -and $events -contains 'PASS expired without counter' -and
+                            (($events -contains 'request nested') -ne ($p.Role -eq 'join'))) {
+                            throw "The private $($p.Role) did not take the expected nested jump branch."
+                        }
+                        if (($events -join '|') -match '^begin\|held at sound\|(request nested\|nested held\|)?(nested held\|)?confirmed opening\|manual held\|awaiting expiry\|PASS expired without counter$') {$ready++}
+                    }
+                    if ([datetime]::UtcNow -gt $choiceLimit) {throw 'Missing native jump evidence.'}
+                }
                 $lastPhase=@($log -match 'campaignhost \w+ / campaignjoin \w+') | Select-Object -Last 1
-                if ($log -match 'Matched choice Level_Side_CleasTower@1 encounter 1 turn 1 ' -and
+                if ((!$JumpProbe -or $ready -eq 2) -and $log -match 'Matched choice Level_Side_CleasTower@1 encounter 1 turn 1 ' -and
                     $lastPhase -match 'campaignhost live / campaignjoin live') {
                     $matched=$true
+                    if ($JumpProbe) {'PASS Both native jump flags held before the manual attempts and expired without damage.'}
                     'PASS Both private games reached a matching first choice.'
                     break
                 }

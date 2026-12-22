@@ -6,15 +6,16 @@ local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetA
 local function enabled(v) return v==true or v==1 end
 local function blocked(v) return v==false or v==0 end
 
-function Jump.bind(opening,hero,attacker,skill,current)
+function Jump.bind(opening,hero,attacker,skill,current,identity)
     assert(opening and valid(hero) and valid(attacker) and valid(skill))
+    identity=identity or function() return attacker.CurrentBattleSkill end
     local world=hero:GetWorld()
     local window={}
     local captured,requested,confirmed,spent,expired=false,false,false,false,false
     local function live()
         return not expired and not spent and current(opening) and valid(hero) and valid(attacker)
             and same(hero:GetWorld(),world) and same(attacker:GetWorld(),world)
-            and same(attacker.CurrentBattleSkill,skill) and same(hero.JumpAttacker,attacker)
+            and same(identity(),skill) and same(hero.JumpAttacker,attacker)
     end
     -- 58057. The caller supplies the local row handle and context. A
     -- counter sound or a callback for another hero must never disarm it.
@@ -28,12 +29,14 @@ function Jump.bind(opening,hero,attacker,skill,current)
         assert(blocked(hero.CanDoJumpCounterAttack),"jump veto rejected")
         if captured then expired=true error("second jump in one beat") end
         captured=true
+        return true
     end
     -- Nested automatic or later manual attempt after the native flag test.
     -- A refused attempt has no native effects. Collapse repeated input.
     function window.attempt(who)
         if same(who,hero) and captured and live() and blocked(hero.CanDoJumpCounterAttack) then
             requested=true
+            return true
         end
     end
     function window.opened(who,source)

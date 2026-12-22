@@ -69,6 +69,7 @@ dotnet build NativeCoop.Tests -c Release
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Check
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Menu
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Trial -PrivateCampaign $prior
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Trial -PrivateCampaign $prior -JumpProbe -NestedJumpProbe -Latency 40/80 -Jitter 15 -Seed 42
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Attack -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Defense -PrivateCampaign $prior -GuestOwner -Latency 40/80 -Jitter 15 -Seed 42
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Defense -PrivateCampaign $prior -GuestOwner -Response Parry -Latency 40/80 -Jitter 15 -Seed 42
@@ -90,6 +91,8 @@ Attack and Recovery use the same fixture with Verso acting first. A test-only dr
 FollowUpSkill selects Verso's Follow Up. This fixture requires the skill and 5 AP on the first turn. From Formal run `lake env lean --run CheckTransitions.lean <session.log> --effect` beside the original session folder. Keep each mailbox's `attack.txt`, `state.txt` and single combat trace. The checker requires a pending map entry, one effect callback and dispatch at the same timestamp in each game, a verified grade before damage and a live matched turn two. A queue-only observation is inconclusive. The action's animation clock can pause. A delayed result spanning its nominal deadline does not imply the paused clock advanced.
 
 The checker links each damage notification to a completed contact and its shared roll. On this checkpoint the observed ordinary first hit has reason 1. A critical first hit also produced a second contact with reason 6. Both copies must match the observed branch, roll values and turn-two actor stats. Other loadouts need separate evidence. This test stops early and cannot establish whole-battle agreement.
+
+Trial with `-JumpProbe` opens the game's jump-counter window once for Verso at the first shared choice. The test temporarily clears the local counter flag in the success sound callback. A manual attempt must stay blocked until natural expiry with zero damage. Add `-NestedJumpProbe` for a guest-side attempt inside the same callback, before the window function returns. This tests the timing of a nested call independently of the game's automatic jump setting. No actual jumpable attack is played. The driver checks both event files and the transition log. Use `lake env lean --run CheckTransitions.lean <session.log> --jump` or `--jump-pair` respectively from Formal to repeat the check.
 
 Defense gives P1 every party position by default. Add `-GuestOwner` to put them on P2. Each bridge must see the assigned hero ready to act before the test host authorizes that exact turn. Each game calls its native Skip Turn once. The driver stops skipping on an approved enemy opening and refuses to skip beyond turn 32. The test leaves the first attack undefended. It needs a real, acknowledged single-target impact and reciprocal releases before the deadline. A group opening or an enemy skill with no qualifying hit is inconclusive. Inspect each mailbox's `defense.txt` alongside the session log. Keep both windows free of manual input.
 

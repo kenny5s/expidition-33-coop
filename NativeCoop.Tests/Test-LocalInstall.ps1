@@ -8,6 +8,8 @@ param(
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
     [switch]$FullCombo,
+    [switch]$JumpProbe,
+    [switch]$NestedJumpProbe,
     [ValidateSet('None','Parry','Dodge')][string]$Response='None',
     [ValidateSet('None','Queue','Auto')][string]$FollowUp='None',
     [string]$Latency='0',
@@ -16,6 +18,8 @@ param(
 )
 $ErrorActionPreference='Stop'
 if ($FullCombo -and $Action -ne 'Defense') {throw 'FullCombo requires Defense.'}
+if ($JumpProbe -and $Action -ne 'Trial') {throw 'Use JumpProbe only with Trial.'}
+if ($NestedJumpProbe -and !$JumpProbe) {throw 'NestedJumpProbe requires JumpProbe.'}
 if ($Response -ne 'None' -and ($FullCombo -or $Action -ne 'Defense')) {throw 'Choose Defense without FullCombo for a timed response.'}
 if ($PSVersionTable.PSVersion -lt [version]'7.4' -or !$IsWindows) {throw 'Use PowerShell 7.4 or newer on Windows.'}
 $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -116,6 +120,9 @@ if ($PrivateCampaign) {
     $options.GuestOwner=$GuestOwner
     $options.FollowUp=$FollowUp
     $options.StopAtChoice=$Action -eq 'Trial'
+    $options.JumpProbe=$JumpProbe
+    $options.NestedJumpProbe=$NestedJumpProbe
+    if ($JumpProbe) { $options.TimeoutSeconds=120 }
     $options.SoloLoad=$Action -eq 'Solo'
     $options.InventoryTest=$Action -eq 'Inventory'
     $options.Latency=$Latency
@@ -143,6 +150,8 @@ if ($sessionLog -and $Action -ne 'Solo') {
     $extra=@()
     if ($Action -eq 'FollowUpSkill') { $extra+='--effect' }
     if ($Action -eq 'Inventory') { $extra+='--inventory' }
+    if ($NestedJumpProbe) { $extra+='--jump-pair' }
+    elseif ($JumpProbe) { $extra+='--jump' }
     if ($FullCombo) { $extra+='--combo' }
     elseif ($Response -ne 'None') { $extra+='--'+$Response.ToLowerInvariant() }
     elseif ($Action -eq 'Defense') { $extra+='--defense' }

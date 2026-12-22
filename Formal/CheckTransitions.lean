@@ -1,5 +1,6 @@
 import Coop.Transitions
 import Coop.Combat.TraceHit
+import Coop.JumpWindow
 
 open Coop.Transitions
 
@@ -497,13 +498,38 @@ private def checkDefense (combo : Bool) (move path : String) (keys : List String
     throw (IO.userError "Different openings or incomplete reciprocal hit evidence")
   IO.println s!"Both games skipped {orders.length} agreed choices, P{seat} assigned, reciprocal releases for {contacts.length} enemy hit(s)."
 
+-- A synthetic first-choice native jump window, with the counter vetoed.
+-- A nested attempt is optional. A missing or reordered veto is not.
+private def jumpFixture (nested auto : Bool) : List String :=
+  ["begin","held at sound"] ++
+    (if nested then ["request nested","nested held"] else []) ++
+    (if (Coop.JumpWindow.beginEvents auto).contains .attempt then ["nested held"] else []) ++
+    ["confirmed opening","manual held","awaiting expiry","PASS expired without counter"]
+
+private def checkJump (path : String) (keys rows : List String) (pair : Bool) : IO Unit := do
+  unless path.endsWith ".log" && keys == (victoryRoute "1").take 3 &&
+      rows.contains "PASS Automatic guest download matched both private host files." &&
+      rows.any (fun s => ((s.splitOn " ").drop 1).take 7 ==
+        ["Matched","choice",tower,"encounter","1","turn","1"]) do
+    throw (IO.userError "Missing host checkpoint or shared first choice")
+  let base := path.take (path.length - 4)
+  for role in ["host","join"] do
+    let text ← IO.FS.readFile (base ++ "/" ++ role ++ "-mail/jump.txt")
+    let events := (text.replace "\r" "").trim.splitOn "\n"
+    let nested := pair && role == "join"
+    let auto := decide ((events.filter (· == "nested held")).length > (if nested then 1 else 0))
+    unless events == jumpFixture nested auto do
+      throw (IO.userError s!"Missing or reordered native jump events on {role}")
+    IO.println s!"Verified early veto, manual hold and expiry on {role}. Nested test = {nested}. Additional nested attempt = {auto}."
+
 def main (args : List String) : IO Unit := do
   let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
   let inventory := flags == ["--inventory"]
   let effect := flags == ["--effect"]
+  let jump := flags == ["--jump"] || flags == ["--jump-pair"]
   let move := if flags == ["--parry"] then "p" else if flags == ["--dodge"] then "d" else ""
   let defense := flags == ["--defense"] || flags == ["--combo"] || !move.isEmpty
-  unless flags == [] || flags == ["--tower-victory"] || inventory || effect || defense do throw (IO.userError "Unknown option")
+  unless flags == [] || flags == ["--tower-victory"] || inventory || effect || defense || jump do throw (IO.userError "Unknown option")
   let mut head : Head := {}
   let mut keys := []
   let mut host := []
@@ -563,6 +589,8 @@ def main (args : List String) : IO Unit := do
     checkEffects path keys.reverse observedHost observedGuest
   else if defense then
     checkDefense (flags == ["--combo"]) move path keys.reverse rows
+  else if jump then
+    checkJump path keys.reverse rows (flags == ["--jump-pair"])
   else if !flags.isEmpty then
     unless returned keys.reverse host guest do
       throw (IO.userError "Missing first trial victory or matching return to exploration")
