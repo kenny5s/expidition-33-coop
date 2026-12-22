@@ -70,4 +70,83 @@ function Rolls.next(stream,event)
     return (sample+0.5)*100/word,sample
 end
 
+-- Replay adapter for two reviewed Array_Random call sites. The request
+-- carries the full ordered, one-based roster. Never replace a wildcard
+-- engine array globally, or advance a native stream on replay.
+function Rolls.pool(site,actors,excluded,stacks)
+    if site~="Sirene" and site~="ForetellKill" then return end
+    if #actors>32 or #excluded>32 then return end
+    local function set(a)
+        local out={}
+        for i=1,#a do
+            local k=a[i]
+            if type(k)~="number" or k%1~=0 or k<1 or k>32 or out[k] then return end
+            out[k]=true
+        end
+        return out
+    end
+    local all,skip=set(actors),set(excluded)
+    if not all or not skip then return end
+    if site=="ForetellKill" then
+        if #excluded~=1 or type(stacks)~="number" or stacks%1~=0 or stacks<0 or stacks>2147483647 then return end
+        if stacks==0 or #actors==0 then return {},"skip" end
+    else
+        if stacks~=0 then return end
+        for _,id in ipairs(excluded) do if not all[id] then return end end
+    end
+    local pool={}
+    for _,id in ipairs(actors) do if not skip[id] then pool[#pool+1]=id end end
+    if #pool==0 and site=="Sirene" then
+        for _,id in ipairs(actors) do pool[#pool+1]=id end
+    end
+    if #pool>0 then return pool,"select" end
+end
+
+-- A repeated occurrence is a read of its first decision, even after
+-- unrelated callbacks. A changed pool for that same key is a conflict.
+-- Explicit script decisions are admissible only with matching evidence.
+function Rolls.choice(stream,event,occurrence,site,actors,excluded,stacks,override)
+    local pool,mode=Rolls.pool(site,actors,excluded,stacks)
+    if not pool or type(event)~="string" or #event==0 or #event>512 or
+        type(occurrence)~="number" or occurrence%1~=0 or occurrence<0 or occurrence>=4096 then return end
+    local rank
+    if override~=nil then
+        for i,id in ipairs(pool) do if id==override then rank=i end end
+        if not rank then return end
+        mode="script"
+    end
+    local name=event.."|"..site
+    local slot=name.."|"..occurrence
+    local evidence=table.concat({stream.seed,slot,table.concat(actors,","),table.concat(excluded,","),
+        stacks,mode,table.concat(pool,","),override or "-"},"|")
+    stream.choices=stream.choices or {}
+    local prev=stream.choices[slot]
+    if prev then
+        if prev.evidence~=evidence then return end
+        return prev.token,prev.target,prev.draws
+    end
+    if stream.total>=4096 then return end
+    local draws=0
+    if mode=="select" then
+        -- Equal-weight slots. Reject the incomplete bucket at the top
+        -- rather than biasing non-power-of-two pools. Bound local work.
+        local cap=word-word%#pool
+        repeat
+            local sample=Rolls.word(stream.seed,name.."|"..occurrence,draws)
+            draws=draws+1
+            if sample<cap then rank=1+sample%#pool end
+        until rank or draws>=8
+        if not rank then return end
+    end
+    local target=rank and pool[rank] or 0
+    local token=evidence.."|"..target.."|"..draws
+    stream.choices[slot]={evidence=evidence,target=target,token=token,draws=draws}
+    stream.total=stream.total+1
+    return token,target,draws
+end
+
+function Rolls.agree(first,second)
+    return type(first)=="string" and #first>0 and first==second
+end
+
 return Rolls

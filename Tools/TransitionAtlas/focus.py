@@ -1,4 +1,4 @@
-"""Walk the private Steam 23765773 teleport graph with every guard assignment."""
+"""Check the private Steam 23765773 teleport graph and reviewed target queries."""
 from hashlib import sha256
 from itertools import product
 import json
@@ -7,7 +7,12 @@ import sys
 
 
 POINT = "BP_jRPG_MapTeleportPoint"
+HEART = "BP_EnemyBattle_SireneHeart"
+KILL = "BP_LU_Foretell_PropagationOnKill"
 PINS = {
+    (HEART, "GetNotCharmedHero"): "790d1397cd60a66294de9d2c8484a4228a819677161307f8290684f7d408d8a3",
+    (HEART, "AcquireTargetNotCharmed"): "e89d2a91dd1a5e90cacf473154e702a511e26b37b4f92942a5fb1ad8acb25dba",
+    (KILL, "ExecuteUbergraph_" + KILL): "9791df71ebd71294c47a34562aedb8fb5cd7d54d0b1e3cafc623e09a10e14b3e",
     (POINT, "OnPlayerBeginOverlapTeleportBox"): "4d645f2873421e361b2e60f82bbff5425ec928fa5d3e8758224799bd077cc82c",
     (POINT, "ExecuteUbergraph_" + POINT): "8cb6a0b453e96a418d483398438cb27a45d8eddcad386acfb6cc51573dfc752e",
     (POINT, "ProcessChangeMap"): "8fb06a95f7ee3ac3749283db426d60d89dd26c95ee921bc059a21ba074a3f6c2",
@@ -57,6 +62,23 @@ def walk(code, pc, answers):
 
 
 def check(data):
+    # Retain the query order and check the native fallbacks. A changed
+    # operand also fails the full-body pins above, even at the same offset.
+    query = data[HEART, "GetNotCharmedHero"]
+    result = next(x for x in query if x["StatementIndex"] == 767)["Expression"]
+    cases = result["Cases"]
+    if "EX_False" not in str(cases[0]) or "Temp_wildcard" not in str(cases[0]) or (
+            "EX_True" not in str(cases[1]) or "GetAllAliveHeroes_Target_Heroes" not in str(cases[1])):
+        raise ValueError("Review Sirene's all-charmed fallback")
+    acquire = data[HEART, "AcquireTargetNotCharmed"]
+    if walk(acquire, 0, {}) != [0, 23, 82, 102, 134, 161]:
+        raise ValueError("Review the single draw before Acquire Targets")
+    propagate = data[KILL, "ExecuteUbergraph_" + KILL]
+    for ready in (False, True):
+        reached = walk(propagate, 10, {454: ready})
+        if [p for p in reached if p in {515,618,825,888,947,1027}] != (
+                [515,618,825,888,947,1027] if ready else []):
+            raise ValueError("Review the victim removal or foretell dispatch")
     parent = data[POINT, "ExecuteUbergraph_" + POINT]
     for player in (False, True):
         if (363 in walk(parent, 285, {349: player})) != player:
@@ -85,4 +107,4 @@ def check(data):
 
 if __name__ == "__main__":
     check(read(Path(sys.argv[1])))
-    print("Verified player overlap, 32 teleport branch assignments and fallback counterexample.")
+    print("Verified player overlap, 32 teleport branch assignments, fallback counterexample, Sirene and Foretell target queries.")

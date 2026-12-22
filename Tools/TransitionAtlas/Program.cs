@@ -38,6 +38,8 @@ if (focus)
             or "WBP_GameMenu_v3" or "WBP_GM_MainMenuContainer" or "WBP_GM_TeamOverview3D_Page"
             or "BP_GameMenuScene" or "WBP_CommonActionBarContainer" or "FL_UIHelpers"
             or "BP_ItemInstance_Base" or "BP_ItemInstance_Inventory"
+            or "BP_EnemyBattle_SireneHeart" or "BP_EnemyBattle_Eveque_AlphaParent"
+            or "BP_LU_Stance_RandomDamageOnSwitch" or "BP_LU_Foretell_PropagationOnKill"
             or "BP_GameActionInstance_LoadLevel" or "BP_GameActionInstance_GoToCamp"
             or "BP_GameActionInstance_Cinematic" or "BP_CinematicSystem" or "FL_jRPG_CustomFunctionLibrary"
             or "BP_FunctionLibrary_ConditionCheckerHelpers" or "FL_GameActionHelpers").ToArray();

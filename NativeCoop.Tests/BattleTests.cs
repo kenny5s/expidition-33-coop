@@ -533,6 +533,57 @@ internal static class BattleTests
         var guest=Begin(false);
         check(host.DoString("return menu.read('').defense.seed==4294967295 and hooks.RollCriticalHit~=nil").Boolean,
             "full unsigned host seed reaches the paired Lua observer");
+        foreach (var vm in new[]{host,guest})
+            vm.DoString("""
+                choices=rolls.new(92731)
+                origin=rolls.event("Tower@1",1,2,"act:Heart:Ballet:1","Heart","Party",0,"selector")
+                if role=="join" then
+                    for n=1,11 do rolls.next(choices,"other") end
+                    math.randomseed(192)
+                else math.randomseed(7) end
+                unrelated=math.random()
+                function selectHero(n,roster)
+                    return rolls.choice(choices,origin,n,"Sirene",roster or {3,1,2},{1},0)
+                end
+                function spread(n,roster,charge)
+                    return rolls.choice(choices,origin,n,"ForetellKill",roster or {2,4,6},{4},charge or 3)
+                end
+                if role=="host" then
+                    sirene,aim,native=selectHero(0)
+                    foretell,foe,draws=spread(0)
+                else
+                    foretell,foe,draws=spread(0)
+                    rolls.next(choices,"extra")
+                    sirene,aim,native=selectHero(0)
+                end
+                """);
+        foreach(var name in new[]{"sirene","foretell"})
+        {
+            guest.Globals["remote"]=host.Globals.Get(name).String;
+            check(guest.DoString($"return rolls.agree({name},remote)").Boolean,
+                "opposite callback order and unrelated draws preserve the exact "+name+" decision");
+        }
+        check(host.DoString("""
+            local before=choices.total
+            assert(selectHero(0)==sirene and spread(0)==foretell and choices.total==before)
+            assert(not selectHero(0,{1,2,3}) and not spread(0,nil,4))
+            return native==1 and draws==1 and aim==2 and foe==6
+                and selectHero(1)~=sirene and spread(1)~=foretell
+            """).Boolean,"replays consume no draws, changed eligibility and charges cannot replace committed choices");
+        check(guest.DoString("""
+            local s=rolls.new(92731)
+            local function choose(n,ids,skip,force) return rolls.choice(s,origin,n,"Sirene",ids,skip,0,force) end
+            assert(not rolls.agree(sirene,choose(0,{2,1,3},{1})))
+            assert(not choose(1,{},{}))
+            assert(not choose(1,{2,2},{}) and not choose(1,{2},{1}))
+            assert(not choose(1,{2,3},{3},3))
+            local _,forced,d=choose(1,{3,1,2},{1},2)
+            local _,fallback=choose(2,{3},{3})
+            local _,only=choose(3,{2,1},{1})
+            local _,skip,count=spread(1,nil,0)
+            return forced==2 and d==0 and fallback==3 and only==2 and skip==0 and count==0 and
+                not spread(2,{4}) and not rolls.choice(s,origin,0,"Unknown",{3},{},0) and not rolls.agree(nil,nil)
+            """).Boolean,"refuse absent targets and unknown draws, honor scripts, all-charmed fallback and zero-stack skips");
         check(host.DoString("""
             local x,y=rolls.philox(0x13198a2e,0x243f6a88,0x85a308d3)
             return x==0xdd7ce038 and y==0xf62a4c12

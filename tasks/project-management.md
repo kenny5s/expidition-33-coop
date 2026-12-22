@@ -51,7 +51,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | [T003 · Commit one host-ordered combat event](003-host-combat-events/README.md) | Done | R03 | I01, I02, I03, I05 | — |
 | [T004 · Resolve defense on the assigned controller](004-defense-windows/README.md) | Ready | R04 | I02, I03, I04, I05 | [T003](003-host-combat-events/README.md) |
 | [T005 · Resolve dependent effects before the next use](005-effect-order/README.md) | Done | R04 | I03, I04, I05, I06 | [T003](003-host-combat-events/README.md) |
-| [T006 · Bind remaining random choices to combat events](006-combat-randomness/README.md) | Ready | R03 | I02, I03, I05 | [T003](003-host-combat-events/README.md) |
+| [T006 · Bind remaining random choices to combat events](006-combat-randomness/README.md) | Done | R03 | I02, I03, I05 | [T003](003-host-combat-events/README.md) |
 | [T007 · Find and gate the next scripted transition](007-scripted-transitions/README.md) | Done | R02 | I02, I03, I07 | — |
 | [T008 · Synchronize shared menu selection and confirmation](008-shared-menus/README.md) | Done | R02 | I02, I03, I07 | — |
 | [T009 · Present late reactions without visible rollback](009-delayed-reactions/README.md) | Waiting | R05 | I04, I05, I06 | [T004](004-defense-windows/README.md), [T005](005-effect-order/README.md) |
