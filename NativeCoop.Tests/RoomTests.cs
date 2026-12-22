@@ -226,6 +226,12 @@ internal static class RoomTests
                 await Rebind();
                 var individual=room.BeginDefense(1,3,1,both,both,200,450);
                 await Agree(individual.Opening);
+                var nested=new JumpWindowTests(individual.Opening,true);
+                var manual=new JumpWindowTests(individual.Opening,false);
+                if (size==2) JumpWindowTests.Negative(check,individual.Opening);
+                manual.Manual();
+                check(nested.Waiting && manual.Waiting && !nested.Release(team.Opening),
+                    "nested automatic and repeated manual jump attempts stay held for this exact beat");
                 var hostJump=new BeatResponse(individual.Opening,h0,lune,210,DefenseInput.Jump);
                 var lateJump=new BeatResponse(individual.Opening,g1,verso,449,DefenseInput.Jump);
                 check(individual.Submit(0,hostJump) && individual.Outcome==null && !room.Ready &&
@@ -245,8 +251,10 @@ internal static class RoomTests
                     counter.Finish(0,token,500) && !counter.Finish(0,token,501) && !counter.Release(0,true,800),
                     "one viewer cannot stand in for the other viewers or release while effects are playing");
                 foreach (int pc in clients) counter.Finish(pc,token,700);
-                check(!counter.Release(0,true,699) && !counter.Release(1,true,700) && !counter.Release(0,false,700) &&
-                    counter.Release(0,true,700) && !counter.Release(0,true,701),"host can release an earned counter once after every viewer finishes");
+                bool allowed=nested.Waiting && manual.Waiting && !counter.Release(0,true,699) &&
+                    !counter.Release(1,true,700) && !counter.Release(0,false,700) && counter.Release(0,true,700);
+                check(allowed && nested.Release(individual.Opening) && manual.Release(individual.Opening) &&
+                    !counter.Release(0,true,701),"only the verified release consumes each earned native jump intent once");
                 var prior=room.BeginDefense(1,3,2,both,[lune],200,450);
                 await Agree(prior.Opening);
                 if (!prior.Submit(0,hostJump with {Opening=prior.Opening})) throw new InvalidDataException("Jump refused");

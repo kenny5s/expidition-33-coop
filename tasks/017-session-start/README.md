@@ -12,6 +12,8 @@ Start every private campaign with the host's current checkpoint. Disclose automa
 
 ## Verification
 
+The isolated two-game test on `aa5bbef` repeated the empty guest installation and verified the byte comparison. The assigned guest earned a Perfect on Follow Up with 40/80 ms simulated delay and ±15 ms jitter. Both games reached turn two. After normal exit and private cleanup, Lean checked all five transitions and a single dispatch of the pending skill effect on both instances’ logs.
+
 The room test uses the real enrollment and transfer code across all TLS connections. There is no manual startup trigger in the test. Every confirmed roster requests the first capture exactly once, even with duplicate names. A guest cannot start a second transfer with the same enrollment. The release check also requires all clients to have processed the last host acknowledgment before changing the type of the next network frame.
 
 The follow-up profile checks require Unreal's own input settings marker even when Steam reports the active account. The host cannot capture a slot before connection. The guest checks the active private folder again after download and both peers check it before acknowledging the world. Negative controls cover a missing marker and a second account appearing between download and installation. The latter leaves the first installed pair unchanged, writes no save to the new folder and issues no second load.

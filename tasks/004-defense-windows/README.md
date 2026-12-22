@@ -18,6 +18,8 @@ On Steam 23765773, the character sets its jump flag and attacker at 58027 and 58
 
 [TestJump.py](../../Formal/TestJump.py) checks the two entry points and the manual call, follows the execution stack through both automatic settings and both flag values, and tests six graph mutations. The extracted traces are checked against [JumpWindow](../../Formal/Coop/JumpWindow.lean) by `Formal/Verify.ps1 -Kismet`. The model permits a single release after the matching beat, all responders and presentation. Native expiry wins over a late request.
 
+[JumpWindow.lua](../../NativeCoop.Tests/JumpWindow.lua) and [JumpWindowTests](../../NativeCoop.Tests/JumpWindowTests.cs) exercise the early callback in a private fixture. Nested automatic and repeated manual jump attempts stay held until the room commits both defenders' results and every viewer finishes. A different skill, actor, load, expired attacker or failed invocation cannot reuse the flag. All 1,113 checks passed over `aa5bbef`. The game package does not load the fixture.
+
 The production game still needs a safe interception before the native jump counter and damage callbacks. The proof assumes an early callback can hold the flag before the nested trigger. A post-hook on the parent would be too late. These exercises send replies over TLS with synthetic local times. They do not measure a real enemy defense.
 
 Compare local decisions with the prompt model under asymmetric delay and jitter. Demonstrate that a conflicting or missing report cannot release damage or a counter. Check actual input timing in a private fight.

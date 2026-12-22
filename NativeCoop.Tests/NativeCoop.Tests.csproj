@@ -13,6 +13,7 @@
     <None Update="DualMenu.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="TowerTrial.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="AttackTrial.lua" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="JumpWindow.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Update="CampaignFixture.lua" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
