@@ -7,6 +7,7 @@ param(
     [string]$PrivateCampaign,
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
+    [ValidateSet('None','Queue','Auto')][string]$FollowUp='None',
     [string]$Latency='0',
     [int]$Jitter=0,
     [int]$Seed=33
@@ -91,6 +92,7 @@ if ($meta.kind -cne 'NativeCoop-Dual-1' -or $meta.game -ne $Game -or $meta.view 
 if (Test-Path -LiteralPath $link) {throw 'Unexpected content path. Inspect the previous test before running.'}
 "Verified $($files.Count) private runtime files. Installed mods present."
 if ($Action -in 'Prepare','Check') {return}
+if ($Action -ne 'Recovery' -and $FollowUp -ne 'None') {throw 'Only Recovery can stage a forced follow-up.'}
 if ($Action -ne 'Recovery' -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Only Recovery supports timing and owner choices.'}
 if (($Action -in 'Trial','Solo','Inventory','Attack','Recovery') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
 $options=@{View=$view; Action='Run'; SecondLaunch='Game'; Multiprocess=$true; Compact=$true}
@@ -101,6 +103,7 @@ if ($PrivateCampaign) {
     $options.RecoveryTest=$Action -eq 'Recovery'
     $options.Press=$Press
     $options.GuestOwner=$GuestOwner
+    $options.FollowUp=$FollowUp
     $options.StopAtChoice=$Action -eq 'Trial'
     $options.SoloLoad=$Action -eq 'Solo'
     $options.InventoryTest=$Action -eq 'Inventory'

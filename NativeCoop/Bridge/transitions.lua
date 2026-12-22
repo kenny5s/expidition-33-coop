@@ -688,11 +688,20 @@ local function forcedKey(r,p,f,seed)
         assert((yes(allow) or allow==false or allow==0) and #targets<=32,"invalid queued action")
         p.allow=yes(allow)
         ids[4],ids[5],ids[6]="skill",label,p.allow and 1 or 0
-        targets:ForEach(function(i,v)
-            local n=assert(c.byAddress[v:get():GetAddress()],"unknown forced target")
+        local function append(i,obj)
+            assert(valid(obj),"invalid forced target")
+            local n=assert(c.byAddress[obj:GetAddress()],"unknown forced target")
             assert(c.kinds[n]~="x" and i==#ids-5,"invalid forced target")
             ids[#ids+1]=n
-        end)
+        end
+        -- UE4SS can copy Blueprint array return values into a Lua
+        -- sequence. Reflected array properties use parameter wrappers.
+        if type(targets)=="table" and targets.ForEach==nil then
+            for i in pairs(targets) do
+                assert(type(i)=="number" and i%1==0 and i>=1 and i<=#targets,"invalid forced target index")
+            end
+            for i=1,#targets do append(i,targets[i]) end
+        else targets:ForEach(function(i,v) append(i,v:get()) end) end
         assert(#ids==6+#targets,"incomplete forced targets")
     end
     return table.concat(ids,".")

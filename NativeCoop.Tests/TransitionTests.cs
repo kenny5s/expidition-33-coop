@@ -614,7 +614,7 @@ internal static class TransitionTests
                 function queued:GetClass() return object(306,"Recovery_C") end
                 function queued:GetForcedSkillPreviousTargets() return self.previous end
                 function queued:DoesForcedSkillAllowPlayerChoice() return self.allow end
-                queued.previous,queued.allow=array(other,boss),allow
+                queued.previous,queued.allow=guest and {other,boss} or array(other,boss),allow
                 stats.ForcedSkillOnNextTurn=allow~=nil and queued or nil
                 attacks,skills,choices=0,0,0
                 teamNow=team
@@ -745,6 +745,11 @@ internal static class TransitionTests
                     assert(skills==1 and attacks==0 and choices==(allow and 1 or 0) and not paused and not tx.failed(),message)
                 end
             end
+            beginForced(true,nil,false)
+            queued.previous[0]=queued.previous[1]
+            advanceForced(10)
+            assert(tx.failed() and skills==0)
+            tx.reset()
             beginForced(false,nil,nil)
             return not tx.pending() and not paused and choices==1
             ""","forced turns use the same target with independent draw orders, retain auto priority and resume the skill or menu once");

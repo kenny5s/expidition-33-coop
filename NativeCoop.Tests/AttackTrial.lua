@@ -1,9 +1,10 @@
 -- Private test only. Simulate the same menu choice in both games. The
 -- host alone confirms. Guest approval and execution use the live bridge.
-local function attackTrial(config,entry,recovery,press,guestOwner)
+local function attackTrial(config,entry,recovery,press,guestOwner,followUp)
     local step=entry.step
     local since,selected,secondary,done
     local watch,pressed
+    local queued,executions,handle=nil,0,{}
     local function yes(v) return v==true or v==1 end
     local function record(line)
         local f=assert(io.open(config.folder.."attack.txt","a"))
@@ -29,6 +30,37 @@ local function attackTrial(config,entry,recovery,press,guestOwner)
         pressed=true
         record("native press in phase "..phase)
         actor["Try Activate Skill Combo"](actor)
+    end
+    -- Use the actual running skill so ResetCurrentSkill preserves it.
+    -- Queue on turn one only. In Auto mode the other branch should
+    -- take priority and the same pending script must survive.
+    local function stage(pc,f)
+        if not f or not f.combat or not f.skill or not f.skill:IsValid() or f.round~=1 then return end
+        local m=pc.AC_jRPG_BattleManager
+        local a=m.CurrentCharacter
+        assert(f.map=="Level_Side_CleasTower@1" and f.combat.encounter==1 and
+            a:GetAddress()==f.actors["BP_Verso_Battle2_C.2.Verso"].object:GetAddress() and
+            f.skill:GetClass():GetFName():ToString()=="BP_Battle_SkillScript_PerfectRecovery_C","wrong staging actor or skill")
+        local stats=a.AC_jRPG_CharacterStats
+        assert(not stats.ForcedSkillOnNextTurn or not stats.ForcedSkillOnNextTurn:IsValid(),"already queued")
+        queued=f.skill:GetAddress()
+        stats:ForceSkillOnNextTurn(f.skill)
+        assert(stats.ForcedSkillOnNextTurn:GetAddress()==queued,"queue rejected")
+        local auto=followUp=="auto"
+        if auto then stats:AddForcedAutoAttack(handle,"PrivateTrial") end
+        record("queued current skill for turn two "..followUp)
+        local path="/Game/jRPGTemplate/Blueprints/Basics/BP_jRPG_Character_Battle_Base.BP_jRPG_Character_Battle_Base_C:"..
+            (auto and "ExecuteAttackAction" or "ExecuteSkillScript")
+        local x,y=RegisterHook(path,function(ctx,skill)
+            if m.TurnCount~=2 or ctx:get():GetAddress()~=a:GetAddress() then return end
+            executions=executions+1
+            local q=stats.ForcedSkillOnNextTurn
+            if executions~=1 or (auto and (not q or q:GetAddress()~=queued)) or
+                (not auto and (q and q:IsValid() or skill:get():GetAddress()~=queued)) then
+                record("FAIL forced skill count, identity or priority")
+            else record("executed once "..followUp) end
+        end)
+        assert(type(x)=="number" or type(y)=="number","cannot observe forced execution")
     end
     local function drive(pc,f,settings,guest,tick,tx,waiting)
         if not f or f.mode~="B" or not f.combat or tx.pending() or tx.turnHeld() or waiting or
@@ -82,6 +114,13 @@ local function attackTrial(config,entry,recovery,press,guestOwner)
     end
     entry.step=function(pc,frame,settings,guest,tick,tx)
         local ok,hint,waiting=step(pc,frame,settings,guest,tick,tx)
+        if ok and done and followUp and followUp~="none" and not queued then
+            local success,err=pcall(stage,pc,frame)
+            if not success then
+                queued,pressed=true,true
+                record("FAIL "..tostring(err):gsub("[\r\n]"," "):sub(1,200))
+            end
+        end
         if ok and (not done or watch and not pressed) then
             local success,err=pcall(done and pressOnce or drive,pc,frame,settings,guest,tick,tx,waiting)
             if not success then

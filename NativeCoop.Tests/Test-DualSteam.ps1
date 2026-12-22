@@ -14,6 +14,7 @@ param(
     [switch]$RecoveryTest,
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
+    [ValidateSet('None','Queue','Auto')][string]$FollowUp='None',
     [switch]$SoloLoad,
     [string]$PrivateCampaign,
     [ValidatePattern('\A[0-9]{1,4}(/[0-9]{1,4})?\z')][string]$Latency='0',
@@ -87,6 +88,7 @@ if ($FirstTrial -and (!$PrivateCampaign -or $Action -ne 'Run')) {throw 'FirstTri
 if ($StopAtChoice -and !$FirstTrial) {throw 'StopAtChoice needs FirstTrial.'}
 if ($AttackTest -and (!$privateTree -or !$FirstTrial -or $StopAtChoice)) {throw 'Attack test requires a private first trial.'}
 if ($RecoveryTest -and !$AttackTest) {throw 'Recovery requires a private attack test.'}
+if (!$RecoveryTest -and $FollowUp -ne 'None') {throw 'Forced follow-up requires a private Recovery test.'}
 if (!$RecoveryTest -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Press and GuestOwner require a private Recovery test.'}
 if ($InventoryTest -and (!$privateTree -or !$PrivateCampaign -or $FirstTrial -or $SoloLoad -or $Action -ne 'Run')) {
     throw 'Inventory test requires a separate private campaign run.'
@@ -151,7 +153,7 @@ if ($FirstTrial -or $InventoryTest) {
     $attach='firstTrial(Config,Entry)'
     if ($AttackTest) {
         $code=[IO.File]::ReadAllText("$PSScriptRoot\AttackTrial.lua")+"`n"+$code
-        $attach+=' attackTrial(Config,Entry,'+$RecoveryTest.ToString().ToLowerInvariant()+',"'+$Press.ToLowerInvariant()+'",'+$GuestOwner.ToString().ToLowerInvariant()+')'
+        $attach+=' attackTrial(Config,Entry,'+$RecoveryTest.ToString().ToLowerInvariant()+',"'+$Press.ToLowerInvariant()+'",'+$GuestOwner.ToString().ToLowerInvariant()+',"'+$FollowUp.ToLowerInvariant()+'")'
     }
     $code=$code.Replace($point,'if not Entry then Entry=require("encounter") '+$attach+' end')
     if ($InventoryTest -or $AttackTest) {
@@ -169,7 +171,7 @@ if Config.role=="join" then
                 local line=f:read(128)
                 f:close()
                 if line==Config.id.." join load 1 0\n" then
-                    untilTime=untilTime or os.time()+9
+                    untilTime=untilTime or os.time()+15
                     if os.time()<untilTime then return end
                 end
             end
@@ -340,7 +342,7 @@ try {
     }
     Publish-TestMenu
     $flags='-nosplash -nosound'
-    if ($InventoryTest -or $AttackTest) { $flags+=' -ini:Engine:[ConsoleVariables]:t.MaxFPS=30 -ini:Engine:[ConsoleVariables]:r.ScreenPercentage=65' }
+    if ($InventoryTest -or $AttackTest) { $flags+=' -ini:Engine:[ConsoleVariables]:t.MaxFPS=30 -ini:Engine:[ConsoleVariables]:r.ScreenPercentage=55' }
     if ($Multiprocess) { $flags += ' -multiprocess' }
     $args1='-UserDir="'+$profiles[0].Dir+'" '+[DualWindows]::Options($left,$leftPad)+' '+$flags
     if ($privateTree) {
@@ -443,9 +445,20 @@ try {
                 $commit='script 4 v pick\.Level_Side_CleasTower@1\.1\.1\.\d+\.'+$attack+'\.\d+'
                 $seat=if ($GuestOwner) {2} else {1}
                 $grade='script 5 v grade\.Level_Side_CleasTower@1\.1\.1\.\d+\.\d+\.'+$seat+'\.1\.'+$Press+'0\b'
+                $turnTwo=$log -match 'Matched choice Level_Side_CleasTower@1 encounter 1 turn 2 '
+                if ($FollowUp -ne 'None') {
+                    $forced='script 6 v forced\.Level_Side_CleasTower@1\.1\.2\.7\.'
+                    $forced+=if ($FollowUp -eq 'Auto') {'[pe]\.\d+'} else {'skill\.BP_Battle_SkillScript_PerfectRecovery_C\.'}
+                    if ($turnTwo) {throw 'Expected forced action, saw an ordinary choice.'}
+                    $turnTwo=$log -match "Host .* $forced" -and $log -match "Guest .* $forced" -and
+                        @($profiles | Where-Object {(Get-Content "$($_.Mail)\attack.txt" -Tail 1) -cmatch '^executed once '}).Count -eq 2
+                    if ($FollowUp -eq 'Auto') {
+                        $turnTwo=$turnTwo -and $log -match 'Matched choice Level_Side_CleasTower@1 encounter 1 turn 3 '
+                    }
+                }
                 if ($log -match "Host .* $commit" -and $log -match "Guest .* $commit" -and
                     (!$RecoveryTest -or ($log -match "Host .* $grade" -and $log -match "Guest .* $grade")) -and
-                    $log -match 'Matched choice Level_Side_CleasTower@1 encounter 1 turn 2 ' -and
+                    $turnTwo -and
                     ($log -match 'campaignhost \w+ / campaignjoin \w+' | Select-Object -Last 1) -match 'campaignhost live / campaignjoin live') {
                     $matched=$true
                     'PASS Both games verified the host attack and reached turn two.'
