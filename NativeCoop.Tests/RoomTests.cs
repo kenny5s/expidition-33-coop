@@ -4,10 +4,16 @@ using NativeCoop;
 
 internal static class RoomTests
 {
-    sealed class Game(bool host) : ICampaignGame
+    sealed class Game(bool host) : ICampaignEndpoint
     {
         public bool Host { get; } = host;
-        public bool Requested { get; set; } = host;
+        public bool Requested { get; set; }
+        public int ConnectedCount { get; private set; }
+        public void Connected()
+        {
+            if (++ConnectedCount!=1) throw new InvalidOperationException("Repeated connection");
+            Requested=Host;
+        }
         internal int Captures, Begun, Completed;
         internal Checkpoint? Image;
         internal TaskCompletionSource<Checkpoint> Source=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -33,11 +39,10 @@ internal static class RoomTests
         {
             using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(25));
             var ct=timer.Token;
-            var roster=new CharacterGrants("Test",size+1,true,[ControlRole.Verso,ControlRole.Lune]);
             using var server=new Server(new IPEndPoint(IPAddress.Loopback,0));
             var games=Enumerable.Range(0,size).Select(p=>new Game(p==0)).ToArray();
             var clients=Enumerable.Range(1,size-1).ToArray();
-            var links=clients.ToDictionary(p=>p,p=>new CampaignLink(games[p]));
+            var links=new Dictionary<int,RoomConnection>();
             var host=new Dictionary<int,SslStream>();
             var guest=new Dictionary<int,SslStream>();
             var pair=CampaignGame.BuildId(new byte[32]);
@@ -53,7 +58,8 @@ internal static class RoomTests
                     await using var pending=await accepted;
                     var result=await Task.WhenAll(RoomAdmission.Accept(pending,password,ct),
                         RoomAdmission.Join(wrong,"invalid",ct));
-                    check(!result.Any(ok=>ok) && roster.Clients.SequenceEqual([0]),"bad password gets no membership or save");
+                    check(!result.Any(ok=>ok) && host.Count==0 && games[0].Captures==0,
+                        "bad password gets no membership or save");
                 }
                 foreach (int i in clients)
                 {
@@ -62,28 +68,46 @@ internal static class RoomTests
                     host[i]=await accepted;
                     var admit=await Task.WhenAll(RoomAdmission.Accept(host[i],password,ct),
                         RoomAdmission.Join(guest[i],password,ct));
-                    if (!admit.All(ok=>ok) || !roster.Connect(i)) throw new InvalidDataException("Connection refused");
+                    if (!admit.All(ok=>ok)) throw new InvalidDataException("Connection refused");
                 }
-                foreach (int pc in roster.Clients)
-                    if (!roster.PressY(pc,0) || !roster.EnterName(pc,0,"Alex"))
-                        throw new InvalidDataException("Main controller rejected");
-                check(roster.PressY(1,1) && roster.EnterName(1,1,"Alex") && !roster.PressY(0,1) &&
-                    roster.Start(0) && roster.SeatCount==size+1,$"{size} TLS peers, separate controller capacity");
-                var room=new CampaignRoom(games[0],roster);
+                var enrollment=RoomEnrollment.Host(host,"Test",size+1,["Alex"],ct);
+                var joins=clients.SkipLast(1).ToDictionary(pc=>pc,Join);
+                Task<RoomEnrollment> Join(int pc) => RoomEnrollment.Join(guest[pc],
+                    pc==1 ? ["Alex","Alex"] : [$"Player {pc+1}"],ct);
+                check(!enrollment.IsCompleted && joins.Values.All(t=>!t.IsCompleted) &&
+                    games[0].Captures==0,"one silent guest prevents admission and automatic sharing");
+                joins.Add(size-1,Join(size-1));
+                var enrolled=await enrollment;
+                ControlRole[] unlocked=[ControlRole.Verso,ControlRole.Lune];
+                var endpoint=enrolled.Start(games[0],true,unlocked);
+                var roster=endpoint.Roster;
+                bool duplicateStart=false;
+                try { enrolled.Start(games[0],true,unlocked); }
+                catch (InvalidOperationException) { duplicateStart=true; }
+                check(duplicateStart && games[0].ConnectedCount==1 && games[0].Requested,
+                    "the final roster starts exactly one host capture request");
+                foreach(int pc in clients)
+                {
+                    var member=await joins[pc];
+                    links.Add(pc,member.Start(games[pc],true,unlocked));
+                    var mirror=links[pc].Roster;
+                    check(member.Pc==pc && member.Count==size && mirror.Revision==roster.Revision &&
+                        roster.Clients.All(i=>member.Names(i).SequenceEqual(enrolled.Names(i))),
+                        $"PC{pc+1} confirms every ordered controller in the {size}-PC room before sharing");
+                }
+                check(!roster.PressY(0,1) && roster.Playing && games.All(game=>game.ConnectedCount==1) &&
+                    roster.SeatCount==size+1,$"{size} TLS peers, separate controller capacity");
+                var room=endpoint.Room!;
                 async Task Pump(int[] active)
                 {
                     long now=Environment.TickCount64;
-                    room.Advance(now,ct);
-                    foreach (int i in active) links[i].Advance(now,ct);
-                    await Task.WhenAll(active.Select(async i=>{
-                        var h=host[i]; var g=guest[i];
-                        await Task.WhenAll(room.Write(i,h,ct),links[i].Read(g,ct),
-                            links[i].Write(g,ct),room.Read(i,h,ct));
-                    }));
+                    await Task.WhenAll(active.Select(i=>links[i].Exchange(now,ct)).Append(endpoint.Exchange(now,ct)));
+                    if (links.Values.Any(link=>link.Ready!=endpoint.Ready))
+                        throw new InvalidDataException("Endpoints switched away from checkpoint framing separately");
                 }
                 for(int load=1;load<=2;load++)
                 {
-                    games[0].Requested=true;
+                    if (load>1) games[0].Requested=true;
                     games[0].Source=new(TaskCreationOptions.RunContinuationsAsynchronously);
                     await Pump(clients);
                     check(!room.Ready && games[0].Captures==load && games.All(g=>g.Begun==load-1),

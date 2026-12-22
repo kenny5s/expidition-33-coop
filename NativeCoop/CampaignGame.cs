@@ -6,7 +6,7 @@ namespace NativeCoop;
 
 // A campaign always boots with a fresh, private -UserDir. There is no overlay
 // on the normal save tree, even while Steam synchronizes on launch and exit.
-internal sealed class CampaignGame : ICampaignGame
+internal sealed class CampaignGame : ICampaignEndpoint
 {
     readonly string folder, id, saved, profile, role, account, root;
     string? detectedProfile;
@@ -174,7 +174,7 @@ internal sealed class CampaignGame : ICampaignGame
 
     // Called only after both the authenticated handshake and the roster
     // exchange succeed. Opening a listener cannot start a save transfer.
-    internal void Connected()
+    public void Connected()
     {
         if (Solo || started || !Isolated) throw new InvalidDataException("Campaign profile unavailable at session start.");
         if (!Host) return;

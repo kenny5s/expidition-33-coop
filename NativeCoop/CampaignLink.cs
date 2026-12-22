@@ -13,6 +13,11 @@ internal interface ICampaignGame
     bool Loaded(int epoch);
 }
 
+internal interface ICampaignEndpoint : ICampaignGame
+{
+    void Connected();
+}
+
 // Only negotiated campaign sessions have this prefix before each normal frame.
 // Each side sends its last *completed* load. Payloads are split to keep sending
 // controller status and heartbeats during a long transfer.
