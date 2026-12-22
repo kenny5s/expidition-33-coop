@@ -8,6 +8,7 @@ param(
     [switch]$Multiprocess,
     [switch]$Compact,
     [switch]$FirstTrial,
+    [switch]$StopAtChoice,
     [string]$PrivateCampaign,
     [ValidatePattern('\A[0-9]{1,4}(/[0-9]{1,4})?\z')][string]$Latency='0',
     [ValidateRange(0,1000)][int]$Jitter=0,
@@ -19,9 +20,15 @@ param(
 $ErrorActionPreference='Stop'
 $View=(Resolve-Path -LiteralPath $View).ProviderPath.TrimEnd('\')
 $meta=Get-Content -LiteralPath "$View\NativeCoop.view.json" -Raw | ConvertFrom-Json
-if ($meta.kind -cne 'NativeCoop-Steam-1' -or $meta.view -ne $View -or $meta.id -cnotmatch '^[a-f0-9]{32}$') {throw 'Bad overlay'}
+$privateTree=$meta.kind -ceq 'NativeCoop-Dual-1'
+if ((!$privateTree -and $meta.kind -cne 'NativeCoop-Steam-1') -or $meta.view -ne $View -or $meta.id -cnotmatch '^[a-f0-9]{32}$') {throw 'Bad overlay'}
 $bin='Sandfall\Binaries\Win64'
 $game=$meta.game
+if ($privateTree) {
+    if ($View -ne "$((Resolve-Path "$PSScriptRoot\..").ProviderPath)\.local\private-engine\Play" -or
+        $Action -ne 'Restore' -and (!$Multiprocess -or $SecondLaunch -ne 'Game')) {throw 'Expected the private test launcher.'}
+    $game=$View
+}
 $base=Split-Path -Parent $View
 $scripts="$View\$bin\ue4ss\Mods\NativeCoop\Scripts"
 $backup="$base\DualBackup"
@@ -71,6 +78,7 @@ Assert-TestClosed
 if ($Action -eq 'Restore') {Restore-TestScripts; return}
 if ($PrivateCampaign -and $MenuTestSeconds) {throw 'Choose a menu test or a private campaign.'}
 if ($FirstTrial -and (!$PrivateCampaign -or $Action -ne 'Run')) {throw 'FirstTrial requires a private campaign run.'}
+if ($StopAtChoice -and !$FirstTrial) {throw 'StopAtChoice needs FirstTrial.'}
 if (!$PrivateCampaign -and ($Latency -ne '0' -or $Jitter -or $Seed -ne 33)) {throw 'Network simulation requires a private campaign.'}
 $times=$Latency.Split('/')
 $down=[int]$times[0]
@@ -104,10 +112,13 @@ foreach ($file in $files) {
         throw "Missing installed script $file"
     }
 }
-if (!(Test-Path -LiteralPath "$game\$bin\ue4ss\NativeCoop-$($meta.id).view") -or
+if ($privateTree) {
+    $content=Get-Item -LiteralPath "$View\Sandfall\Content"
+    if ($content.LinkType -ne 'Junction' -or $content.LinkTarget -ne "$($meta.game)\Sandfall\Content") {throw 'Missing private content junction.'}
+} elseif (!(Test-Path -LiteralPath "$game\$bin\ue4ss\NativeCoop-$($meta.id).view") -or
     !(Test-Path -LiteralPath "$game\Sandfall\Content\Paks\~mods\NativeCoop-$($meta.id).view")) {throw 'Mount this Play view first'}
 $steam=(Get-Process -Name steam | Select-Object -First 1).Path
-if (!$steam -or !(Test-Path -LiteralPath "$game\Expedition33_Steam.exe")) {throw 'Expected a running Steam client and the registered installation'}
+if (!$steam -or !(Test-Path -LiteralPath "$($meta.game)\Expedition33_Steam.exe")) {throw 'Expected a running Steam client and the registered installation'}
 $code=[IO.File]::ReadAllText("$source\main.lua")
 $config='local Config = require("bridge_config")'
 $call='local ok, err=pcall(Menu.draw,world,controller,mapName=="Level_MainMenu",tick,Battle.hint)'
@@ -285,8 +296,14 @@ try {
     Publish-TestMenu
     $flags='-nosplash -nosound'
     if ($Multiprocess) { $flags += ' -multiprocess' }
-    $args1='-applaunch 1903340 -UserDir="'+$profiles[0].Dir+'" '+[DualWindows]::Options($left,$leftPad)+' '+$flags
-    Start-Process -FilePath $steam -ArgumentList $args1 -WindowStyle Hidden
+    $args1='-UserDir="'+$profiles[0].Dir+'" '+[DualWindows]::Options($left,$leftPad)+' '+$flags
+    if ($privateTree) {
+        [IO.File]::WriteAllText("$($profiles[0].Dir)\steam_appid.txt",'1903340',[Text.Encoding]::ASCII)
+        $parent=Start-Process -FilePath "$game\$bin\SandFall-Win64-Shipping.exe" -WorkingDirectory $profiles[0].Dir -Environment @{SteamAppId='1903340';SteamGameId='1903340'} -ArgumentList $args1 -WindowStyle Normal -PassThru
+        if ($parent.WaitForExit(3000)) {throw "Private Steam host exited with code $($parent.ExitCode)."}
+    } else {
+        Start-Process -FilePath $steam -ArgumentList ('-applaunch 1903340 '+$args1) -WindowStyle Hidden
+    }
     Wait-TestTitle $profiles[0]
     $args2='-UserDir="'+$profiles[1].Dir+'" '+[DualWindows]::Options($right,$rightPad)+' '+$flags
     $second=if ($SecondLaunch -eq 'Game') {"$game\$bin\SandFall-Win64-Shipping.exe"} else {"$game\Expedition33_Steam.exe"}
@@ -330,6 +347,8 @@ try {
     if ($driver) {
         [IO.File]::WriteAllText("$session\play","start")
         $repairs=@(0,0)
+        $choiceLimit=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $matched=$false
         while (!$driver.HasExited -and !(Test-Path -LiteralPath "$session\stop")) {
             for ($j=0; $j -lt 20; $j++) {
                 Update-TestInput $false
@@ -346,6 +365,18 @@ try {
                 if ($child.HasExited -and $child.ExitCode -ne 0) {throw 'Guest exited abnormally during the private test.'}
                 break
             }
+            if ($StopAtChoice) {
+                $log=Get-Content -LiteralPath "$session.log" -Tail 100
+                if ($log -match '\b(conflict|scriptError)\b') {throw 'Private trial conflict.'}
+                $lastPhase=@($log -match 'campaignhost \w+ / campaignjoin \w+') | Select-Object -Last 1
+                if ($log -match 'Matched choice Level_Side_CleasTower@1 encounter 1 turn 1 ' -and
+                    $lastPhase -match 'campaignhost live / campaignjoin live') {
+                    $matched=$true
+                    'PASS Both private games reached a matching first choice.'
+                    break
+                }
+                if ([datetime]::UtcNow -gt $choiceLimit) {throw 'No agreed first choice before deadline.'}
+            }
             # Recheck independently of the title probe. Never overwrite live lobby mail.
             foreach ($i in 0,1) {
                 $p=$profiles[$i]
@@ -360,6 +391,7 @@ try {
             }
         }
         if ($driver.HasExited -and $driver.ExitCode -ne 0) {throw "Dual session ended. See $session.err"}
+        if ($StopAtChoice -and !$matched) {throw 'Incomplete trial.'}
     }
 } finally {
     "Released keyboard window cursor confinement $($navigation.Releases) times."

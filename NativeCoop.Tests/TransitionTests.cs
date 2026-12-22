@@ -494,9 +494,13 @@ internal static class TransitionTests
                 stats.ForcedSkillOnNextTurn=allow~=nil and queued or nil
                 attacks,skills,choices=0,0,0
                 teamNow=team
+                function stats:HasForcedAutoAttack()
+                    local value=hooks.HasForcedAutoAttack(arg(self))
+                    if value~=nil then return value end
+                    return teamNow~=nil
+                end
                 function bm:OnPlayerCharacterTurnStart()
-                    local auto=arg(teamNow~=nil)
-                    hooks.HasForcedAutoAttack(arg(stats),auto)
+                    local auto=arg(stats:HasForcedAutoAttack())
                     local side=arg(teamNow)
                     if auto:get() then hooks.GetTeam(arg(stats),side) end
                     if auto:get() and (side:get()==1 or side:get()==2) then

@@ -12,6 +12,10 @@ Check whether the reviewed output parameters and candidate arrays are writable a
 
 ## Verification
 
+Steam build 23765773 with the original co-op mod v0.9.6 and the private bridge based on `bfb7476`. The [unattended launcher](../../NativeCoop.Tests/Testing.md#automated-windows-test-without-a-mount) verified 39 runtime files, two separate title screens and separate profile handshakes. The first trial exposed a missing output argument on the real `HasForcedAutoAttack` hook. The bridge now re-reads the pure predicate under a reentry guard. The retry reached Verso on turn 1 on both sides. Lean checked map arrival, trial selection and battle entry in order. Both test processes closed, the bridge was restored and the junction detached.
+
+The trial stopped before the first player choice. It did not exercise a positive forced action, queue mutation, QTE or enemy hit. Those checks remain open.
+
 Record the game and mod builds, scenario, first differing callback if any, and a sanitized summary of both traces. Keep raw traces local. A post-dispatch warning alone cannot establish prevention.
 
 ## Relevant files

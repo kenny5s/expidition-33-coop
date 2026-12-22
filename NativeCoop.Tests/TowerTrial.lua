@@ -48,11 +48,11 @@ local function firstTrial(config,entry)
         end
     end
     entry.step=function(pc,frame,settings,guest,tick,tx)
-        local ok,hint=step(pc,frame,settings,guest,tick,tx)
+        local ok,hint,waiting=step(pc,frame,settings,guest,tick,tx)
         if ok and not selected and not blocked then
             local success,err=pcall(drive,pc,frame,settings,guest,tick,tx)
             if not success then blocked=true log("stopped "..tostring(err)) end
         end
-        return ok,hint
+        return ok,hint,waiting
     end
 end

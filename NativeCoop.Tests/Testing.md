@@ -53,6 +53,24 @@ For a live test, use two PCs on the same build and a disposable private campaign
 3. Compare shields, HP, AP, counters, passive deaths and revivals at the next turn. If results conflict, stop and have the host reload the shared checkpoint. Verify both games resume from the same state.
 4. Repeat with added latency. Record the move name, assigned player, both RTT readings, first differing result and any sync warning. Exclude private invites and saves.
 
+## Automated Windows test without a mount
+
+Use [Test-LocalInstall.ps1](Test-LocalInstall.ps1) in a normal PowerShell 7.4+ session with Steam signed in, the game closed, no active overlay, the original co-op mod already installed and the pinned loader ZIP at `.local\ue.zip`. Set `$game` to the registered Steam installation and `$prior` to an existing disposable host campaign under `Campaigns`. Use only the reviewed first-trial spawn described below.
+
+```powershell
+dotnet build NativeCoop.Tests -c Release
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Prepare
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Check
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Menu
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Trial -PrivateCampaign $prior
+```
+
+Run Prepare once. Subsequent runs verify the private runtime against Steam. The launcher uses a temporary directory junction **inside** `.local\private-engine\Play\Sandfall` to read the installed Content folder. It creates no system-wide redirects, changes no UAC settings and never deploys scripts or assets through that junction. The private tree includes local game binaries. Never publish it. Keep Steam updates and game verification idle.
+
+Menu checks both private titles. Trial creates two new profiles, connects them over loopback, enters the first tower trial and stops at a matched turn-one choice with live control on both sides. Append `-Latency 40/80 -Jitter 15 -Seed 42` to exercise delay. Neither mode requires controller input. The launcher requests a normal close, verifies script restoration and detaches only its own junction. If interrupted, keep the game closed and inspect the private test tree before retrying. Never delete anything inside the linked Content directory.
+
+Run `lake env lean --run CheckTransitions.lean <session.log>` from Formal on the new log in `.local\private-engine\DualRuns`. Expect three consecutive events. The same verified event may appear again while the other observer prepares the next one, provided that side has not yet advanced. Earlier keys, regressions and skipped phases still fail.
+
 ## Optional Windows title-screen experiment
 
 This experiment needs a mounted Steam overlay prepared from this checkout, Steam running, the game closed and PowerShell 7.4 or later. Use a disposable overlay and remove any custom save-directory launch options. Both instances can share the UE4SS diagnostic log. No personal save is imported. Leave both games at their menus during the title test.

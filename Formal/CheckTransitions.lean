@@ -9,12 +9,19 @@ structure Head where
   key : String := ""
   host : Option Phase := none
   guest : Option Phase := none
+  previous : Option String := none
 
 def Head.complete (h : Head) : Bool :=
   h.host == some .verified && h.guest == some .verified
 
 def observeHead (h : Head) (host : Bool) (serial : Nat) (key phase : String) : Except String Head := do
-  let h : Head ← if serial == h.serial + 1 && h.complete then pure { serial } else pure h
+  -- One observer may have moved to the next event while the other
+  -- republishes its last verified ticket with a new world or battle frame.
+  -- This is a stutter only until that observer sends its next preparation.
+  if serial + 1 == h.serial && h.previous == some key && phase == "v" &&
+      (if host then h.host else h.guest).isNone then return h
+  let h : Head ← if serial == h.serial + 1 && h.complete then
+    pure { serial, previous := some h.key } else pure h
   unless h.serial == serial && (h.key == "" || h.key == key) do
     throw s!"Unexpected serial or key at {serial} {key}"
   let own := if host then h.host else h.guest
@@ -37,6 +44,16 @@ private def exampleTrace (steps : List (Bool × String)) : Bool :=
 #guard exampleTrace [(false,"p"),(true,"p"),(true,"c"),(false,"d"),(true,"v"),(false,"v")]
 #guard !exampleTrace [(true,"p"),(false,"p"),(false,"d"),(true,"c"),(true,"v"),(false,"v")]
 #guard !exampleTrace [(true,"p"),(false,"p"),(true,"c"),(false,"d"),(true,"v")]
+
+private def overlap : Head :=
+  { serial := 3, previous := some "tower", key := "battle", host := some .prepared }
+#guard (observeHead overlap false 2 "tower" "v").toOption.any (fun h =>
+  h.serial == 3 && h.guest.isNone && h.host == some .prepared && !h.complete)
+#guard (observeHead overlap true 2 "tower" "v").toOption.isNone
+#guard (observeHead overlap false 2 "other" "v").toOption.isNone
+#guard (observeHead overlap false 2 "tower" "d").toOption.isNone
+#guard (observeHead overlap false 1 "tower" "v").toOption.isNone
+#guard (observeHead {overlap with guest := some .prepared} false 2 "tower" "v").toOption.isNone
 
 -- Stronger completion criterion for the isolated first-trial fixture.
 -- A verified prefix can still end in a stuck dialogue or mismatched world.

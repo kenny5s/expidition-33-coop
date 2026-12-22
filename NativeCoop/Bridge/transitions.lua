@@ -433,13 +433,26 @@ local function hideSkill(p)
 end
 
 local function checkAuto(r,ctx,out)
-    if not valid(r.pc) or not r.pc:IsInBattle() then return end
+    if r.readingAuto or not valid(r.pc) or not r.pc:IsInBattle() then return end
     local m=r.pc.AC_jRPG_BattleManager
     local a=valid(m) and m.CurrentCharacter
     local s=ctx:get()
     if not valid(a) or yes(a["Enemy?"]) or not sameObject(a.AC_jRPG_CharacterStats,s)
         or r.pc:GetWorld():GetAddress()~=r.world then return end
-    local auto=yes(out:get())
+    -- UE4SS omits ReturnValue on this Blueprint. Read the same pure
+    -- reference-counter predicate once, guarding its nested post hook.
+    -- Named output parameters (Team, PreventPlayerChoice) stay writable.
+    local raw
+    if out then raw=out:get()
+    else
+        r.readingAuto=true
+        local ok,value=pcall(function() return s:HasForcedAutoAttack() end)
+        r.readingAuto=nil
+        assert(ok,"cannot inspect forced auto predicate")
+        raw=value
+    end
+    assert(yes(raw) or raw==false or raw==0,"invalid forced auto predicate")
+    local auto=yes(raw)
     local skill=s.ForcedSkillOnNextTurn
     local p=r.forced
     if not p and not auto and not valid(skill) then return end
@@ -452,7 +465,7 @@ local function checkAuto(r,ctx,out)
         p={stats=s,actor=a,manager=m,round=m.TurnCount,auto=auto,skill=valid(skill) and skill or nil}
         r.forced=p
     end
-    if not first or r.failed or not r.forcedHooks then out:set(false) end
+    if out and (not first or r.failed or not r.forcedHooks) then out:set(false) end
     assert(sameObject(p.stats,s),"overlapping forced players")
     hideSkill(p)
     assert(first and r.forcedHooks and not r.failed,"duplicate or unsupported forced turn")
@@ -967,7 +980,10 @@ local function install(spec)
             and callback~=checkAuto and callback~=checkedQueue and callback~=getTeam and callback~=playerTurn
             and callback~=timelineClock then return end
         local ok,err=pcall(callback,r,...)
-        if not ok then stop(r,err) end
+        if not ok then
+            stop(r,err)
+            if callback==checkAuto then return false end
+        end
     end)
     if type(a)=="number" or type(b)=="number" then
         bound[path]=fn:GetAddress()
