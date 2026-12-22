@@ -24,7 +24,7 @@ local pages = {
     listen={{"Copy Invite","copy"},{"Check Pads","test"},{"Close Lobby","back"}},
     dial={{"Cancel","back"}},
     paired={{"Disconnect","back"}},
-    campaignhost={{"Load and Share","load"},{"Disconnect","back"}},
+    campaignhost={{"Disconnect","back"}},
     campaignjoin={{"Disconnect","back"}}
 }
 for n=0,8 do

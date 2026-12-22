@@ -25,7 +25,7 @@ internal sealed class CampaignGame : ICampaignGame
     internal string? Backup { get; private init; }
 
     // Keep legacy clients and save sessions separate even with identical script builds.
-    public static byte[] BuildId(byte[] build) => SHA256.HashData((byte[])[.. "campaign-3"u8, .. build]);
+    public static byte[] BuildId(byte[] build) => SHA256.HashData((byte[])[.. "campaign-4"u8, .. build]);
 
     public static async Task<CampaignGame> Create(string folder, string id, string role, string? source,
         CancellationToken ct)
@@ -176,9 +176,12 @@ internal sealed class CampaignGame : ICampaignGame
         }
     }
 
-    public void Request()
+    // Called only after both the authenticated handshake and the roster
+    // exchange succeed. Opening a listener cannot start a save transfer.
+    internal void Connected()
     {
-        if (!Host || started || !Isolated) throw new InvalidOperationException("Waiting for private game folder");
+        if (Solo || started || !Isolated) throw new InvalidDataException("Campaign profile unavailable at session start.");
+        if (!Host) return;
         started = true;
         Volatile.Write(ref request, 1);
     }

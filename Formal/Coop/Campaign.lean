@@ -99,6 +99,22 @@ def Sound (s : Machine) : Prop :=
 theorem init_sound (session seed) : Sound (init session seed) := by
   simp [init, Sound]
 
+/-- Private campaign startup, after both local games have identified their
+profiles. The host supplies the snapshot. The guest supplies no slot or path. -/
+def admit (session : Nat) (image : Save) (authenticated roster profiles : Bool) : Option Machine :=
+  if authenticated && roster && profiles then
+    some (step (init session image) (.beginLoad .host image true))
+  else none
+
+theorem startup_disarmed {session image authenticated roster profiles s}
+    (ok : admit session image authenticated roster profiles = some s) :
+    authenticated = true ∧ roster = true ∧ profiles = true ∧
+    s.ticket = ⟨session,1,image⟩ ∧ s.installed = none ∧
+    ready s host = false ∧ ready s guest = false ∧ Sound s := by
+  simp [admit] at ok
+  obtain ⟨⟨⟨auth,players⟩,privateDirs⟩,rfl⟩ := ok
+  simp [auth,players,privateDirs,step,init,ready,Sound]
+
 theorem step_sound (s : Machine) (e : Event) (hs : Sound s) : Sound (step s e) := by
   unfold step
   split

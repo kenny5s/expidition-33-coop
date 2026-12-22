@@ -29,7 +29,7 @@ internal sealed class CampaignLink(ICampaignGame game)
     long started;
     internal bool Ready => epoch != 0 && completed == epoch && acknowledged == epoch;
     internal int Epoch => epoch;
-    internal string Status => Ready ? "" : epoch == 0 ? (game.Host ? "Load host checkpoint" : "Waiting for host checkpoint") :
+    internal string Status => Ready ? "" : epoch == 0 ? (game.Host ? "Preparing host checkpoint" : "Waiting for host checkpoint") :
         capture != null ? "Reading host checkpoint" : outgoing != null ? "Sending checkpoint" :
         !launched ? "Receiving checkpoint" : completed != epoch ? "Loading checkpoint" : "Waiting for peer to load";
 

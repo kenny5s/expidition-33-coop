@@ -1,0 +1,28 @@
+# T017 · Download the host checkpoint at session start
+
+[Project plan](../project-management.md#task-list) · [Requirement R01](../project-management.md#requirements) · [Invariants I01, I03, I07](../project-management.md#invariants)
+
+Start every private campaign with the host's current checkpoint. Disclose automatic sharing before the host copies the invite. Independent-save sessions and private solo play stay separate.
+
+## Acceptance checks
+
+- [x] Opening the lobby alone sends no data. An authenticated campaign connection with a completed roster starts one load without a second menu command.
+- [x] An empty guest receives the selected slot and its index. Check their bytes against the private host snapshot. A wrong profile or a repeated start cannot issue a second transfer.
+- [x] Keep gameplay disarmed through a one-sided completion. Confirm startup with two private game instances and allow later host reloads through the existing path.
+
+## Verification
+
+The changes over `9870dd0` start campaign load 1 after authenticated roster exchange and a fresh local isolation check. Both peers require the updated campaign build. [The player guide](../../NativeCoop/START-HERE.md) and the launcher disclose sharing before an invite is copied.
+
+Lean 4.24 checked `startup_disarmed` with the existing ready-agreement proof. The 868 regression checks include a profile change during the handshake, a duplicate start, guest-only join, refused solo sharing, exact initial and reload images, a delayed guest and interruption. On Steam 23765773 the two-instance driver connected two fresh private profiles without issuing a menu load. The empty guest received the exact host slot and index. Both games entered Clea's Tower on load 1 and reached live control. A later inventory probe failed independently. Both games closed, the bridge was restored and the junction detached. The test used loopback on one machine. [T014](../014-two-pc-trial/README.md) covers the physical network.
+
+The dual-instance test must start directly after both sides connect. Assert the guest starts with an empty slot and compare both transferred files at the load command. Confirm both games report the same map and campaign load.
+
+## Relevant files
+
+- [Campaign startup](../../NativeCoop/Lobby.cs)
+- [Private profile and installation](../../NativeCoop/CampaignGame.cs)
+- [Transfer protocol](../../NativeCoop/CampaignLink.cs)
+- [Session model](../../Formal/Coop/Campaign.lean)
+- [Two-game driver](../../NativeCoop.Tests/DualLive.cs)
+- [Campaign regressions](../../NativeCoop.Tests/CampaignTests.cs)

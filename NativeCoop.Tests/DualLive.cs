@@ -150,6 +150,14 @@ internal static class DualLive
             await Pause();
         }
         Console.WriteLine("Both private profiles verified.");
+        string PrivateSave(CampaignGame game) =>
+            Directory.EnumerateDirectories(CampaignFiles.Ordinary(Path.Combine(game.UserDir,"Saved","SaveGames")))
+                .Where(p=>Path.GetFileName(p).Length==17).Single();
+        var expected=CampaignFiles.Read(PrivateSave(hc),0).Encode();
+        string destination=PrivateSave(gc);
+        if (File.Exists(Path.Combine(destination,Checkpoint.FileName(0))))
+            throw new InvalidDataException("Expected an empty guest slot before joining.");
+        bool installed=false;
         await Choose(h,"open","copy");
         gd.Ticket=hd.Ticket;
         await Choose(g,"multi","join","paste","connect");
@@ -158,8 +166,7 @@ internal static class DualLive
             await Pump();
             if (h.Page=="p1" || g.Page=="p2") throw new IOException("Loopback handshake failed.");
         }
-        await h.Choose("load");
-        if (!hc.Started) throw new InvalidDataException("Host rejected the private load.");
+        if (!hc.Started) throw new InvalidDataException("Campaign did not automatically start the host checkpoint.");
         deadline.CancelAfter(Timeout.Infinite);
         try
         {
@@ -167,6 +174,15 @@ internal static class DualLive
             {
                 await Pump();
                 if (h.Page!="campaignhost" || g.Page!="campaignjoin") throw new IOException("Loopback disconnected.");
+                if (!installed && File.ReadAllText(Path.Combine(gf,"campaign.txt")) == $"{gm.Id} join load 1 0\n")
+                {
+                    if (!CampaignFiles.Read(destination,0).Encode().SequenceEqual(expected))
+                        throw new InvalidDataException("Downloaded guest slot or index differs from the host.");
+                    installed=true;
+                    Console.WriteLine("PASS Automatic guest download matched both private host files.");
+                }
+                if (!installed && (h.Status?.Phase=="live" || g.Status?.Phase=="live"))
+                    throw new InvalidDataException("Gameplay resumed before verification of the initial download.");
             }
         }
         finally

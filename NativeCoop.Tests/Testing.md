@@ -74,6 +74,8 @@ Run `lake env lean --run CheckTransitions.lean <session.log>` from Formal on the
 
 Solo creates a disposable last-host reference in the new session directory, waits for both titles and loads the host side alone. It checks the archival pair against the previous private checkpoint before and after load and verifies the new continuation. The guest stays at its title. There is no remote connection.
 
+Each private dual campaign checks that the guest slot is initially empty. The driver opens the lobby, connects and waits for automatic startup. It compares both installed guest files byte for byte with the host checkpoint at the first load command. Look for `PASS Automatic guest download matched both private host files.` and both profiles reaching `live` on the same map. A successful transfer alone cannot prove a successful load.
+
 ## Optional Windows title-screen experiment
 
 This experiment needs a mounted Steam overlay prepared from this checkout, Steam running, the game closed and PowerShell 7.4 or later. Use a disposable overlay and remove any custom save-directory launch options. Both instances can share the UE4SS diagnostic log. No personal save is imported. Leave both games at their menus during the title test.

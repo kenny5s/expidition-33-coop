@@ -17,7 +17,7 @@ These are properties the design must preserve. An uncovered path remains an open
 
 | ID | What must stay true |
 | --- | --- |
-| I01 | The host owns campaign progress. Shared loads use an identified checkpoint and matching index. Guest campaign writes stay outside normal saves. The overlay restores the original installation view. |
+| I01 | The host owns campaign progress. Every admitted campaign session starts by transferring the selected host checkpoint and matching index into a fresh private guest profile. Both peers must confirm the load before gameplay. Guest writes stay outside normal saves. The overlay restores the original installation view. |
 | I02 | Only a current grant can authorize input. A guest cannot independently start a shared transition. Network data cannot select an arbitrary local object or function. Movement correction grants no authority. |
 | I03 | A committed event matches the session, load, serial and decision context. A continuation runs at most once. Stale messages, duplicates and messages from an earlier load cannot release a later event. |
 | I04 | The assigned player judges a reaction against the agreed local window. A delayed report does not turn a success into a miss. Silence is unresolved. One player's follow-up cannot close another player's valid window early. |
@@ -31,7 +31,7 @@ The current baseline is the pushed build `bfb7476`. The task list distinguishes 
 
 | ID | Player outcome | Baseline and remaining gap | Tasks |
 | --- | --- | --- | --- |
-| R01 | Host a save and load it automatically on the guest. | Private checkpoint transfer and reload exist. Verify mode changes, interrupted loads and preservation of normal progress. | [T010](010-campaign-saves/README.md) |
+| R01 | Sync the current host save and load it automatically on joining. | Verify the transfer at authenticated session start, interrupted loads, mode changes and preservation of normal progress. | [T010](010-campaign-saves/README.md) · [T017](017-session-start/README.md) |
 | R02 | Explore as one party and share menus, encounters, travel and results. | P1 leads. Some paths can wait for agreement. Others are observed after they start. Cursor and travel coverage is incomplete. | [T007](007-scripted-transitions/README.md) · [T008](008-shared-menus/README.md) · [T016](016-exploration/README.md) |
 | R03 | Start the same attack, resolve the assigned QTE and agree on the outcome. | Target checks, forced turns, grade exchange and selected shared rolls exist. Native hook behavior and full host resolution remain open. | [T001](001-offline-combat-guards/README.md) · [T002](002-live-combat-guards/README.md) · [T003](003-host-combat-events/README.md) · [T006](006-combat-randomness/README.md) |
 | R04 | Defend assigned characters or the whole party and resolve effects in game order. | P1 is the default group defender. Compared local results can still disagree. Some mechanics require host observations or further evidence. | [T004](004-defense-windows/README.md) · [T005](005-effect-order/README.md) · [T015](015-mechanics-evidence/README.md) |
@@ -62,6 +62,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | [T014 · Validate a complete private trial on two PCs](014-two-pc-trial/README.md) | Waiting | R08 | I01, I02, I03, I04, I05, I06, I07 | [T002](002-live-combat-guards/README.md) |
 | [T015 · Close one combat-model coverage gap](015-mechanics-evidence/README.md) | Done | R04 | I05, I06 | — |
 | [T016 · Keep exploration smooth across a transition](016-exploration/README.md) | Done | R02 | I02, I03, I07 | — |
+| [T017 · Download the host checkpoint at session start](017-session-start/README.md) | Done | R01 | I01, I03, I07 | [T010](010-campaign-saves/README.md) |
 
 ## Maintaining the plan
 

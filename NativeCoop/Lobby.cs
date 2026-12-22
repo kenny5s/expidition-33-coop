@@ -47,7 +47,7 @@ internal sealed class MenuMailbox(string folder)
         ("defense", "one" or "individual" or "back") => true,
         ("duo" or "trio", "seat1" or "seat2" or "back") or ("trio", "seat3") => true,
         ("listen", "copy" or "test" or "back") or ("dial" or "paired", "back") => true,
-        ("campaignhost", "load" or "back") or ("campaignjoin", "back") => true,
+        ("campaignhost" or "campaignjoin", "back") => true,
         _ => Roster.Allowed(page,action)
     };
 
@@ -163,6 +163,9 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             var layout = player.Layout;
             return Page switch
             {
+                "p1" when campaign != null => "Open Lobby shares the save and index when a guest joins",
+                "p2" when campaign != null => "Connect to download the host save into a private profile",
+                "listen" when campaign != null => "Joining guest receives your save and index. Keep invite private",
                 "p1" => $"Host  /  {layout.Slots(true)} ready    {layout.Slots(false)} virtual    /    {DefenseLabel}",
                 "p2" => $"Guest  /  {layout.Slots(false)} ready    {layout.Slots(true)} virtual    /    {DefenseLabel}",
                 "listen" => $"Waiting for guest    /    Host {layout.Host}    Guest {layout.Guest}    /    {DefenseLabel}",
@@ -243,7 +246,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 Show(campaign.Host ? "Use Multiplayer then Host in this profile" : "Use Multiplayer then Join in this profile");
                 return;
             }
-            if (campaign.Started && action is not ("back" or "load"))
+            if (campaign.Started && action != "back")
             {
                 Show("Restart the launcher for a fresh campaign");
                 return;
@@ -328,9 +331,6 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             switch (action)
             {
                 case "test": testing = Environment.TickCount64 + 6000; break;
-                case "load":
-                    if (campaign is { Host: true, Started: false }) campaign.Request();
-                    break;
                 case "open":
                     server = new Server(devices.Bind(), player.Layout, Defender);
                     stop = new();
@@ -372,6 +372,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 message = null;
                 testing = 0;
                 campaignLink = campaign == null ? null : new CampaignLink(campaign);
+                campaign?.Connected();
                 play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink, Defender).Run(peer, stop!.Token);
                 return;
             }

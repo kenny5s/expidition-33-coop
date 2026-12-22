@@ -143,7 +143,7 @@ internal static class CampaignTests
         check(!zeroHost.Game.Isolated,"Steam account unavailable: an imported slot and index cannot establish identity");
         File.WriteAllText(Path.Combine(zeroHost.Path,"EnhancedInputUserSettings.sav"),"from game");
         check(zeroHost.Game.Isolated,"Steam account unavailable: title screen confirmed the selected private host profile");
-        zeroHost.Game.Request();
+        zeroHost.Game.Connected();
         zeroHost.Game.Begin(1,null);
         File.WriteAllText(Path.Combine(zeroHost.Box,"campaign-status.txt"),zeroHost.Id+" loaded 1\n");
         check(zeroHost.Game.Loaded(1),"verified host can continue its campaign");
@@ -152,6 +152,7 @@ internal static class CampaignTests
         var wrong = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(continued.Path)!,"76561000000000002"));
         File.WriteAllText(Path.Combine(wrong.FullName,"EnhancedInputUserSettings.sav"),"wrong profile");
         check(!continued.Game.Isolated,"unreported Steam ID cannot connect to another profile's campaign");
+        Reject(continued.Game.Connected,"a profile change during the handshake blocks automatic sharing");
         File.WriteAllText(Path.Combine(privateRoot,"last-76561000000000002.txt"),"unrelated");
         bool ambiguous = false;
         try { await Unreported("host",null); } catch (InvalidDataException) { ambiguous=true; }
@@ -161,6 +162,8 @@ internal static class CampaignTests
         Directory.CreateDirectory(zeroGuest.Path);
         File.WriteAllText(Path.Combine(zeroGuest.Path,"EnhancedInputUserSettings.sav"),"from game");
         check(zeroGuest.Game.Isolated,"guest accepts the game's sole private profile");
+        zeroGuest.Game.Connected();
+        check(!zeroGuest.Game.Requested && !zeroGuest.Game.Started,"a guest never requests a local save when joining");
         zeroGuest.Game.Begin(1,checkpoint);
         File.WriteAllText(Path.Combine(zeroGuest.Box,"campaign-status.txt"),zeroGuest.Id+" ready 1\n");
         check(!zeroGuest.Game.Loaded(1) && CampaignFiles.Read(zeroGuest.Path,0).Encode().SequenceEqual(checkpoint.Encode()) &&
@@ -170,9 +173,10 @@ internal static class CampaignTests
         var copy = await CampaignGame.Prepare(root, host, hostId, account, "host",
             Path.Combine(source, "EXPEDITION_0.sav"), default);
         string local = Path.Combine(copy.UserDir, "Saved", "SaveGames", account);
-        check(!copy.Isolated && !copy.Requested && !copy.Started, "import does not share or load until explicit request");
+        check(!copy.Isolated && !copy.Requested && !copy.Started, "import alone does not start a transfer");
         File.WriteAllText(Path.Combine(host,"campaign-status.txt"), hostId+" isolated 0\n");
-        copy.Request();
+        copy.Connected();
+        Reject(copy.Connected,"a repeated handshake cannot cause a second initial transfer");
         check(copy.Requested && copy.Isolated && (await copy.Capture(default)).Encode().SequenceEqual(checkpoint.Encode()),
             "host reads only the selected private campaign copy");
         copy.Begin(1,null);
@@ -200,6 +204,7 @@ internal static class CampaignTests
         File.WriteAllText(Path.Combine(host,"campaign-status.txt"),soloId+" isolated 0\n");
         check(!solo.Isolated,"private solo requires the game-created marker for this account");
         File.WriteAllText(Path.Combine(soloPath,"EnhancedInputUserSettings.sav"),"test");
+        Reject(solo.Connected,"private solo cannot share a save at session start");
         solo.Begin(1,null);
         File.WriteAllText(Path.Combine(host,"campaign-status.txt"),soloId+" loaded 1\n");
         check(!solo.Loaded(2) && solo.Loaded(1),"only the confirmed private solo load becomes current");
@@ -439,6 +444,8 @@ internal static class CampaignTests
         check(h.Page == "p1", "campaign fails closed before proof of isolation");
         hostEngine.Poll(h);
         await h.Choose("open");
+        check(!host.Started && !host.Requested && h.Note.Contains("save and index"),
+            "listening advertises automatic sharing without reading or transferring a checkpoint");
         await h.Choose("copy");
         gd.Invite = hd.Invite;
         await g.Choose("multi");
@@ -459,14 +466,30 @@ internal static class CampaignTests
         }
         await SpinUntil(() => h.Page == "campaignhost" && g.Page == "campaignjoin");
         await g.Choose("load");
-        check(!host.Started && !guest.Started && !MenuMailbox.Allowed(g.Page, "load"), "only the campaign host can initiate sharing");
+        check(host.Started && !MenuMailbox.Allowed(h.Page,"load") && !MenuMailbox.Allowed(g.Page, "load"),
+            "the authenticated host starts once without a load command from either menu");
         await h.Choose("load");
         int n = 1;
         async Task Confirm()
         {
             await SpinUntil(() => hostEngine.Calls == n && guestEngine.Calls == n);
+            Checkpoint Installed(CampaignGame game) =>
+                CampaignFiles.Read(Path.Combine(game.UserDir,"Saved","SaveGames",account),0);
+            check(Installed(host).Encode().SequenceEqual(Installed(guest).Encode()),
+                $"private slot and index match the current host image before entering load {n}");
             check(hd.Player!.Output == default && gd.Player!.Output == default, "no input during a real campaign transfer");
             hostEngine.Enter();
+            for (int i=0;i<15;i++)
+            {
+                await h.Advance();
+                await g.Advance();
+                hostEngine.Poll(h);
+                guestEngine.Poll(g);
+                await Task.Delay(15,token);
+            }
+            check(hostEngine.Calls==n && guestEngine.Calls==n && hd.Player!.Output==default &&
+                gd.Player!.Output==default && !h.WindupSettings.StartsWith('L'),
+                "a slow guest keeps both controls neutral and does not repeat the download");
             guestEngine.Enter();
             hd.Player!.Scene = gd.Player!.Scene = State.Parse($"Zone@{n} W Hero 0 0 0 0 0 0 0 0 +{n}");
             await SpinUntil(() => gd.Player.Output == pad && h.Status?.Phase=="live" && g.Status?.Phase=="live");

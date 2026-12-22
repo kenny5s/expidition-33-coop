@@ -142,6 +142,8 @@ internal static class Launcher
             if (role!=null && !solo && (Listed("SandFall-Win64-Shipping") || Listed("Expedition33_Steam")))
                 throw new InvalidOperationException("Close the game before copying a campaign.");
             CampaignGame? campaign = role == null || solo ? null : await CampaignGame.Create(bridge.Folder, mailbox.Id, role, source, ct);
+            if (campaign is { Host:true, Solo:false })
+                Console.WriteLine("Keep the invitation private. Joining downloads the selected host save and its index, which may include other slot metadata.");
             if (campaign?.Backup is {} saved)
                 Console.WriteLine($"Verified mode-change backup in {saved}");
             if (campaign != null) build = CampaignGame.BuildId(build);
