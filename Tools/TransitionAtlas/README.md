@@ -10,6 +10,13 @@ dotnet run --project Tools/TransitionAtlas -c Release --no-restore -- "$Game\San
 python -I -X utf8 Tools/TransitionAtlas/review.py .local/atlas dist/transition-audit-23765773
 ```
 
+For the focused travel and inventory scan use the same game path. It writes to a separate private `paths-focus` directory. The checker pins the reviewed operands and walks the actual teleport graph, including both stack returns, every combination of five branch answers and a mutation that would execute the failure action during a hold.
+
+```powershell
+dotnet run --project Tools/TransitionAtlas -c Release --no-restore -- "$Game\Sandfall\Content\Paks" Mappings.usmap .local/atlas --focus
+python -I -X utf8 Tools/TransitionAtlas/focus.py .local/atlas
+```
+
 A review of Steam build 23765773 found 19,039 nonlocalized world and Blueprint packages under `/Game`, including 11,953 worlds, with 59,978 function exports. The scanner reads nested function expressions and records the containing statement offset. The review fails if package or function totals, selected call counts, or the expected use of the overlap predicate change. The raw candidates in `.local/atlas/paths/hits.tsv` include unrelated names. The review writes `sites.csv` with the group, call, package, caller, statement, instruction and resolved owner when available.
 
 | Selected direct calls | Count | What to inspect |

@@ -8,7 +8,8 @@ using Newtonsoft.Json.Linq;
 using System.Security.Cryptography;
 
 // Read installed, unencrypted content only. Never enumerate ~mods or saved profiles.
-if (args.Length != 3) throw new ArgumentException("Expected Steam Paks folder, mappings, and private cache folder");
+bool focus = args.Length == 4 && args[3] == "--focus";
+if (args.Length != 3 && !focus) throw new ArgumentException("Expected Steam Paks folder, mappings, and private cache folder, optionally --focus");
 string output = Path.GetFullPath(args[2]);
 Directory.CreateDirectory(output);
 string decoder = Path.Combine(output, "oodle-data-shared.dll");
@@ -28,7 +29,16 @@ var list = registry.PreallocatedAssetDataBuffers
  .Where(a => a.AssetClass.Text.Contains("Blueprint") || a.AssetClass.Text == "World")
  .Select(a => a.PackageName.Text)
  .Where(p => p.StartsWith("/Game/") && !p.StartsWith("/Game/L10N/")).Distinct().OrderBy(n => n).ToArray();
-string dir = Path.Combine(output, "paths");
+// A focused rescan must never overwrite the whole-game evidence.
+if (focus)
+    list = list.Where(p => p.StartsWith("/Game/LevelTools/BP_jRPG_MapTeleportPoint",StringComparison.Ordinal)
+        || p.StartsWith("/Game/UI/Widgets/InGame_Menu/Items/",StringComparison.Ordinal)
+        || p.Split('/')[^1] is "BP_LevelExit" or "BP_FL_ManorDoorHelpers" or "BP_GPE_ManorPortal"
+            or "BP_jRPG_SavePointDialog" or "BP_CampManager" or "WBP_SavePointMenu" or "WBP_PauseMenu"
+            or "WBP_InGame_Menu" or "BP_GameActionInstance_LoadLevel" or "BP_GameActionInstance_GoToCamp"
+            or "BP_GameActionInstance_Cinematic" or "BP_CinematicSystem" or "FL_jRPG_CustomFunctionLibrary"
+            or "BP_FunctionLibrary_ConditionCheckerHelpers" or "FL_GameActionHelpers").ToArray();
+string dir = Path.Combine(output, focus ? "paths-focus" : "paths");
 Directory.CreateDirectory(dir);
 using var log = new StreamWriter(Path.Combine(dir, "hits.tsv")) { AutoFlush = true };
 using var stat = new StreamWriter(Path.Combine(dir, "totals.tsv")) { AutoFlush = true };
@@ -70,7 +80,7 @@ foreach (var name in list)
                 count++; funcs++;
                 if (fn.ScriptBytecode == null) { bad++; continue; }
                 var data = JObject.FromObject(fn);
-                if (reviewed.Contains(name))
+                if (focus || reviewed.Contains(name))
                     flows.WriteLine(Newtonsoft.Json.JsonConvert.SerializeObject(new { package=name, function=fn.Name.ToString(), code=data["ScriptBytecode"] }));
                 foreach (var n in data["ScriptBytecode"]?.OfType<JObject>() ?? [])
                 {

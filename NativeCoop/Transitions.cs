@@ -120,7 +120,7 @@ internal sealed class Transitions
             var eventId=local ?? remote ?? prior;
             var label=eventId?.Key.Split('.')[0] switch {
                 "pick" => "Attack target", "grade" => "QTE", "verdict" => "Victory",
-                "rewards" => "Rewards", "forced" => "Forced turn", _ => "Transition"
+                "rewards" => "Rewards", "forced" => "Forced turn", "portal" => "Map portal", _ => "Transition"
             };
             FirstConflict=$"{label} {eventId?.Serial} after {Verified} verified";
         }

@@ -27,6 +27,13 @@ internal static class TransitionTests
             "1:p:41:map.a|1:p:41:map.a","1:p:41:map.a/b","1:p:41:invoke.fn","1:p:41:map."+new string('x',385)})
             bad(()=>State.Parse(world+"|"+text),"malformed scripted receipt");
         var p=state.Script!;
+        var portal=p with {Key="portal.Forest@1.4_Camp.4_West"};
+        foreach(string detail in new[]{"portal.Forest@2.4_Camp.4_West","portal.Forest@1.4_Camp.4_East"})
+        {
+            var pair=new Transitions();
+            check(pair.Advance(true,portal,portal with {Key=detail},0)==null && pair.Failed &&
+                pair.FirstConflict=="Map portal 1 after 0 verified","portal load and spawn must match before commitment");
+        }
         var h=new Transitions();
         var g=new Transitions();
         var c=p with {Phase='c',Tick=42};
@@ -202,6 +209,33 @@ internal static class TransitionTests
             function prepare(load,serial,tick)
                 tx.step({interact={load=load,serial=serial,tick=tick}},10)
             end
+            function portalTest(guest,allowed)
+                start(guest)
+                pc.Pawn=pawn
+                gate=object(301,"Path_4")
+                gate.LevelDestination={DataTable=object(302,"Levels"),RowName=fname("Camp")}
+                gate.DestinationSpawnPointTag={TagName=fname("West.Main")}
+                gate.ReturnSpawnPointTag={TagName=fname("Forest")}
+                gate.ConditionToEnterLevel={}
+                gate.GameActionOnConditionFailed={GameActionInline=object(303,"Failed")}
+                gate.allowed,gate.fallback,gate.writes,gate.failures=allowed,true,0,0
+                function gate:GetClass() return object(304,"BP_jRPG_MapTeleportPoint_C") end
+                function gate:IsOverlappingActor(who) return who==pc.Pawn and not self.gone end
+                function gate:ProcessChangeMap()
+                    local out=arg(self.allowed)
+                    hooks.CheckOptionalCondition(nil,nil,arg(self),out)
+                    if out:get() then
+                        self.writes=self.writes+1
+                        hooks.ChangeMapByName(nil,arg(self.LevelDestination.RowName),arg(self.DestinationSpawnPointTag))
+                    else
+                        local valid=arg(self.fallback)
+                        hooks.IsValidGameActionWrapper(nil,nil,arg(self),valid)
+                        if valid:get() then self.failures=self.failures+1 end
+                    end
+                end
+                gate:ProcessChangeMap() gate:ProcessChangeMap()
+                assert(gate.writes==0 and gate.failures==0 and tx.wire(5):find("|2:p:5:portal.Forest@1.",1,true)==1)
+            end
             zone=object(8,"Zone_1")
             function zone:GetClass() return object(9,"Trigger_C") end
             calls=0
@@ -216,6 +250,46 @@ internal static class TransitionTests
             """);
         void Lua(string code,string name)=>check(lua.DoString(code).Boolean,name);
         CombatChoices(lua,check);
+        Lua("""
+            for _,guest in ipairs({false,true}) do
+                portalTest(guest,true)
+                step(2,5,guest and "c" or "d")
+                assert(gate.writes==0)
+                local approve=guest and "d" or "c"
+                step(2,5,approve) step(2,6,approve)
+                assert(gate.writes==1 and gate.failures==0 and not tx.failed())
+                tx.leave()
+                tx.begin(pc,{map="Camp@2"},guest,9)
+                step(2,9,approve) step(2,10,"v") step(2,11,"r")
+                assert(tx.wire(12)=="|3:p:12:travel.Forest@1.Camp.West.Main")
+                step(3,12,approve) step(3,13,"v") step(3,14,"r")
+                assert(gate.writes==1 and tx.wire(15)=="|4:p:15:map.Camp@2.arrive")
+            end
+            return true
+            ""","map teleport holds both branches before area writes and preserves nested travel through arrival");
+        Lua("""
+            portalTest(true,false)
+            step(2,5,"d") step(2,6,"d")
+            assert(not tx.failed() and gate.failures==1 and gate.writes==0)
+            portalTest(false,false)
+            gate.fallback=false
+            step(2,5,"c")
+            return tx.failed() and gate.failures==0 and gate.writes==0
+            ""","only an agreed negative portal decision can dispatch the original failure wrapper once");
+        Lua("""
+            for i=1,6 do
+                portalTest(true,true)
+                if i==1 then gate.gone=true
+                elseif i==2 then gate.allowed=false
+                elseif i==3 then gate.LevelDestination.RowName=fname("Changed")
+                elseif i==4 then gate.DestinationSpawnPointTag.TagName=fname("Changed")
+                elseif i==5 then gate.ReturnSpawnPointTag.TagName=fname("Changed")
+                else tx.leave() tx.begin(pc,{map="Other@2"},true,6) end
+                step(2,5,"d")
+                assert(tx.failed() and gate.writes==0 and gate.failures==0)
+            end
+            return true
+            ""","departed, ineligible, retargeted and previous-world portals cannot consume an old release");
         Lua("""
             fight(false)
             local f={mode="B",round=3,action="choose:Monoco:-:0",combat={encounter=1,cue=":t1:-"}}

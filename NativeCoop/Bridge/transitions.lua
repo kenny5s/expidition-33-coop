@@ -87,6 +87,7 @@ function Tx.leave()
     r.turn=nil
     r.victory,r.pc,r.manager=nil,nil,nil
     r.prompts,r.inspected,r.passing,r.exploring=nil,nil,nil,nil
+    r.portal,r.portalCheck,r.crossing=nil,nil,nil
     for _,q in ipairs(r.queue) do
         if q.apply or q.finish then stop(r,"world replaced before release") break end
     end
@@ -322,8 +323,92 @@ local function prompts(r,offer,tick)
     end
 end
 
-local function travel(_,_,destination,spawn)
-    Tx.request("travel",destination:get():ToString().."."..spawn:get().TagName:ToString())
+-- BP_jRPG_MapTeleportPoint.ProcessChangeMap. Suppressing the true branch
+-- alone runs GameActionOnConditionFailed. Suppress the fallback as well
+-- and bind the decision only after both results are available locally.
+local function portalActor(r,context)
+    local actor=context:get()
+    if valid(actor) and name(actor:GetClass())=="BP_jRPG_MapTeleportPoint_C" and
+        valid(actor:GetWorld()) and actor:GetWorld():GetAddress()==r.world then return actor end
+end
+
+local function portalKey(actor,allowed,fallback)
+    local level=actor.LevelDestination
+    assert(valid(level.DataTable) and level.RowName:ToString()~="None","invalid portal destination")
+    local function label(obj) return valid(obj) and name(obj) or "None" end
+    local wrapper=actor.GameActionOnConditionFailed
+    local parts={name(actor),name(level.DataTable),level.RowName:ToString(),
+        actor.DestinationSpawnPointTag.TagName:ToString(),actor.ReturnSpawnPointTag.TagName:ToString(),
+        label(actor.ConditionToEnterLevel.ConditionChecker),label(wrapper.GameActionReference),
+        label(wrapper.GameActionInline),allowed and "yes" or "no",fallback and "yes" or "no"}
+    -- Gameplay tags can contain dots. Preserve field boundaries.
+    for i,value in ipairs(parts) do parts[i]=tostring(#value).."_"..value end
+    return table.concat(parts,".")
+end
+
+local function condition(r,_,_,context,out)
+    if not r.portalHooks then return end
+    local actor=portalActor(r,context)
+    if not actor then return end
+    local allowed=out:get()==true or out:get()==1
+    local p=r.crossing
+    local pass=p and not r.failed and not p.checked and p.addr==actor:GetAddress() and p.allowed==allowed
+    if not pass then
+        out:set(false)
+        assert(out:get()==false or out:get()==0,"cannot hold teleport condition")
+    end
+    if pass then p.checked=true end
+    if not pass or not allowed then
+        r.portalCheck={addr=actor:GetAddress(),allowed=allowed,pass=pass}
+    end
+    if p and not pass then stop(r,"portal condition changed") end
+end
+
+local function fallback(r,_,_,context,out)
+    local check=r.portalCheck
+    if not check then return end
+    local actor=portalActor(r,context)
+    if not actor or actor:GetAddress()~=check.addr then return end
+    r.portalCheck=nil
+    local exists=out:get()==true or out:get()==1
+    local p=r.crossing
+    if check.pass and p and not r.failed and p.fallback==exists then
+        p.rejected=true
+        return
+    end
+    out:set(false)
+    assert(out:get()==false or out:get()==0,"cannot hold portal fallback")
+    if r.failed then return end
+    assert(not p,"portal failure action changed")
+    local key=portalKey(actor,check.allowed,exists)
+    if r.portal then
+        assert(r.portal.key==key and r.portal.addr==check.addr,"overlapping portals")
+        return
+    end
+    local intent={key=key,addr=check.addr,allowed=check.allowed,fallback=exists,map=r.map,world=r.world,
+        dest=actor.LevelDestination.RowName:ToString(),tag=actor.DestinationSpawnPointTag.TagName:ToString()}
+    r.portal=intent
+    Tx.request("portal",key,function()
+        assert(r.portal==intent and intent.world==r.world and intent.map==r.map and near(r,actor)
+            and actor:GetAddress()==intent.addr and actor:GetWorld():GetAddress()==r.world
+            and portalKey(actor,intent.allowed,intent.fallback)==key,"stale portal")
+        r.crossing=intent
+        local ok=pcall(function() actor:ProcessChangeMap() end)
+        r.crossing=nil
+        assert(ok and intent.checked and (intent.allowed and intent.traveled or
+            not intent.allowed and intent.rejected),"portal dispatch incomplete")
+        if not intent.allowed then r.portal=nil end
+    end)
+end
+
+local function travel(r,_,destination,spawn)
+    local dest,tag=destination:get():ToString(),spawn:get().TagName:ToString()
+    local p=r.crossing
+    if p and p.allowed then
+        assert(p.checked and not p.traveled and dest==p.dest and tag==p.tag,"unexpected portal travel")
+        p.traveled=true
+    end
+    Tx.request("travel",dest.."."..tag)
 end
 local function cinema(_,_,params)
     local id=params:get().Cinematic_LevelSequence_ID_91_4BF2F07945DDA6A45F872BB126F199C0:ToString()
@@ -963,6 +1048,8 @@ local hooks={
     {trigger,"TryRegisterInteract",register},
     {trigger,"ExecuteGameActionOnInteract",executed},
     {trigger,"ShouldExecuteGameActionOnInteract",interact},
+    {"/Game/Gameplay/ConditionChecker/BP_FunctionLibrary_ConditionCheckerHelpers","CheckOptionalCondition",condition},
+    {"/Game/Gameplay/GameActionsSystem/FL_GameActionHelpers","IsValidGameActionWrapper",fallback},
     {"/Game/Gameplay/GameActionsSystem/BP_GameActionExecutorComponent","ExecuteGameActionInternal",action},
     {"/Game/Gameplay/CinematicSystem/BP_CinematicSystem","TriggerCinematic",cinema},
     {library,"ChangeMapByName",travel},
@@ -978,7 +1065,7 @@ local function install(spec)
         local r=run
         if not r or not r.world or r.failed and callback~=overlap and callback~=interact and callback~=validate
             and callback~=checkAuto and callback~=checkedQueue and callback~=getTeam and callback~=playerTurn
-            and callback~=timelineClock then return end
+            and callback~=timelineClock and callback~=condition and callback~=fallback then return end
         local ok,err=pcall(callback,r,...)
         if not ok then
             stop(r,err)
@@ -1010,16 +1097,20 @@ function Tx.begin(pc,frame,guest,tick)
     end
     if tick>=r.retry or frame.mode=="B" and (not r.pickHook or not r.forcedHooks or frame.skill and not r.comboHooks) then
         r.retry=tick+40
-        local parents,combos,forced=0,0,0
+        local parents,combos,forced,portals=0,0,0,0
         for _,spec in ipairs(hooks) do
             local ok,linked=pcall(install,spec)
             if not ok then stop(r,linked) break end
             if linked and (spec[3]==register or spec[3]==executed) then parents=parents+1 end
+            if linked and (spec[3]==condition or spec[3]==fallback or spec[3]==travel and spec[2]=="ChangeMapByName") then
+                portals=portals+1
+            end
             if spec[1]==targeting then r.pickHook=linked end
             if linked and spec[1]==timeline then combos=combos+1 end
             if linked and (spec[1]==statsClass or spec[1]==targetsClass or spec[3]==playerTurn) then forced=forced+1 end
         end
         r.hasParents=parents==2
+        r.portalHooks=portals==3
         r.comboHooks=combos==6
         r.forcedHooks=forced==6
     end
@@ -1074,6 +1165,7 @@ end
 
 function Tx.step(settings,tick)
     local r=run
+    if r and r.portalCheck then stop(r,"missing synchronous portal fallback") end
     if r and r.forced and not r.failed then
         local ok,err=pcall(prepareForced,r,settings,tick)
         if not ok then stop(r,err) end

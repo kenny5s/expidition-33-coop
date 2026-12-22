@@ -228,4 +228,32 @@ theorem dispatch_requires_authority (p : Parent) (e n h : Bool) (a : Report)
     cases hp : a.phase <;> cases c <;> cases h <;> simp_all [consume]
 
 end Interaction
+
+namespace Portal
+
+/-- The caller branches first on admission, then on an optional failure
+wrapper. Forcing the first answer alone is insufficient. -/
+inductive Effect | quiet | travel | failure deriving DecidableEq, Repr
+
+def parent (eligible wrapper : Bool) : Effect :=
+  if eligible then .travel else if wrapper then .failure else .quiet
+
+def replay (host matched near eligible wrapper : Bool) (a : Report)
+    (serial first now ticket : Nat) (cmd : Command) : Effect :=
+  let approved := Interaction.resume .execute matched near host a serial first now ticket cmd
+  let pass := approved == .action
+  parent (pass && eligible) (pass && wrapper)
+
+theorem false_alone_can_dispatch : parent false true = .failure := rfl
+
+theorem both_branches_require_permission (h m n e w : Bool) (a : Report) (s f t u : Nat)
+    (c : Command) (effect : replay h m n e w a s f t u c ≠ .quiet) :
+    m = true ∧ n = true ∧ a.phase = .prepared ∧ s = a.serial ∧
+    current f t u = true ∧ c = (if h then .commit else .apply) := by
+  have ok : Interaction.resume .execute m n h a s f t u c = .action := by
+    cases eq : Interaction.resume .execute m n h a s f t u c <;>
+      simp [replay,eq,parent] at effect ⊢
+  exact (Interaction.dispatch_requires_authority _ _ _ _ _ _ _ _ _ _ ok).2
+
+end Portal
 end Coop.Transitions

@@ -25,10 +25,18 @@ The host decides travel, encounters, shared menus and story progression. A guest
 | Inventory | Guest menu toggle waits for the host. Page agreement gates subsequent P1 controls. | Cursor positions, local system menus and raw desktop input can differ. |
 | Trigger zone overlap | The reviewed eligibility predicate returns before its parent dispatches the wrapper. Hold a true output and re-evaluate the local parent on commit. | Requires the hook and writable output on that game build. |
 | Trigger zone interaction | Defer a positive predicate until the parent identifies itself. Register the prompt locally on the next exploration poll. Require matching actor class and name before running the inner action. | The outer button event can play audio and remove the prompt before agreement. Arbitrary NPCs and other interaction classes have separate code. |
-| Travel | Observe named and asset travel helpers and compare arrival on the new map and load. | Level exits, streaming and direct engine travel can already have started. |
+| Travel | Hold both outcomes of the base map teleport point's eligibility check when all three hooks are linked. Compare named or asset travel and verify arrival on the new map and load. | Other exits, streaming, direct engine travel and missing hooks can leave only after-the-fact evidence. |
 | Cinematics and game actions | Observe cinematic IDs and selected transition-bearing action classes. The guest can hold a recognized sequence at its first sample. | Earlier script effects, latent calls and short sequences may precede observation. |
 | Combat and results | Compare arrival, roster, turn, damage history and confirmed result. Check the result again after the screen disappears. | Defeat, escape, native effects and save writes can precede a receipt. |
 | Victory camera | Try to pause game time after the game accepts victory and before the camera delays. Compare the verdict and recheck the local manager and pending revivals before resuming. | Synchronous victory can bypass the hold. A roll before approval stops co-op but can still award loot. |
+
+## Base map teleport point
+
+On Steam 23765773 the base player's box overlap calls `ProcessChangeMap`. A missing content check can pause the game and show a local download dialog before the gate. When content is present or no check is requested, the optional condition runs. Its own queries have already run by the time the adapter sees its output. A custom condition with side effects needs separate review.
+
+The adapter targets exactly `BP_jRPG_MapTeleportPoint_C`. It forces the entry check and the subsequent failure-wrapper check false on the first pass. Neither branch can act while waiting. The two peers must independently reach matching portals, including actor, table, row, spawn tags, checker, failure action and branch. The authenticated ticket carries only the local queue serial and sample age. At release the same local actor must still overlap the pawn in the same world. Its destination must still match. The game rechecks admission. A changed result stops the stream before the parent dispatches. A denial can execute its own approved failure action once.
+
+On success the parent adjusts music and writes the area before looking up the level. A failed row lookup can therefore leave an area write even though no travel was recorded. Treat that as a terminal failure. A valid row updates the return tag conditionally, then calls named travel. The bridge checks that nested request and retains it across world replacement ahead of the new map arrival. Matching the arrival confirms the shared map and load. Native delivery of the two output parameters and the arrival spawn still need a live crossing. Interactable teleport subclasses and Manor portals remain separate paths.
 
 ## Targeted actions and attack timing
 
