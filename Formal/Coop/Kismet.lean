@@ -1,0 +1,239 @@
+import Coop.CombatChoice
+
+namespace Coop.Kismet
+open CombatChoice
+
+/-! A control-flow slice of two synchronous Blueprint call chains.
+A call gets a fresh execution-flow stack. Returning discards the callee's
+pending flow entries. No asynchronous, latent or nested delegate semantics
+are assumed here. Unrelated branches may take either edge on every visit. -/
+
+inductive Turn where
+  | regular | heroes | enemies | forcedOnly | forcedThenChoose
+  deriving DecidableEq, Repr
+
+inductive Scene where
+  | pick (allowed : Bool)
+  | attack (grade : Grade)
+  | effect (windowOpen : Bool)
+  | turn (kind : Turn)
+  deriving DecidableEq, Repr
+
+inductive Event where
+  | validate | request | targets | execute | confirmed
+  | attempt | closeWindow | setSuccess | askPerfect | setPerfect
+  | successFalse | perfectFalse | successTrue | perfectFromTest
+  | remember | notify | interrupt
+  | readTimeline | diagnostic | activate
+  | checkAuto | randomHero | randomEnemy | autoAttack | checkForced | forceSkill | choose
+  deriving DecidableEq, Repr
+
+open Event
+
+def expected : Scene → List Event
+  | .pick false => [validate]
+  | .pick true => [validate, request, targets, execute, confirmed]
+  | .effect false => [activate]
+  | .effect true => [diagnostic, activate]
+  | .turn .regular => [checkAuto, checkForced, choose]
+  | .turn .heroes => [checkAuto, randomHero, targets, autoAttack]
+  | .turn .enemies => [checkAuto, randomEnemy, targets, autoAttack]
+  | .turn .forcedOnly => [checkAuto, checkForced, targets, forceSkill]
+  | .turn .forcedThenChoose => [checkAuto, checkForced, targets, forceSkill, choose]
+  | .attack .expired => [readTimeline]
+  | .attack .failedPress => [readTimeline, attempt, closeWindow, successFalse, perfectFalse,
+                             remember, notify, interrupt]
+  | .attack .success => [readTimeline, attempt, setSuccess, askPerfect, successTrue, perfectFromTest, remember, notify]
+  | .attack .perfect => [readTimeline, attempt, setSuccess, askPerfect, setPerfect, successTrue, perfectFromTest,
+                         remember, notify]
+
+inductive Test where
+  | either | rejected | input | fresh | successful | perfect | windowOpen
+  | auto | otherThanTeamOne | otherThanTeamTwo | forced | allowChoice
+  deriving DecidableEq, Repr
+
+-- The selected follower timeline is fresh and uninterrupted. A failed
+-- press closes the window before TryActivate. Expiry supplies no input.
+def test (scene : Scene) : Test → Option Bool
+  | .either => none
+  | .rejected => some (scene == .pick false)
+  | .input => some (scene != .attack .expired)
+  | .fresh => some true
+  | .successful => some (scene == .attack .success || scene == .attack .perfect)
+  | .perfect => some (scene == .attack .perfect)
+  | .windowOpen => some (scene == .effect true)
+  | .auto => some (scene == .turn .heroes || scene == .turn .enemies)
+  | .otherThanTeamOne => some (scene != .turn .heroes)
+  | .otherThanTeamTwo => some (scene != .turn .enemies)
+  | .forced => some (scene == .turn .forcedOnly || scene == .turn .forcedThenChoose)
+  | .allowChoice => some (scene != .turn .forcedOnly)
+
+inductive Op where
+  | jump (dst : Nat)
+  | push (dst next : Nat)
+  | pop
+  | branch (cond : Test) (yes no : Nat)
+  | popUnless (cond : Test) (next : Nat)
+  | emit (event : Event) (next : Nat)
+  | invoke (event : Event) (callee next : Nat)
+  | ret
+  deriving DecidableEq, Repr
+
+structure Point where
+  pc : Nat
+  stack : List Nat
+  caller : Option (Nat × List Nat)
+  trace : List Event
+  deriving DecidableEq, Repr
+
+def start : Point := ⟨0, [], none, []⟩
+
+def popped (s : Point) : Option Point :=
+  match s.stack with
+  | [] => none
+  | i :: rest => some { s with pc := i, stack := rest }
+
+def alternatives (t : Option Bool) (yes : Point) (no : Option Point) : Option (List Point) :=
+  match t with
+  | some true => some [yes]
+  | some false => no.map (fun x => [x])
+  | none => no.map (fun x => [yes,x])
+
+-- none is an invalid execution, some [] is a normal top-level return.
+def next (program : List Op) (scene : Scene) (s : Point) : Option (List Point) := do
+  match ← program[s.pc]? with
+  | .jump i => return [{ s with pc := i }]
+  | .push i n => return [{ s with pc := n, stack := i :: s.stack }]
+  | .pop => return [← popped s]
+  | .branch t y n => alternatives (test scene t) { s with pc := y } (some { s with pc := n })
+  | .popUnless t y => alternatives (test scene t) { s with pc := y } (popped s)
+  | .emit e i => return [{ s with pc := i, trace := s.trace ++ [e] }]
+  | .invoke e i n =>
+    if s.caller.isSome then none
+    else return [⟨i, [], some (n,s.stack), s.trace ++ [e]⟩]
+  | .ret =>
+    match s.caller with
+    | none => return []
+    | some (n,stack) => return [⟨n,stack,none,s.trace⟩]
+
+def returns (program : List Op) (s : Point) : Bool :=
+  decide (program[s.pc]? = some .ret ∧ s.caller = none)
+
+-- The witness is untrusted. Check closure even at loop back-edges.
+-- A native refusal before the first monitored effect may return early.
+def early : Scene → Bool
+  | .pick _ | .attack _ => true
+  | _ => false
+
+def valid (program : List Op) (scene : Scene) (s : Point) : Bool :=
+  s.trace.isPrefixOf (expected scene) &&
+  (!returns program s || (early scene && s.trace.isEmpty) || s.trace == expected scene)
+
+def closed (program : List Op) (scene : Scene) (cover : List Point) : Bool :=
+  cover.contains start && cover.all fun s =>
+    valid program scene s && (next program scene s).any (fun xs => xs.all cover.contains)
+
+inductive Reach (program : List Op) (scene : Scene) : Point → Prop where
+  | init : Reach program scene start
+  | step {a b xs} : Reach program scene a → next program scene a = some xs →
+      b ∈ xs → Reach program scene b
+
+theorem invariant {p : List Op} {c : Scene} {cover : List Point}
+    (ok : closed p c cover = true) {s : Point} (run : Reach p c s) :
+    s ∈ cover ∧ valid p c s = true ∧ (next p c s).isSome = true := by
+  simp only [closed, Bool.and_eq_true, List.contains_iff_mem, List.all_eq_true] at ok
+  have visited : s ∈ cover := by
+    induction run with
+    | init => exact ok.1
+    | @step a b xs _ step mem ih =>
+      have edges := (ok.2 a ih).2
+      rw [step] at edges
+      have all : xs.all cover.contains = true := edges
+      exact List.contains_iff_mem.mp (List.all_eq_true.mp all b mem)
+  have facts := ok.2 s visited
+  refine ⟨visited,facts.1,?_⟩
+  cases h : next p c s <;> simp_all
+
+-- An independent concrete path must reach a complete return. Merely
+-- proving that no execution can make progress would otherwise pass.
+def follows (p : List Op) (c : Scene) (s : Point) : List Point → Bool
+  | [] => returns p s && s.trace == expected c
+  | x :: xs => (next p c s).any (fun ys => ys.contains x) && follows p c x xs
+
+theorem witness {p : List Op} {c : Scene} {s : Point} {path : List Point}
+    (fromStart : Reach p c s) (ok : follows p c s path = true) :
+    ∃ t, Reach p c t ∧ returns p t = true ∧ t.trace = expected c := by
+  induction path generalizing s with
+  | nil =>
+    simp [follows] at ok
+    exact ⟨s,fromStart,ok⟩
+  | cons x xs ih =>
+    simp only [follows, Bool.and_eq_true] at ok
+    cases h : next p c s with
+    | none => simp [h] at ok
+    | some ys =>
+      have member : x ∈ ys := by simpa [h] using ok.1
+      exact ih (.step fromStart h member) ok.2
+
+def selection (side fresh same nativeValid : Bool) (a b : Transitions.Report)
+    (serial first now stamp : Nat) : Scene :=
+  .pick (nativeValid && fire side fresh same a b serial first now stamp)
+
+theorem execute_requires_verification (side fresh same nativeValid : Bool)
+    (a b : Transitions.Report) (serial first now stamp : Nat)
+    (p : List Op) (cover : List Point) (s : Point)
+    (ok : closed p (selection side fresh same nativeValid a b serial first now stamp) cover = true)
+    (run : Reach p (selection side fresh same nativeValid a b serial first now stamp) s)
+    (effect : execute ∈ s.trace ∨ request ∈ s.trace ∨ targets ∈ s.trace ∨ confirmed ∈ s.trace) :
+    nativeValid = true ∧ same = true ∧ a.serial = serial ∧ Transitions.current first now stamp = true ∧
+    fresh = true ∧ a.serial = b.serial ∧ a.key = b.key ∧
+    ((side = true ∧ a.phase = .committed ∧ b.phase = .applied) ∨
+     (side = false ∧ a.phase = .applied ∧ b.phase = .verified)) := by
+  have h := (invariant ok run).2.1
+  simp only [valid, Bool.and_eq_true, List.isPrefixOf_iff_prefix] at h
+  have grant : (nativeValid && fire side fresh same a b serial first now stamp) = true := by
+    cases denied : nativeValid && fire side fresh same a b serial first now stamp with
+    | true => rfl
+    | false =>
+      have small := h.1.subset
+      simp [selection, denied, expected] at small
+      rcases effect with he|he|he|he <;> have contra := small he <;> simp at contra
+  rw [Bool.and_eq_true] at grant
+  exact ⟨grant.1, verified_only side fresh same a b serial first now stamp grant.2⟩
+
+theorem no_follower_press (p : List Op) (cover : List Point) (s : Point)
+    (ok : closed p (.attack .expired) cover = true)
+    (run : Reach p (.attack .expired) s) :
+    attempt ∉ s.trace ∧ notify ∉ s.trace ∧ interrupt ∉ s.trace := by
+  have h := (invariant ok run).2.1
+  simp only [valid, Bool.and_eq_true, List.isPrefixOf_iff_prefix] at h
+  have sub := h.1.subset
+  refine ⟨?_,?_,?_⟩ <;> intro mem <;> have contra := sub mem <;> simp [expected] at contra
+
+-- This is a counterexample to relying on a live prompt as a veto. It
+-- assumes AssertMessage returns normally and the character is valid.
+theorem open_window_can_activate {p : List Op} {path : List Point}
+    (ok : follows p (.effect true) start path = true) :
+    ∃ t, Reach p (.effect true) t ∧ returns p t = true ∧ t.trace = [diagnostic, activate] :=
+  witness .init ok
+
+theorem bypasses_confirmation {p : List Op} {path : List Point} {kind : Turn}
+    (forced : kind ≠ .regular) (ok : follows p (.turn kind) start path = true) :
+    ∃ s, Reach p (.turn kind) s ∧ returns p s = true ∧ validate ∉ s.trace ∧
+      (autoAttack ∈ s.trace ∨ forceSkill ∈ s.trace) := by
+  obtain ⟨s, reach, done, events⟩ := witness .init ok
+  refine ⟨s, reach, done, ?_⟩
+  cases kind <;> simp_all [expected]
+
+theorem returned_grade {p : List Op} {cover : List Point} {s : Point} {grade : Grade}
+    (ok : closed p (.attack grade) cover = true) (run : Reach p (.attack grade) s)
+    (done : returns p s = true) (seen : notify ∈ s.trace) :
+    (setPerfect ∈ s.trace ↔ grade = .perfect) ∧
+    (interrupt ∈ s.trace ↔ grade = .failedPress) ∧ s.trace.count notify = 1 := by
+  have full := (invariant ok run).2.1
+  have ne : s.trace ≠ [] := by intro h; simp [h] at seen
+  simp [valid, done, ne, early] at full
+  have path : s.trace = expected (.attack grade) := full.2
+  cases grade <;> simp [path, expected] at seen ⊢ <;> decide
+
+end Coop.Kismet

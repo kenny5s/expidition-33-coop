@@ -3,6 +3,7 @@ param(
     [switch] $NoRestore,
     [switch] $ProofsOnly,
     [switch] $Atlas,
+    [switch] $Kismet,
     [string] $LeanBin,
     [string] $DotNetRoot
 )
@@ -33,6 +34,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Axiom audit failed.' }
     & lake env lean -DwarningAsError=true CheckTransitions.lean
     if ($LASTEXITCODE -ne 0) { throw 'Transition trace checker failed.' }
+    if ($Kismet) {
+        $cache = Join-Path $root '.local/atlas'
+        & python -I -X utf8 TestKismet.py $cache
+        if ($LASTEXITCODE -ne 0) { throw 'Kismet projection mutation tests failed.' }
+        & python -I -X utf8 Kismet.py $cache .lake/KismetProof.lean
+        if ($LASTEXITCODE -ne 0) { throw 'Kismet extraction failed. Check the two private atlas caches.' }
+        & lake env lean -DwarningAsError=true .lake/KismetProof.lean
+        if ($LASTEXITCODE -ne 0) { throw 'Kismet certificate verification failed.' }
+        Write-Output 'Lean checked the cached selection, QTE, effect and forced-turn certificates.'
+    }
     & lake env lean -DwarningAsError=true --run LobbyDemo.lean
     if ($LASTEXITCODE -ne 0) { throw 'Lobby and combat scenario checks failed.' }
     & lake env lean -DwarningAsError=true --run CombatDemo.lean

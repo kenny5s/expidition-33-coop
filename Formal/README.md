@@ -4,6 +4,14 @@
 
 This project contains a Lean 4 model of those decisions, an executable comparison with the companion and bridge, the current partial combat snapshot protocol and a proposed full host decision log. Lean is a development dependency. Players do not need it.
 
+## Can an attack start before agreement?
+
+The [cached Blueprint checks](Kismet.md) connect the combat release rule to the actual control flow of seven functions in Steam build 23765773. For an ordinary target confirmation, the extracted code reaches the attack request only on the accepted branch. This guarantee assumes the bridge can intercept the predicate and supply the intended output.
+
+There are concrete exceptions outside that path. A forced auto-attack can select a random living target without opening the menu. A queued skill can execute before a choice appears. An open QTE window can issue a diagnostic and still allow an effect to run when the diagnostic returns normally. The campaign needs separate handling for these cases.
+
+Run `.\Formal\Verify.ps1 -Kismet -ProofsOnly` with the two local atlas caches. The check runs offline and does not launch either game.
+
 ## One hit from defense to the next beat
 
 [HitSync](Coop/Combat/HitSync.lean) checks a connected enemy hit from the authenticated defense window through damage, ordered callbacks, revival completions and the next host branch. `same_revision` proves that replicas starting together and replaying one immutable host log agree on the entire modeled state at the same serial. Delivery can be delayed, repeated, reordered or lost. Progress requires the missing entry to arrive with enough replay capacity.
