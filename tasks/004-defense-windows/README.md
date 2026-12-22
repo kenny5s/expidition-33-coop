@@ -14,7 +14,11 @@ Make the assigned controller's local defense decisive for each supported enemy b
 
 [DefenseBeat](../../NativeCoop/DefenseBeat.cs) freezes the encounter, action, declared targets, affected roles, owners, beat and local timing before input. [RoomTests](../../NativeCoop.Tests/RoomTests.cs) repeats decisions over two, three and six local TLS peers. Party uses one winner per beat. A valid reply at 449 ms of a 200–450 ms window survives delivery after another controller has closed. Tests include parry, gradient, dodge, jump, an early failed press and explicit expiry. A pending second jump blocks the counter. Contradictory reports stop the room.
 
-The production game still needs a safe interception before the native jump counter and damage callbacks. These exercises send replies over TLS with synthetic local times. They do not measure a real enemy defense.
+On Steam 23765773, the character sets its jump flag and attacker at 58027 and 58038. The success sound at 58057 takes the jumping character as its context. The automatic counter at 58327 can run before the window-opening function returns. Both this path and the manager's manual trigger at 13541 enter the same flag check at 58430. It precedes animation, notification and damage. Expiry returns through 7217, clears the attacker and restores time dilation.
+
+[TestJump.py](../../Formal/TestJump.py) checks the two entry points and the manual call, follows the execution stack through both automatic settings and both flag values, and tests six graph mutations. The extracted traces are checked against [JumpWindow](../../Formal/Coop/JumpWindow.lean) by `Formal/Verify.ps1 -Kismet`. The model permits a single release after the matching beat, all responders and presentation. Native expiry wins over a late request.
+
+The production game still needs a safe interception before the native jump counter and damage callbacks. The proof assumes an early callback can hold the flag before the nested trigger. A post-hook on the parent would be too late. These exercises send replies over TLS with synthetic local times. They do not measure a real enemy defense.
 
 Compare local decisions with the prompt model under asymmetric delay and jitter. Demonstrate that a conflicting or missing report cannot release damage or a counter. Check actual input timing in a private fight.
 
