@@ -22,7 +22,7 @@ internal sealed class CombatAgreement
         local.MapKey == peer.MapKey && local.Action!.Owner == peer.Action!.Owner &&
         local.Action.Skill == peer.Action.Skill && Contradict(a.Reactions,b.Reactions);
 
-    static bool DifferentResults(State local, State? peer)
+    static bool DifferentResults(State local, State? peer, int hosts)
     {
         if (peer == null || local.MapKey != peer.MapKey) return false;
         // Never treat a buffered world sample from BEFORE this encounter
@@ -33,7 +33,7 @@ internal sealed class CombatAgreement
         if (local.Battle is not {} a || peer.Battle is not {} b ||
             a.Host == b.Host || a.Encounter != b.Encounter) return false;
         int shared = Math.Min(a.Damage.Length,b.Damage.Length);
-        return a.Trial != b.Trial || a.Enemy != b.Enemy || HitReceipt.Conflict(local,peer) ||
+        return a.Trial != b.Trial || a.Enemy != b.Enemy || HitReceipt.Conflict(local,peer,hosts) ||
             !a.Damage.AsSpan(0,shared).SequenceEqual(b.Damage.AsSpan(0,shared));
     }
 
@@ -42,7 +42,7 @@ internal sealed class CombatAgreement
     public State? Outgoing(State? local) => conflict != null && local != null &&
         local.LoadNumber <= conflict.LoadNumber ? conflict : local;
 
-    public bool Blocked(State? local, State? peer)
+    public bool Blocked(State? local, State? peer, int hosts=1)
     {
         if (local == null) return false;
         if (conflict != null)
@@ -52,7 +52,7 @@ internal sealed class CombatAgreement
         }
         bool reported = peer?.Conflict == true && peer.LoadNumber == local.LoadNumber;
         bool late = Disagree(lastLocal,peer) && lastLocal!.LoadNumber == local.LoadNumber;
-        if (local.Conflict || reported || late || DifferentResults(local,peer) ||
+        if (local.Conflict || reported || late || DifferentResults(local,peer,hosts) ||
             Disagree(local,peer) || Disagree(local,lastPeer))
         {
             conflict = State.Parse(local.MapKey + " M conflict");

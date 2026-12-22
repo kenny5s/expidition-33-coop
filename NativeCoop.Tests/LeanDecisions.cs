@@ -188,6 +188,20 @@ internal static class LeanDecisions
                     if (script.Call(tx.Get("forcedRank"),(double)uint.Parse(p[1]),N(2)).Number!=N(3))
                         throw new InvalidDataException($"Forced target mismatch at {line}");
                     break;
+                case ("HI", 6):
+                    var key=new ImpactKey("A@1",1,3,new("act","Boss","Wave",1),7,11,0,1,1,2,N(2));
+                    var r=new DefenseReport(key,key.Seat<=N(1),'h');
+                    var response=N(3) switch {
+                        0 => r, 1 => null, 2 => r with {FromHost=!r.FromHost},
+                        3 => r with {Result='p'}, 4 => r with {Key=key with {Map="A@2"}},
+                        5 => r with {Key=key with {Target=3}}, 6 => r with {Key=key with {Revision=1}},
+                        7 => r with {Key=key with {Ordinal=2}}, 8 => r with {Key=key with {GuestOpening=12}},
+                        9 => r with {Key=key with {Seat=5-key.Seat}}, _ => throw new InvalidDataException(line)
+                    };
+                    var decision=HostImpact.Decide(key,response,N(1),1000,N(4));
+                    if ((decision?.After??0)!=N(5) || (decision==null)!=(N(5)==0))
+                        throw new InvalidDataException($"Host impact mismatch at {line}");
+                    break;
                 case ("QT", 5):
                     double visible=script.Call(tx.Get("visibleTime"),B(1),N(2)/1000.0,N(3)/1000.0).Number;
                     if (!double.IsFinite(visible) || Math.Abs(1000*visible-int.Parse(p[4]))>1e-6)
@@ -223,7 +237,7 @@ internal static class LeanDecisions
         }
         if (!end || counts.GetValueOrDefault("G") != 360 || counts.GetValueOrDefault("H") != 98 || counts.GetValueOrDefault("W") != 576 || counts.GetValueOrDefault("Y") != 48 || counts.GetValueOrDefault("L") != 192 ||
             counts.GetValueOrDefault("X") != 50 || counts.GetValueOrDefault("Z") != 160 ||
-            counts.GetValueOrDefault("FR") != 192 || counts.GetValueOrDefault("QT") != 98 ||
+            counts.GetValueOrDefault("FR") != 192 || counts.GetValueOrDefault("QT") != 98 || counts.GetValueOrDefault("HI") != 360 ||
             counts.GetValueOrDefault("VA") != 96 || counts.GetValueOrDefault("VR") != 96 ||
             counts.GetValueOrDefault("J") != 360 || counts.GetValueOrDefault("QH") != 360 ||
             counts.GetValueOrDefault("U") != 1200 || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
@@ -234,6 +248,6 @@ internal static class LeanDecisions
         Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
             $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["J"]} zone checks, {counts["QH"]} QTE histories, {counts["VA"]+counts["VR"]} victory checks, {counts["U"]} control grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
             $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes, {counts["W"]} windup pairs, {counts["H"]} damage pairs, {counts["G"]} shared rolls, " +
-            $"{counts["FR"]} forced ranks, {counts["QT"]} timeline deadlines).");
+            $"{counts["FR"]} forced ranks, {counts["QT"]} timeline deadlines, {counts["HI"]} host impacts).");
     }
 }

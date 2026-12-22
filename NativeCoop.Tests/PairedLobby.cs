@@ -213,6 +213,9 @@ internal static class PairedLobby
                     {
                         Publish();
                         Timers();
+                        // The guest's provisional loss must be replaced through
+                        // the game mailbox, never through the test pipe.
+                        if (!host && number==1) vm.DoString("testLoss=3.25");
                         vm.DoString($"enemyHit('{mode}') tick() tick()");
                         player.Scene=BattleTests.Read(vm);
                         if (player.Scene.Battle?.Hit is not { Phase:'p' } offer || offer.Serial!=number ||
@@ -230,12 +233,18 @@ internal static class PairedLobby
                         }
                         if (!gated || !vm.DoString("return seq.rate==1").Boolean)
                             throw new InvalidDataException("Missing input gate or playback restoration");
-                        await Send("commit"+number);
-                        if (await Receive()!="commit"+number) throw new InvalidDataException("Missing paired commit");
+                        var result=player.Scene.Battle!;
+                        if (number==1 && (result.Hit?.Outcome==null ||
+                            !vm.DoString("return as.CurrentHP==8 and as.CurrentAP==1 and as.CurrentShieldPoints==1").Boolean))
+                            throw new InvalidDataException("Missing committed host impact");
+                        var digest=$"{result.Hit?.Serial}/{result.Hit?.Outcome}/{result.Damage}/{result.Reactions}/{result.Life}/{result.Events}/{player.Scene.Vitals}/"+
+                            vm.DoString("return table.concat({bs.CurrentShieldPoints,hs.CurrentShieldPoints,as.CurrentShieldPoints},',')").String;
+                        await Send(digest);
+                        if (await Receive()!=digest) throw new InvalidDataException("Different post-commit combat states");
                     }
                     // The next skill is a fresh opening.
                     vm.DoString("boss.CurrentActionEffectNumber=0");
-                    if (host) Console.WriteLine("Committed two ordered enemy hits with neutral controls and restored the sequence.");
+                    if (host) Console.WriteLine("Guest HP 6.75 settled to 8, both ordered impacts and shield states match after release.");
                 }
                 if (host) Console.WriteLine($"Paired {kind}: {hint}, {lobby.Note}" +
                     (kind=='t' ? "" : " (opening confirmed)"));

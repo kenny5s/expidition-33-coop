@@ -129,9 +129,17 @@ function Menu.read(folder)
                         end
                     end
                     if text:sub(1,1)=="I" then
-                        local serial,start,peer,decision,rest=text:match("^I(%d+)%.(%d+)%.(%d+)%.([123]) (W.+)$")
+                        local serial,start,peer,decision,rest=text:match("^I(%d+)%.(%d+)%.(%d+)%.([123]) ([HW].+)$")
                         if not serial or #serial>3 or #start>10 or #peer>10 then return nil end
                         defense.hit={serial=tonumber(serial),start=tonumber(start),peer=tonumber(peer),decision=tonumber(decision)}
+                        if rest:sub(1,1)=="H" then
+                            local target,pad,hp,tail=rest:match("^H([1-9]%d*)%.([123])%.(%d+%.%d%d%d%d%d%d) (W.+)$")
+                            if not target or tonumber(target)>32 or #hp>17 or tonumber(hp)<=0 or
+                                tonumber(hp)>2147483647 or string.format("%.6f",tonumber(hp))~=hp then return nil end
+                            defense.hit.outcome=target.."."..pad.."."..hp
+                            defense.hit.target,defense.hit.seat,defense.hit.hp=tonumber(target),tonumber(pad),tonumber(hp)
+                            rest=tail
+                        end
                         text=rest
                     end
                 end

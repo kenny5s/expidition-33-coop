@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next offline** — [T003](003-host-combat-events/README.md) will follow one hit from a player's response through a host decision to two matching combat states. **Next in Unreal** — [T002](002-live-combat-guards/README.md) will check whether the installed hooks can actually hold forced turns and pending QTE effects. These can proceed independently.
+**Next offline** — [T010](010-campaign-saves/README.md) exercises both directions of a private mode switch and interrupted loads. **Next in Unreal** — [T002](002-live-combat-guards/README.md) starts from verified automated tower entry and needs positive forced turns and QTEs.
 
 ## Design declarations
 
@@ -48,7 +48,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | --- | --- | --- | --- | --- |
 | [T001 · Check forced actions and QTE deadlines offline](001-offline-combat-guards/README.md) | Done | R03 | I02, I03, I04, I05 | — |
 | [T002 · Verify the combat hooks in Unreal](002-live-combat-guards/README.md) | Active | R03 | I02, I03, I04, I05 | [T001](001-offline-combat-guards/README.md) |
-| [T003 · Commit one host-ordered combat event](003-host-combat-events/README.md) | Active | R03 | I01, I02, I03, I05 | — |
+| [T003 · Commit one host-ordered combat event](003-host-combat-events/README.md) | Done | R03 | I01, I02, I03, I05 | — |
 | [T004 · Resolve defense on the assigned controller](004-defense-windows/README.md) | Waiting | R04 | I02, I03, I04, I05 | [T003](003-host-combat-events/README.md) |
 | [T005 · Resolve dependent effects before the next use](005-effect-order/README.md) | Waiting | R04 | I03, I04, I05, I06 | [T003](003-host-combat-events/README.md) |
 | [T006 · Bind remaining random choices to combat events](006-combat-randomness/README.md) | Waiting | R03 | I02, I03, I05 | [T003](003-host-combat-events/README.md) |

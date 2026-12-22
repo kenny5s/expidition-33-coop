@@ -282,6 +282,20 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
             for ticket in [0,3,4,9,10] do
               let ok := Transitions.Interaction.canPrepare guest idle count 2 1 serial load ticket 10
               out.putStrLn s!"J {bit guest} {bit idle} {count} {serial} {load} {ticket} {bit ok}"
+  for hosts in [1,2] do
+    for seat in [1,2,3] do
+      let k := HostImpact.sample seat
+      let owner := decide (seat ≤ hosts)
+      let r : HostImpact.Report := ⟨k,owner,true⟩
+      let cases := [some r, none, some {r with fromHost := !owner}, some {r with connected := false},
+        some {r with key := {k with world := "A@2"}}, some {r with key := {k with target := 3}},
+        some {r with key := {k with revision := 1}}, some {r with key := {k with ordinal := 2}},
+        some {r with key := {k with guestOpening := 12}}, some {r with key := {k with seat := 4-seat+1}}]
+      for (report,i) in cases.zipIdx do
+        for loss in [0,1,200,999,1000,1001] do
+          let result := HostImpact.orderHit k report hosts 1000 loss
+          let hp := result.map (fun d => d.before-d.loss) |>.getD 0
+          out.putStrLn s!"HI {hosts} {seat} {i} {loss} {hp}"
   out.putStrLn "END"
 
 def main (args : List String) : IO Unit := do

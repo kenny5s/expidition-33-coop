@@ -84,7 +84,7 @@ internal static class BattleTests
                 end
                 event("NotifyListeners",obj)
                 event("ApplyTargetClampAndRounding",obj)
-                if kind~="shield" then as.CurrentHP=kind=="death" and 0 or as.CurrentHP-2 end
+                if kind~="shield" then as.CurrentHP=kind=="death" and 0 or as.CurrentHP-(testLoss or 2) end
                 phase("OnDamageReceivedPublic")
                 if kind=="death" then
                     ally["Dead?"]=true
@@ -94,7 +94,7 @@ internal static class BattleTests
                 end
                 phase("CheckForDeath")
                 hooks.ReceiveDamageFromObject(wrap(as),nil,nil,nil,nil,nil,nil,wrap(obj))
-                receive(as,true,false,false)
+                if kind~="silent" then receive(as,true,false,false) end
             end
             function revive()
                 ally["Dead?"]=false
@@ -674,6 +674,52 @@ internal static class BattleTests
         audit.Observe(false,live);
         audit.Observe(true,commit);
         check(audit.Confirmed==1,"dual observer counts a complete reciprocal hit exchange once");
+        {
+            var (left,right)=Pair();
+            right.DoString("testLoss=3.25");
+            var host=Contact(left,"hit");
+            var guest=Contact(right,"hit");
+            var order=HostImpact.Resolve(host,guest,1);
+            check(order is { Before:10, After:8, Key:{ Target:3, Revision:0, Ordinal:1 } } &&
+                guest.Vitals!=host.Vitals && !new CombatAgreement().Blocked(guest,host),
+                "ordinary living hit permits only the host's native amount despite divergent guest HP");
+            var key=order!.Key;
+            var report=new DefenseReport(key,key.Seat==1,'h');
+            check(HostImpact.Decide(key,null,1,10,2)==null &&
+                HostImpact.Decide(key,report with {FromHost=!report.FromHost},1,10,2)==null &&
+                HostImpact.Decide(key,report with {Result='p'},1,10,2)==null &&
+                HostImpact.Decide(key,report with {Key=key with {Target=2}},1,10,2)==null &&
+                HostImpact.Decide(key,report with {Key=key with {Map="A@99"}},1,10,2)==null &&
+                HostImpact.Decide(key,report with {Key=key with {Revision=1}},1,10,2)==null,
+                "missing, disowned, contradictory, retargeted, reloaded or out-of-order reactions have no authority");
+            var badAp=State.Parse(guest.Text.Replace("6.750000:1.000000","6.750000:2.000000"));
+            check(HitReceipt.Conflict(host,badAp) && HitReceipt.Signal(badAp,host)==null,
+                "a valid HP difference does not permit AP drift");
+            var seen=new DualMonitor(_=>{});
+            seen.Observe(true,host);
+            seen.Observe(false,guest);
+            string offer=HitReceipt.Signal(guest,host)!;
+            var accepted=Signal(right,offer);
+            seen.Observe(false,accepted);
+            check(accepted.Battle?.Hit?.Outcome==order.Token && accepted.Vitals==guest.Vitals &&
+                Signal(right,offer).Vitals==guest.Vitals && right.DoString("return as.CurrentHP==6.75").Boolean,
+                "receiving the proposal twice does not install the host's outcome");
+            var lie=State.Parse(accepted.Text.Replace(order.Token,order.Token[..4]+"7.000000"));
+            check(HitReceipt.Conflict(host,lie) && HitReceipt.Signal(host,lie)==null,
+                "an altered damage echo cannot generate a host commit");
+            var final=Signal(left,HitReceipt.Signal(host,accepted)!);
+            seen.Observe(true,final);
+            string release=HitReceipt.Signal(accepted,final)!;
+            var settled=Signal(right,release);
+            seen.Observe(false,settled);
+            check(final.Matches(settled) && final.Vitals==settled.Vitals && seen.Confirmed==1 &&
+                settled.Battle?.Hit is {Phase:'r',Serial:1} && right.DoString("return as.CurrentHP==8 and as.CurrentAP==1 and as.CurrentShieldPoints==1").Boolean,
+                "host release settles HP once with matching damage, shields, AP, life and revision");
+            right.DoString("as.CurrentHP=7");
+            Signal(right,release);
+            check(right.DoString("return as.CurrentHP==7 and seq.rate==1").Boolean,
+                "late duplicate release cannot overwrite a subsequent native HP change");
+        }
         string proposal=a.Text.Split('~')[1].Split(' ')[0];
         bad(()=>State.Parse(a.Text.Replace(proposal,proposal+",1")),"reject trailing receipt fields");
         bad(()=>State.Parse(a.Text.Replace("~p,1,", "~a,1,")),"reject host-sent guest echo");
@@ -720,6 +766,13 @@ internal static class BattleTests
         var stop=Signal(h,HitReceipt.Signal(next,echo)!);
         check(Signal(g,HitReceipt.Signal(echo,stop)!).Matches(stop),"second shielded impact commits once");
         var (ko,revived)=Pair();
+        var (silent,_)=Pair();
+        silent.DoString("enemyHit('silent') tick() tick()");
+        check(silent.DoString("return line:find('idle waiting for hit callbacks')~=nil and seq.rate==0.01").Boolean,
+            "a missing ReceiveDamage result withholds even a stable HP proposal");
+        silent.DoString("hitWatchdog() tick()");
+        check(Read(silent).Conflict && silent.DoString("return seq.rate==1").Boolean,
+            "a silent hit times out without authorizing a miss");
         foreach(var vm in new[]{ko,revived})
         {
             vm.DoString("enemyHit('death') tick() tick()");

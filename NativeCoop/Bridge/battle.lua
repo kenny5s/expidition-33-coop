@@ -521,7 +521,7 @@ local function replaceRoll(context,out)
         pending.hit={run=solo,action=action,turn=turn,source=source,target=target,
             reason=reason,occurrence=stream.counts[event]-1,word=word,critical=pending.result,
             goal=math.floor(goal*1000000+0.5),hp=obj.TargetCharacter.CurrentHP,
-            shields=obj.TargetCharacter.CurrentShieldPoints,phase=0}
+            shields=obj.TargetCharacter.CurrentShieldPoints,reactions=#solo.hits,phase=0}
     end
     obj.CriticalRoll=draw
     assert(obj.CriticalRoll==draw)
@@ -666,6 +666,29 @@ local function health(v)
     return string.format("%.6f",v)
 end
 
+-- The receipt can settle one still-living defender. Never dispatch damage
+-- twice. No remote address, actor name or action enters the local lookup.
+local function settle(h,frame,signal,dst,host,commit)
+    if not signal.outcome then return end
+    local hit=h.hit
+    local row=frame.actors[hit.target]
+    local run=hit.run
+    assert(solo==run and run.kind=="s" and signal.target==dst and signal.seat==run.seat and
+        run.hits[#run.hits]=="h"..dst and frame.combat.life[dst]=="a" and
+        not hit.absorbed and hit.shields==hit.remaining and row.stats.CurrentShieldPoints==hit.remaining and
+        run.stats[row.stats:GetAddress()]==dst and health(row.hp)==health(hit.after) and
+        health(row.stats.CurrentHP)==health(hit.after) and hit.hp>hit.after and hit.after>0 and
+        signal.hp>0 and signal.hp<hit.hp and not h.applied,"invalid committed impact")
+    if host then assert(health(hit.after)==health(signal.hp),"host impact changed") end
+    if not commit then return end
+    h.applied=true
+    if not host and health(hit.after)~=health(signal.hp) then
+        row.stats.CurrentHP=signal.hp
+        row.hp=row.stats.CurrentHP
+        assert(health(row.hp)==health(signal.hp),"host HP write failed")
+    end
+end
+
 local function checkpoint(frame,settings,tick)
     local h=hold
     local hit,c=h.hit,frame.combat
@@ -692,6 +715,13 @@ local function checkpoint(frame,settings,tick)
     assert(src and dst)
     assert((solo==hit.run and c.opening==hit.run.windup and c.opening.phase=="a") or
         (c.life[dst]=="d" and not c.cue))
+    if c.life[dst]=="a" and not hit.absorbed and hit.hp>hit.after and hit.after>0 then
+        -- The last hN in the history may belong to a previous contact.
+        -- Wait for this callback instead of treating silence as a miss.
+        if #hit.run.hits==hit.reactions then return false end
+        assert(#hit.run.hits==hit.reactions+1 and hit.run.hits[#hit.run.hits]=="h"..dst,
+            "missing or contradictory hit response")
+    end
     local evidence=table.concat({h.index,src,dst,hit.occurrence,string.format("%.0f",hit.word),
         integer(hit.goal),health(hit.hp),health(hit.after),integer(hit.shields),integer(hit.remaining),
         hit.absorbed and "1" or "0",table.concat(shields,".")},",")
@@ -708,17 +738,23 @@ local function checkpoint(frame,settings,tick)
     local signal=settings.hit
     if signal and signal.start==h.start and signal.serial==h.serial and signal.peer>0 then
         if not settings.host and signal.decision==1 and h.phase=="p" then
+            settle(h,frame,signal,dst,false,false)
+            h.outcome=signal.outcome
             h.phase,h.peer="a",signal.peer
         elseif settings.host and signal.decision==2 and h.phase=="p" or
             not settings.host and signal.decision==3 and h.phase=="a" and signal.peer==h.peer then
+            assert(settings.host or signal.outcome==h.outcome,"host changed the acknowledged impact")
+            settle(h,frame,signal,dst,settings.host,true)
+            local suffix=signal.outcome and ","..signal.outcome or ""
             stream.serial=h.serial
-            stream.committed="~r,"..h.serial..","..h.start..","..signal.peer
-            stream.expected="~r,"..h.serial..","..signal.peer..","..h.start
+            stream.committed="~r,"..h.serial..","..h.start..","..signal.peer..suffix
+            stream.expected="~r,"..h.serial..","..signal.peer..","..h.start..suffix
             endHold(h,false)
             return true
         end
     end
-    c.header=c.header.."~"..table.concat({h.phase,h.serial,h.start,h.peer,evidence},",")
+    c.header=c.header.."~"..table.concat({h.phase,h.serial,h.start,h.peer,evidence},",")..
+        (h.outcome and ","..h.outcome or "")
     return true
 end
 

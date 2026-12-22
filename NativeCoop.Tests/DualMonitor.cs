@@ -10,7 +10,7 @@ internal sealed class DualMonitor(Action<string> log)
     string? lastTurn;
     (string Map,int Encounter,int Serial,int Host,int Guest) ticket;
     int stage;
-    string? proposal;
+    string? proposal, response, outcome;
     public int Confirmed { get; private set; }
 
     public void Observe(bool fromHost, State? sample)
@@ -46,12 +46,16 @@ internal sealed class DualMonitor(Action<string> log)
             {
                 stage = 1;
                 proposal = h.Evidence;
+                response = g.Evidence;
+                outcome = HostImpact.Resolve(host,guest,1)?.Token;
             }
-            else if (stage == 1 && h.Evidence == proposal && HitReceipt.Signal(host,guest) != null)
+            else if (stage == 1 && h.Evidence == proposal && g.Evidence == response &&
+                g.Outcome == outcome && HitReceipt.Signal(host,guest) != null)
                 stage = 2;
-            else if (stage == 2 && g.Evidence == proposal && HitReceipt.Signal(guest,host) != null && g.Phase == 'a')
+            else if (stage == 2 && g.Evidence == response && h.Outcome == outcome &&
+                HitReceipt.Signal(guest,host) != null && g.Phase == 'a')
                 stage = 3;
-            else if (stage == 3 && HitReceipt.Aligned(h,g))
+            else if (stage == 3 && h.Outcome == outcome && HitReceipt.Aligned(h,g))
             {
                 stage = 4;
                 Confirmed++;

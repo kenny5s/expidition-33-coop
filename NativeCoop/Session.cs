@@ -235,7 +235,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             bool synchronized = false, sampling = false, repairing = false;
             bool readyForScript = false;
             Pads input = default;
-            bool conflict = !compare && agreement.Blocked(local.State, remote?.State);
+            bool conflict = !compare && agreement.Blocked(local.State, remote?.State,layout.Host);
             if (remote == null || remote.Echo == 0) reason = "Waiting for peer";
             else if (now - received > 250 || now - remote.Echo > 500) reason = "Link stalled";
             else if (!check.Ready) reason = check.Prompt;
@@ -296,7 +296,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             {
                 readyForScript = true;
                 bool waitingHit = local.State.Battle?.Hit?.Waiting == true || remote.State.Battle?.Hit?.Waiting == true;
-                if (!compare) signal = waitingHit ? HitReceipt.Signal(local.State,remote.State) :
+                if (!compare) signal = waitingHit ? HitReceipt.Signal(local.State,remote.State,layout.Host) :
                     local.State.WindupSignal(remote.State);
                 sampling = !compare && !waitingHit && !local.State.Paused && !remote.State.Paused;
                 if (sampling)
