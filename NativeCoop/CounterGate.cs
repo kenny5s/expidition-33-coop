@@ -34,6 +34,8 @@ internal sealed class CounterGate
         this.decisions=decisions;
         outcome=key;
         deadlines=plans.ToDictionary(p=>p.Key,p=>p.Value.CounterMs);
+        if (deadlines.Values.Any(t=>t<0) || !beat.ClaimCounter(decisions))
+            throw new InvalidOperationException("Invalid or repeated counter plan");
     }
 
     public bool Finish(int pc,RoomDecision key,int elapsed)

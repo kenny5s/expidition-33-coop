@@ -18,6 +18,15 @@ internal sealed class RoomAgreement(CharacterGrants roster)
     public RoomDecision? Current => active;
     public RoomDecision? Last { get; private set; }
 
+    internal void BeginLoad(int epoch)
+    {
+        if (Failed || active!=null || epoch<=load)
+            throw new InvalidOperationException("Previous room decision still active or load is stale");
+        load=epoch;
+        Last=null;
+        arrivals.Clear();
+    }
+
     public RoomDecision Offer(int epoch,string key)
     {
         if (Failed || !roster.Playing || active!=null || epoch<=0 || epoch<load ||

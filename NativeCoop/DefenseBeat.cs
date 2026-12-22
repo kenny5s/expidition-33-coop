@@ -17,7 +17,7 @@ internal sealed class DefenseBeat
     readonly ControlRole[] roles;
     readonly int start,end;
     RoomDecision? resolved;
-    bool spent;
+    bool spent,counterClaimed;
     public RoomDecision Opening { get; }
     public bool Multi { get; }
     public ControlRole[] Roles => [..roles];
@@ -83,5 +83,13 @@ internal sealed class DefenseBeat
         if (sender!=0 || !Settled) return null;
         spent=true;
         return roles.Select(role=>winners[role]).ToArray();
+    }
+
+    internal bool ClaimCounter(RoomAgreement owner)
+    {
+        if (counterClaimed || !spent || owner!=agreement || resolved is not {} key || !owner.Verified(key))
+            return false;
+        counterClaimed=true;
+        return true;
     }
 }

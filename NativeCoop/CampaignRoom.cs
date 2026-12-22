@@ -117,6 +117,9 @@ internal sealed class CampaignRoom
             if ((Epoch==0 || Ready) && game.Requested)
             {
                 Epoch=checked(Epoch+1);
+                // A verified counter or a late receipt from the previous
+                // map must expire before any new snapshot is captured.
+                Decisions.BeginLoad(Epoch);
                 started=now;
                 capture=game.Capture(ct);
             }

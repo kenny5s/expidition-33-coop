@@ -195,6 +195,10 @@ internal static class RoomTests
                     "individual jump results commit in declared role order regardless of arrival");
                 var tracks=roster.Clients.ToDictionary(pc=>pc,pc=>new PlaybackPlan(0,100,500+pc*10,[]));
                 var counter=new CounterGate(roster,barrier,individual,tracks);
+                bool duplicate=false;
+                try { _=new CounterGate(roster,barrier,individual,tracks); }
+                catch (InvalidOperationException) {duplicate=true;}
+                check(duplicate,"constructing a second playback cannot create another counter for the same beat");
                 var token=individual.Outcome!.Value;
                 check(!counter.Finish(0,token,499) && !counter.Finish(0,ticket,700) &&
                     counter.Finish(0,token,500) && !counter.Finish(0,token,501) && !counter.Release(0,true,800),
@@ -202,6 +206,24 @@ internal static class RoomTests
                 foreach (int pc in clients) counter.Finish(pc,token,700);
                 check(!counter.Release(0,true,699) && !counter.Release(1,true,700) && !counter.Release(0,false,700) &&
                     counter.Release(0,true,700) && !counter.Release(0,true,701),"host can release an earned counter once after every viewer finishes");
+                var prior=room.BeginDefense(1,3,2,both,[lune],200,450);
+                await Agree(prior.Opening);
+                if (!prior.Submit(0,hostJump with {Opening=prior.Opening})) throw new InvalidDataException("Jump refused");
+                await Agree(prior.Outcome!.Value);
+                prior.Commit(0);
+                var stale=new CounterGate(roster,barrier,prior,tracks);
+                foreach (int pc in roster.Clients) stale.Finish(pc,prior.Outcome.Value,700);
+                games[0].Requested=true;
+                games[0].Source=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                await Pump(clients);
+                check(!room.Ready && !barrier.Verified(prior.Outcome.Value) && !stale.Release(0,true,701),
+                    "even a fully presented counter expires at the start of the next host capture");
+                games[0].Source.SetResult(games[1].Image!);
+                for(int k=0;k<6;k++) await Pump(clients);
+                foreach(var game in games) game.Completed=3;
+                for(int k=0;k<5;k++) await Pump(clients);
+                check(room.Ready && room.Epoch==3 && !stale.Release(0,true,900),
+                    "the old counter remains unavailable after joining the next load");
                 var invalid=room.BeginDefense(1,4,1,[verso],[verso],200,450);
                 await Agree(invalid.Opening);
                 var conflict=lateJump with {Opening=invalid.Opening};
