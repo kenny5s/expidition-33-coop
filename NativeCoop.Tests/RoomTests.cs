@@ -148,31 +148,49 @@ internal static class RoomTests
                         if (link.Observe(ticket with {Session=Guid.NewGuid()},phase) ||
                             link.Observe(ticket with {Load=1},phase) || link.Observe(ticket with {Serial=2},phase) ||
                             !link.Observe(report.Id,report.Phase) || link.Observe(report.Id,report.Phase) ||
-                            link.Ready!=(phase==RoomPhase.Verified) ||
-                            (link.Roster.Revision==ticket.Revision)!=(phase==RoomPhase.Verified))
+                            link.Ready || link.Roster.Revision==ticket.Revision ||
+                            link.Publish(ticket with {Load=1}) ||
+                            (phase!=RoomPhase.Verified && link.Publish(ticket)))
                             throw new InvalidDataException("Guest accepted stale or incomplete control evidence");
                         await RoomChannel.Write(guest[pc],report.Id,report.Phase,ct);
                         if (!await channels[pc].Receive(barrier,ct)) throw new InvalidDataException("Valid receipt refused");
                     }
                 }
                 room.Rebind(ticket);
-                check(room.Ready && barrier.Verified(ticket),$"{size} peers agree the new revision once");
+                check(room.Ready && barrier.Verified(ticket) && links.Values.All(link=>
+                    link.Publish(ticket) && !link.Publish(ticket) && link.Ready && link.Roster.Revision==ticket.Revision),
+                    $"{size} peers agree the new revision once");
                 async Task Agree(RoomDecision decision)
                 {
-                    foreach (RoomPhase phase in Enum.GetValues<RoomPhase>())
+                    var reached=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    int final=0;
+                    Task<RoomDecision> Decide(int pc,RoomConnection link)
                     {
-                        foreach (var pc in clients)
+                        int next=0;
+                        return link.Decide(async (id,phase,token)=>
                         {
-                            await channels[pc].Send(decision,phase,ct);
-                            var report=await RoomChannel.Read(guest[pc],ct);
-                            if (report!=(decision,phase) || !links[pc].Observe(report.Id,report.Phase))
-                                throw new InvalidDataException("Different remote decision");
-                            await RoomChannel.Write(guest[pc],report.Id,report.Phase,ct);
-                        }
-                        foreach (var pc in clients.Reverse())
-                            if (!await channels[pc].Receive(barrier,ct)) throw new InvalidDataException("Missed guest receipt");
-                        if (!barrier.Accept(0,decision,phase)) throw new InvalidDataException("Missed host receipt");
+                            if (id!=decision || (int)phase!=next++ || link.Ready) return false;
+                            if (phase==RoomPhase.Verified)
+                            {
+                                if (Interlocked.Increment(ref final)==size) reached.TrySetResult();
+                                if (pc==size-1) await resume.Task.WaitAsync(token);
+                            }
+                            return true;
+                        },ct);
                     }
+                    var pending=clients.Select(pc=>Decide(pc,links[pc])).Append(Decide(0,endpoint)).ToArray();
+                    await reached.Task.WaitAsync(ct);
+                    if (barrier.Verified(decision) || links.Values.Any(link=>link.Ready) ||
+                        pending.Any(t=>t.IsCompleted) || decision.Key.StartsWith("roster/") &&
+                        links.Values.Any(link=>link.Roster.Revision==decision.Revision))
+                        throw new InvalidDataException("Published before the final receipt");
+                    resume.SetResult();
+                    var confirmed=await Task.WhenAll(pending);
+                    bool opening=decision.Key.StartsWith("defend/");
+                    if (!barrier.Verified(decision) || confirmed.Any(actual=>actual!=decision) ||
+                        links.Values.Any(link=>link.Ready==opening || link.PendingDefense!=(opening ? decision : null)))
+                        throw new InvalidDataException("Endpoints disagree on the released event");
                 }
                 var party=ControlRole.Party;
                 var verso=ControlRole.Verso;
@@ -182,7 +200,6 @@ internal static class RoomTests
                 {
                     var change=barrier.Offer(room.Epoch,roster.Snapshot());
                     await Agree(change);
-                    room.Rebind(change);
                     check(links.Values.All(link=>link.Ready && link.Roster.Revision==roster.Revision &&
                         link.Roster.Party.SequenceEqual(roster.Party) && link.Roster.Individual==roster.Individual &&
                         Enum.GetValues<ControlRole>().All(r=>link.Roster.Hud(r)==roster.Hud(r))),

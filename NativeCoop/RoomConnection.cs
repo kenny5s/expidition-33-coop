@@ -5,7 +5,7 @@ namespace NativeCoop;
 // Serial checkpoint phase on each endpoint of a room. Other messages
 // use the same streams only after every endpoint finishes this phase.
 // A failed or interrupted frame invalidates the entire session.
-internal sealed class RoomConnection
+internal sealed partial class RoomConnection
 {
     readonly Dictionary<int,SslStream> streams;
     readonly CampaignLink? guest;
@@ -15,10 +15,12 @@ internal sealed class RoomConnection
     long serial;
     RoomPhase next;
     int busy;
-    bool failed,released;
+    bool failed,released,verified;
+    public RoomDecision? PendingDefense { get; private set; }
     public CharacterGrants Roster { get; private set; }
     public CampaignRoom? Room { get; }
-    public bool Ready => released && !failed && proposed==null && (Room?.Ready ?? guest!.Ready);
+    public bool Ready => Volatile.Read(ref busy)==0 && released && !failed && proposed==null &&
+        PendingDefense==null && (Room?.Ready ?? guest!.Ready);
     public int Epoch => Room?.Epoch ?? guest!.Epoch;
 
     internal RoomConnection(ICampaignEndpoint game,CharacterGrants roster,Dictionary<int,SslStream> streams,Guid session)
@@ -44,31 +46,52 @@ internal sealed class RoomConnection
     // use a fresh snapshot, while other decisions require the live revision.
     public bool Observe(RoomDecision id,RoomPhase phase)
     {
-        if (guest==null || failed || !released || !guest.Ready || session!=id.Session || Epoch!=id.Load ||
+        if (guest==null || failed || verified || !released || !guest.Ready || session!=id.Session || Epoch!=id.Load ||
             id.Serial!=serial+1 || phase!=next || proposed!=null && proposed!=id) return false;
         if (phase==RoomPhase.Proposed)
         {
+            if (PendingDefense is {} opening)
+            {
+                if (!id.Key.StartsWith($"defended/{opening.Serial}/",StringComparison.Ordinal)) return false;
+            }
+            else if (id.Key.StartsWith("defended/",StringComparison.Ordinal)) return false;
             if (id.Key.StartsWith("roster/",StringComparison.Ordinal)) nextRoster=Roster.Restore(id);
             else if (id.Revision!=Roster.Revision) return false;
             proposed=id;
         }
-        if (phase==RoomPhase.Verified)
-        {
-            if (nextRoster!=null) Roster=nextRoster;
-            nextRoster=null;
-            serial=id.Serial;
-            next=RoomPhase.Proposed;
-            proposed=null;
-        }
+        if (phase==RoomPhase.Verified) verified=true;
         else next++;
         return true;
+    }
+
+    // Seeing the verify request only establishes local readiness. Keep the
+    // old HUD and block gameplay until the host has every remote receipt.
+    internal bool Publish(RoomDecision id)
+    {
+        if (guest==null || failed || !verified || proposed!=id || id.Load!=Epoch) return false;
+        if (nextRoster!=null) Roster=nextRoster;
+        nextRoster=null;
+        PendingDefense=id.Key.StartsWith("defend/",StringComparison.Ordinal) ? id : null;
+        serial=id.Serial;
+        next=RoomPhase.Proposed;
+        proposed=null;
+        verified=false;
+        return true;
+    }
+
+    void Abort()
+    {
+        failed=true;
+        Room?.Stop();
+        foreach (var channel in streams.Values) channel.Dispose();
     }
 
     // Advance before network IO. CampaignLink validates and installs blocks
     // only on the next pass, after the previous read and write have finished.
     public async Task Exchange(long now,CancellationToken ct)
     {
-        if (failed || proposed!=null || Interlocked.Exchange(ref busy,1)!=0)
+        if (failed || proposed!=null || PendingDefense!=null || Room?.Decisions.Current!=null ||
+            Room?.Defense is {Completed:false} || Interlocked.Exchange(ref busy,1)!=0)
             throw new InvalidOperationException("Stopped or concurrent room transfer");
         try
         {
@@ -106,9 +129,7 @@ internal sealed class RoomConnection
         }
         catch
         {
-            failed=true;
-            Room?.Stop();
-            foreach (var channel in streams.Values) channel.Dispose();
+            Abort();
             throw;
         }
         finally { Volatile.Write(ref busy,0); }

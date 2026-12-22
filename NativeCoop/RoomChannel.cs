@@ -22,7 +22,8 @@ internal sealed class RoomChannel
         this.stream=stream;
     }
 
-    internal static Task Write(SslStream stream,RoomDecision id,RoomPhase phase,CancellationToken ct)
+    const byte Release=0x80;
+    internal static Task Write(SslStream stream,RoomDecision id,RoomPhase phase,CancellationToken ct,bool release=false)
     {
         int size=Utf8.GetByteCount(id.Key);
         if (size is 0 or >1024 || !Enum.IsDefined(phase)) throw new InvalidDataException("Invalid room event");
@@ -31,18 +32,20 @@ internal sealed class RoomChannel
         BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(16),id.Load);
         BinaryPrimitives.WriteInt64LittleEndian(frame.AsSpan(20),id.Revision);
         BinaryPrimitives.WriteInt64LittleEndian(frame.AsSpan(28),id.Serial);
-        frame[36]=(byte)phase;
+        if (release && phase!=RoomPhase.Verified) throw new InvalidDataException("Premature room release");
+        frame[36]=release ? Release : (byte)phase;
         BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(37),(ushort)size);
         Utf8.GetBytes(id.Key,frame.AsSpan(Header));
         return stream.WriteAsync(frame,ct).AsTask();
     }
 
-    internal static async Task<(RoomDecision Id,RoomPhase Phase)> Read(SslStream stream,CancellationToken ct)
+    internal static async Task<(RoomDecision Id,RoomPhase Phase)> Read(SslStream stream,CancellationToken ct,bool release=false)
     {
         byte[] frame=new byte[Header];
         await stream.ReadExactlyAsync(frame,ct);
         int size=BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(37));
-        var phase=(RoomPhase)frame[36];
+        if (release!=(frame[36]==Release)) throw new InvalidDataException("Missing or premature room release");
+        var phase=release ? RoomPhase.Verified : (RoomPhase)frame[36];
         if (size is 0 or >1024 || !Enum.IsDefined(phase)) throw new InvalidDataException("Invalid room event");
         var body=new byte[size];
         await stream.ReadExactlyAsync(body,ct);
