@@ -12,6 +12,8 @@ Start every private campaign with the host's current checkpoint. Disclose automa
 
 ## Verification
 
+A Windows sharing conflict on an isolated dual run stopped the test driver as the guest's campaign order changed. The driver now opens a read-only handle that permits replacement. The publisher waits at most ten 10 ms intervals on a sharing conflict when renaming the already flushed campaign order. A persistent lock leaves the previous order intact. An unavailable order never confirms a load. This retry does not apply to save files or bypass the two-file comparison.
+
 On the campaign-5 changes over `8d41f2b`, the two real Steam games confirmed their profiles and the same roles. The guest began with an empty slot and installed a byte-identical slot and index before either game reached Live. The dual driver staggered the loads by 15 seconds. Both reached Clea’s Tower and matched turn two after guest P2 performed Follow Up. Both closed and the harness removed its private content link. The initial trace check expected two damage notifications. [The corrected check](../002-live-combat-guards/README.md) verifies the observed noncritical branch as well.
 
 Both versions of the Windows overlay ZIP passed the disposable installation checks. Both PCs must update together. The automated local test uses a private runtime directory and requires no system mount. The player ZIP still uses the normal Windows overlay prompts.

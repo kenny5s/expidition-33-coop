@@ -518,6 +518,7 @@ function Entry.step(pc,frame,settings,guest,tick,tx)
     if not run then run={guest=guest,map=frame.map,tx=tx} end
     if run.failed or run.guest~=guest or run.map~=frame.map then return false end
     local load=tonumber(frame.map:match("@(%d+)$"))
+    run.roleHint=nil
     if frame.mode=="W" then
         bindGuards(run,pc,tick)
         local ready,err=pcall(screen,run,pc,frame,settings,tick,load)
@@ -550,7 +551,7 @@ function Entry.step(pc,frame,settings,guest,tick,tx)
     lock(pc,pending or held or waiting and not following and (frame.mode~="W" or guest))
     cinematic(run,frame,waiting)
     if waiting and frame.mode=="B" then hint="Waiting for host turn agreement" end
-    return result,hint,waiting
+    return result,run.roleHint or hint,waiting
 end
 
 return Entry

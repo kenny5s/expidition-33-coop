@@ -16,6 +16,13 @@ internal sealed class Roster(PadLayout layout, bool host)
     // while that character is in the current party.
     string heroes = "000000";
     int selected;
+    internal string Heroes => heroes;
+    internal string ForSession(CampaignRoles? roles)
+    {
+        if (roles is not {Revision:>0}) return Prefix;
+        string updated=roles.Heroes=="000000" ? slots : slots+"."+roles.Heroes;
+        return $"R{updated}@{roles.Revision}.{roles.Changed}/{title}/{string.Join('/', names.Take(layout.Total))}|";
+    }
     string Positions => heroes=="000000" ? slots : slots+"."+heroes;
     string Owner => heroes[selected]=='0' ? "Follow slot" :
         $"P{heroes[selected]} {names[heroes[selected]-'1']}";

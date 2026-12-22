@@ -29,8 +29,9 @@ internal sealed record Transition(int Serial, char Phase, int Tick, string Key)
 // The guest only releases its own queued continuation after receiving c.
 // The host cannot retire c until it has seen the guest's d. While retiring,
 // one side might already have moved to the next event.
-internal sealed class Transitions
+internal sealed class Transitions(CampaignRoles? initial=null)
 {
+    internal CampaignRoles? Roles { get; private set; }=initial;
     Transition? here,peer;
     long since;
     public bool Failed { get; private set; }
@@ -99,6 +100,8 @@ internal sealed class Transitions
         }
         if (!host && !Failed && local.Script==null && remote.Script is {Phase:'p'} head && now-since<=250)
         {
+            if (Roles?.Edit(layout,remote,local,head) is {} edit)
+                return $"Z{local.LoadNumber}.{head.Serial}.{local.Sample}.{edit.Revision}.{Roles.Snapshot}.{edit.Changed} ";
             if (Inventory.Prepare(local,remote,head) is {} inventory) return inventory;
             bool zone=head.Key.StartsWith($"interact.{local.MapKey}.",StringComparison.Ordinal) &&
                 local.CanPrepareInteraction(remote);
@@ -127,7 +130,20 @@ internal sealed class Transitions
             FirstConflict=$"{label} {eventId?.Serial} after {Verified} verified";
         }
         else if (local is {Phase:'v'} && remote is {Phase:'v'} && local.Serial==remote.Serial)
+        {
+            if (local.Serial>Verified && local.Key.StartsWith("menu.",StringComparison.Ordinal) &&
+                local.Key.Contains(".roles.",StringComparison.Ordinal))
+            {
+                if (sample==null || other==null || Roles?.Edit(layout,host?sample:other,host?other:sample,local) is not {} edit)
+                {
+                    Failed=true;
+                    FirstConflict=$"Role edit {local.Serial} left the overview before verification";
+                    return null;
+                }
+                Roles=edit;
+            }
             Verified=local.Serial;
+        }
         return order;
     }
 
@@ -157,7 +173,8 @@ internal sealed class Transitions
         char next=Decide(host,local.Phase,remote.Phase);
         if (next is 'c' or 'd' && local.Key.StartsWith("menu.",StringComparison.Ordinal) &&
             local.Key.Split('.') is not ["menu",_, "open" or "close"] &&
-            (sample==null || other==null || !Inventory.Agree(host?sample:other,host?other:sample,local)))
+            (sample==null || other==null || !Inventory.Agree(host?sample:other,host?other:sample,local) &&
+                Roles?.Edit(layout,host?sample:other,host?other:sample,local)==null))
         {
             Failed=true;
             return null;

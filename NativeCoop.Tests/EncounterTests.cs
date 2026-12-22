@@ -43,13 +43,15 @@ internal static class EncounterTests
         check(!g.Advance(false,later,Host,59) && g.Outgoing==0 && !h.Advance(true,Host,later,59) &&
             !h.Advance(true,Host,wrong,59) && h.Outgoing==0 && !g.Advance(false,null,Host,66) &&
             !g.Advance(false,later,Host,65),"old, mismatched and interrupted turn grants cannot travel forward");
-        var packet=new Packet(100,50,default,Host,Grant:59);
+        var packet=new Packet(100,50,default,Host,Grant:59,RoleRevision:31);
         foreach (var pads in new[]{0,1,2})
         {
             var read=Packet.Read(new MemoryStream(packet.Encode(pads,true)),default,pads,true).GetAwaiter().GetResult();
-            check(read.Grant==59 && read.State?.Text==Host.Text,"campaign choice frame round-trips with pad count "+pads);
+            check(read.Grant==59 && read.RoleRevision==31 && read.State?.Text==Host.Text,"campaign choice frame round-trips with pad count "+pads);
         }
         bad(()=>packet.Encode(),"independent sessions cannot issue campaign grants");
+        bad(()=>(packet with {RoleRevision=-1}).Encode(1,true),"campaign rejects a negative role revision");
+        bad(()=>(packet with {Grant=0}).Encode(1),"independent sessions cannot edit campaign roles");
         bad(()=>(packet with { State=world }).Encode(0,true),"exploration cannot grant a combat choice");
         var pad=new PadState(0x1000,0,0,0,0,0,0);
         Pads all=new(pad,pad);

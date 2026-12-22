@@ -56,7 +56,7 @@ internal sealed class MenuMailbox(string folder)
 
     internal void Publish(long now, Lobby lobby)
     {
-        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.DefenseSettings}{lobby.BridgeSettings}{lobby.RosterSettings}{lobby.Note}\n";
+        string text = $"{now} {Id} {Ack} {lobby.Page} {lobby.Role} {lobby.MailboxSettings}{lobby.Note}\n";
         File.WriteAllText(Path.Combine(folder, "lobby.txt"), text, Encoding.ASCII);
     }
 }
@@ -101,9 +101,21 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
 {
     IPlayer? player;
     Roster? roster;
-    public string RosterSettings => Page is "paired" or "campaignhost" or "campaignjoin" ? roster!.Prefix : "";
-    internal string SeedSettings => (Page is "paired" or "campaignhost" or "campaignjoin") &&
-        link?.Phase!="conflict" && roster?.RollSeed is {} seed ? $"S{seed} " : "";
+    internal string MailboxSettings
+    {
+        get
+        {
+            // Session.Step publishes immutable snapshots on the network thread.
+            // Use one for the Party seat, permission, hero overrides and revision.
+            var snapshot=link;
+            return Defense(snapshot)+Bridge(snapshot)+RosterPrefix(snapshot);
+        }
+    }
+    public string RosterSettings => RosterPrefix(link);
+    string RosterPrefix(LinkStatus? snapshot) => Page is "paired" or "campaignhost" or "campaignjoin" ? roster!.ForSession(snapshot?.Roles) : "";
+    internal string SeedSettings => Seed(link);
+    string Seed(LinkStatus? snapshot) => (Page is "paired" or "campaignhost" or "campaignjoin") &&
+        snapshot?.Phase!="conflict" && roster?.RollSeed is {} seed ? $"S{seed} " : "";
     Invite? pendingInvite;
     Server? server;
     CancellationTokenSource? stop;
@@ -112,10 +124,12 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     Task? play;
     volatile LinkStatus? link;
     internal LinkStatus? Status => link;
-    internal string BridgeSettings => (Page is "campaignhost" or "campaignjoin") &&
-        (link?.Phase is "conflict" or "scriptError") ? "F " : SeedSettings+WindupSettings;
-    internal string WindupSettings => (Page is "paired" or "campaignhost" or "campaignjoin") && link?.Phase!="conflict"
-        ? (Page is "campaignjoin" or "campaignhost" ? link?.Permission : "") + (link?.Windup ?? "W0.0.0 ") : "";
+    internal string BridgeSettings => Bridge(link);
+    string Bridge(LinkStatus? snapshot) => (Page is "campaignhost" or "campaignjoin") &&
+        (snapshot?.Phase is "conflict" or "scriptError") ? "F " : Seed(snapshot)+Windup(snapshot);
+    internal string WindupSettings => Windup(link);
+    string Windup(LinkStatus? snapshot) => (Page is "paired" or "campaignhost" or "campaignjoin") && snapshot?.Phase!="conflict"
+        ? (Page is "campaignjoin" or "campaignhost" ? snapshot?.Permission : "") + (snapshot?.Windup ?? "W0.0.0 ") : "";
     ICampaignTransfer? campaignLink;
     long testing, until;
     string? message;
@@ -125,18 +139,16 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     string DefenseLabel => Defender == 0 ? "Individual defense" : $"Group defense P{Defender}";
 
     // Only trusted local settings reach the bridge. Both peers verified the layout and
-    // seat during the handshake. The defender's own machine always runs at full speed.
-    internal string DefenseSettings
+    // initial seat during the handshake. Only a verified role edit can replace it.
+    internal string DefenseSettings => Defense(link);
+    string Defense(LinkStatus? snapshot)
     {
-        get
-        {
-            if (player == null || Page is not ("paired" or "campaignhost" or "campaignjoin")) return "";
-            var layout = player.Layout;
-            // The game resolves the active hero on each sequence. A guest can own
-            // an attack even when the party defender is on the host.
-            int delay = link?.LeadMs ?? 0;
-            return $"D{Defender}.{layout.Host}.{layout.Total}.{delay} ";
-        }
+        if (player == null || Page is not ("paired" or "campaignhost" or "campaignjoin")) return "";
+        var layout = player.Layout;
+        // The game resolves the active hero on each sequence. A guest can own
+        // an attack even when the party defender is on the host.
+        int delay = snapshot?.LeadMs ?? 0;
+        return $"D{snapshot?.Roles?.Party ?? Defender}.{layout.Host}.{layout.Total}.{delay} ";
     }
 
     public string Note
@@ -375,7 +387,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                     ? new CampaignRoom(campaign,roster!.Bind([],Defender)).Pair()
                     : new CampaignLink(campaign);
                 campaign?.Connected();
-                play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink, Defender).Run(peer, stop!.Token);
+                play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink, Defender, roster!.Heroes).Run(peer, stop!.Token);
                 return;
             }
             await play!;

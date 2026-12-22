@@ -59,6 +59,22 @@ internal static class DualLive
             ? Ticket : throw new InvalidDataException("Local invitations only.");
     }
 
+    internal static bool GuestLoadIssued(string folder,string id)
+    {
+        // Observe an entire old or new order without interfering with atomic
+        // replacement by the companion. A busy mailbox is not load evidence.
+        try
+        {
+            using var file=File.Open(Path.Combine(folder,"campaign.txt"),FileMode.Open,FileAccess.Read,
+                FileShare.ReadWrite|FileShare.Delete);
+            if (file.Length is <1 or >128) return false;
+            Span<byte> bytes=stackalloc byte[(int)file.Length];
+            file.ReadExactly(bytes);
+            return System.Text.Encoding.ASCII.GetString(bytes)==$"{id} join load 1 0\n";
+        }
+        catch (IOException) { return false; }
+    }
+
     public static async Task Run(string root,string prior,NetworkSimulation? simulation,bool solo=false)
     {
         root=CampaignFiles.Ordinary(root);
@@ -205,7 +221,7 @@ internal static class DualLive
             {
                 await Pump();
                 if (h.Page!="campaignhost" || g.Page!="campaignjoin") throw new IOException("Loopback disconnected.");
-                if (!installed && File.ReadAllText(Path.Combine(gf,"campaign.txt")) == $"{gm.Id} join load 1 0\n")
+                if (!installed && GuestLoadIssued(gf,gm.Id))
                 {
                     if (!CampaignFiles.Read(destination,0).Encode().SequenceEqual(expected))
                         throw new InvalidDataException("Downloaded guest slot or index differs from the host.");

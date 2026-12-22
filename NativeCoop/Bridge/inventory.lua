@@ -175,6 +175,45 @@ local function navigate(s,pc,tick,values,widgets,index)
     end
 end
 
+local roles={"Gustave","Maelle","Lune","Sciel","Verso","Monoco","Party"}
+local function overview(r,s,pc,panel,settings,tick)
+    if not settings or not settings.campaign or not settings.names or not settings.slots then return end
+    local edit=settings.edit
+    local rev=settings.roleRevision or 0
+    local prior=(settings.heroes or "000000")..settings.seat
+    local index
+    if not r.guest then
+        -- The first sample only arms the edge detector. Consume both edges
+        -- even during a pending edit. A held key cannot change a second role.
+        local select=Items.held(pc,"LeftBracket") or Items.held(pc,"Gamepad_LeftThumbstick")
+        local change=Items.held(pc,"RightBracket") or Items.held(pc,"Gamepad_RightThumbstick")
+        local ready=not r.tx.pending() and s.roleReady and settings.approved and
+            settings.approved<tick and tick-settings.approved<=6
+        s.role=s.role or 1
+        if ready then
+            if select and not change then s.role=s.role%7+1
+            elseif change and not select then index=s.role end
+        end
+        s.roleReady=not select and not change
+    elseif r.tx.exitOffered(edit,tick) and edit.revision==rev+1 and edit.prior==prior then
+        index=edit.index
+    end
+    if index then
+        local function check()
+            assert(active==s and same(s.container.CurrentActiveWidget,panel),"left role editor")
+        end
+        r.tx.request("menu","roles."..(rev+1).."."..prior.."."..index,check,check)
+    end
+    local selected=r.guest and (settings.changed or 1) or s.role
+    local seat=tonumber(prior:sub(selected,selected))
+    local tag="P"..seat
+    local name=seat==0 and (selected==7 and "Individual" or "Follow slot") or
+        (settings.names[seat]==tag and tag or tag.." "..settings.names[seat])
+    local action=r.tx.pending() and "Waiting for agreement" or (r.guest and "Host edits roles" or
+        "L3 or [  Next     R3 or ]  Change")
+    r.roleHint="Roles "..rev.."    "..roles[selected].."    "..name.."\n"..action
+end
+
 function Items.step(r,pc,c,frame,settings,tick)
     if not valid(c) or not valid(c.CurrentActiveWidget) then return end
     if not r.items or not same(c,r.items.container) then
@@ -195,6 +234,7 @@ function Items.step(r,pc,c,frame,settings,tick)
             return
         end
         if r.guest then guard(s,panel.InventoryButton) end
+        overview(r,s,pc,panel,settings,tick)
         if offer and offer.op=="i" then
             r.tx.request("menu","items",function()
                 assert(active==s and same(c.CurrentActiveWidget,panel),"inventory overview changed")

@@ -137,7 +137,7 @@ internal sealed class Prediction
 }
 
 internal sealed record LinkStatus(string Phase, long? RoundTripMs, int LeadMs = 0, string? Windup = null,
-    string? Permission = null, string? FirstConflict = null);
+    string? Permission = null, string? FirstConflict = null, CampaignRoles? Roles = null);
 
 // A short, bounded head start for the designated pad. Count each acknowledgement
 // once. Echo includes the sender's poll interval, so this is only an estimate.
@@ -166,7 +166,7 @@ internal sealed class DefenseTiming
 }
 
 internal sealed class Session(bool host, IGame game, Action<string> log, Action<LinkStatus>? monitor = null,
-    ICampaignTransfer? campaign = null, int defender = 0)
+    ICampaignTransfer? campaign = null, int defender = 0, string? heroes = null)
 {
     volatile bool campaignReady = campaign == null;
     readonly bool compare = game is ComparisonGame;
@@ -175,7 +175,11 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     readonly CombatInput first = new(), second = new();
     readonly CombatAgreement agreement = new();
     readonly ChoiceWindow choice = new();
-    readonly Transitions transitions = new();
+    readonly Transitions transitions = new(campaign!=null && heroes!=null ? new(heroes,defender) : null);
+    int Party => transitions.Roles?.Party ?? defender;
+    int RoleRevision => transitions.Roles?.Revision ?? 0;
+    bool CheckDevices => layout.Multi || campaign!=null;
+    bool DevicesReady(Packet frame) => !CheckDevices || check.Ready && frame.Ready && frame.Seen==check.Revision;
     bool approved;
     PadCheck check = new(true, 0);
     uint seen;
@@ -219,8 +223,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 {
                     if (!compare && result.Host == host)
                         throw new InvalidDataException("Wrong combat sender");
-                    if (result.Defender != 0 && result.Defender != defender ||
-                        result.Cue=='i' && (campaign==null || defender!=0 || result.IndividualMask>=(1<<layout.Total)))
+                    if (result.Defender != 0 && result.Defender != Party ||
+                        result.Cue=='i' && (campaign==null || Party!=0 || result.IndividualMask>=(1<<layout.Total)))
                         throw new InvalidDataException("Wrong group defender");
                     if (result.Seat > layout.Total)
                         throw new InvalidDataException("Combat controller outside negotiated layout");
@@ -237,13 +241,18 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                         battleArrival = now;
                     }
                 }
-                if (layout.Multi)
+                // A peer can see both verification receipts one packet before us.
+                // Still process that transition, but withhold controls until agreement.
+                if (incoming.RoleRevision < (remote?.RoleRevision ?? 0) ||
+                    incoming.RoleRevision > RoleRevision + (transitions.Roles==null ? 0 : 1))
+                    throw new InvalidDataException("Invalid campaign role revision");
+                if (CheckDevices)
                 {
                     if (incoming.Revision < seen || incoming.Seen > check.Revision ||
                         incoming.Seen < (remote?.Seen ?? 0)) throw new InvalidDataException("Invalid controller revision");
                     if (remote != null && incoming.Revision != seen)
                     {
-                        ((IPlayer)game).Recheck();
+                        if (layout.Multi) ((IPlayer)game).Recheck();
                         lastCapture = 0;
                     }
                     seen = incoming.Revision;
@@ -258,7 +267,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 // Status, revision and buttons come from one poll so a hot-plug
                 // cannot combine reports from one assignment with another.
                 var sample = game.Capture(now);
-                check = layout.Multi ? sample.Check : new(true, 0);
+                check = CheckDevices ? sample.Check : new(true, 0);
                 local = sample.Check.Ready && campaignReady ? (sample.State, sample.Pads) : default;
                 lastCapture = now;
             }
@@ -274,7 +283,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             else if (remote == null || remote.Echo == 0) reason = "Waiting for peer";
             else if (now - received > 250 || now - remote.Echo > 500) reason = "Link stalled";
             else if (!check.Ready) reason = check.Prompt;
-            else if (layout.Multi && (!remote.Ready || remote.Seen != check.Revision)) reason = "Waiting for peer controllers";
+            else if (!DevicesReady(remote) || remote.RoleRevision!=RoleRevision &&
+                local.State?.Script==null && remote.State?.Script==null) reason = "Waiting for peer controllers";
             else if (!campaignReady) reason = "Waiting for host checkpoint";
             else if (local.State == null) reason = game is ComparisonGame check
                 ? check.Status(now) : "Local standby. Check F8, game focus, pad and UE4SS.log";
@@ -283,7 +293,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 reason = "Waiting for confirmed battle outcome";
             else if (remote.State.Battle != null && now - battleArrival > 250) reason = "Waiting for fresh combat result";
             else if (!compare && local.State.Battle is { } battle && battle.Host != host) reason = "Wrong local combat role";
-            else if (local.State.Battle is { Defender: > 0 } active && active.Defender != defender)
+            else if (local.State.Battle is { Defender: > 0 } active && active.Defender != Party)
                 reason = "Wrong local group defender";
             else if (local.State.Battle?.Seat > layout.Total) reason = "Wrong local combat controller";
             else if (!host && !compare && (remote.State.Battle != null || campaign!=null) && !timing.Fresh(now, remote.Tick))
@@ -451,7 +461,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 };
                 monitor(new(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null,
                     phase is "live" or "combat" or "mismatch" or "windup" ? defenseTiming.LeadMs : 0, signal, permission,
-                    transitions.FirstConflict ?? agreement.FirstConflict));
+                    transitions.FirstConflict ?? agreement.FirstConflict, transitions.Roles));
             }
             if (synchronized && !compare)
             {
@@ -508,7 +518,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             while (true)
             {
                 if (campaign != null) await campaign.Read(stream, token);
-                var frame = await Packet.Read(stream, token, layout.Multi ? layout.Count(!host) : 0, campaign != null);
+                var frame = await Packet.Read(stream, token, CheckDevices ? layout.Count(!host) : 0, campaign != null);
                 Step(Environment.TickCount64, frame);
             }
         }
@@ -535,14 +545,16 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     var advertised = agreement.Outgoing(local.State);
                     var controls = campaign!=null ? CampaignControls.Filter(layout,host,advertised,local.Pads,approved) :
                         advertised is { Paused: false } ? local.Pads : default;
+                    if (campaign!=null && (remote==null || !DevicesReady(remote) || remote.RoleRevision!=RoleRevision))
+                        controls=default;
                     frame = new(now, remote?.Tick ?? 0, controls,
-                        advertised, check.Revision, seen, check.Ready, choice.Outgoing);
+                        advertised, check.Revision, seen, check.Ready, choice.Outgoing, RoleRevision);
                 }
                 if (last != null && (frame.Tick == last.Tick || (campaign?.Sending != true && frame.Tick - last.Tick < 40 &&
                     frame.Pads == last.Pads && frame.Revision == last.Revision && frame.Seen == last.Seen &&
-                    frame.Ready == last.Ready && frame.Grant == last.Grant && frame.State?.Wire == last.State?.Wire))) continue;
+                    frame.Ready == last.Ready && frame.Grant == last.Grant && frame.RoleRevision == last.RoleRevision && frame.State?.Wire == last.State?.Wire))) continue;
                 if (campaign != null) await campaign.Write(stream, token);
-                await stream.WriteAsync(frame.Encode(layout.Multi ? layout.Count(host) : 0, campaign != null), token);
+                await stream.WriteAsync(frame.Encode(CheckDevices ? layout.Count(host) : 0, campaign != null), token);
                 last = frame;
             }
         }

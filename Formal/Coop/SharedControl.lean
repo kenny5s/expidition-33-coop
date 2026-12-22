@@ -160,4 +160,62 @@ theorem changed_inventory_blocks_release {h g : View} {n r seat : Nat} {prior : 
     obtain ⟨_,_,_,eq,same,_⟩ := inventory_action_authorized ok
     simp [eq,same] at changed
 
+/-- Session-scoped assignments used by the two-game bridge. The six
+character roles precede Party. Zero follows the slot, or for Party
+selects individual defense. An actor can be absent without losing a grant. -/
+structure Assignments where
+  revision : Nat
+  seats : List Nat
+  deriving DecidableEq, Repr
+
+structure Edit where
+  proposed : Nat
+  preceding : List Nat
+  role : Fin 7
+  deriving DecidableEq, Repr
+
+def install (current : Assignments) (pads : Nat) (e : Edit)
+    (h g : View) (sender : Nat) (hostVerified guestVerified : Bool) : Option Assignments :=
+  if sender = 1 ∧ h = g ∧ h.screen = .menu 1 ∧ hostVerified ∧ guestVerified ∧
+      current.revision + 1 = e.proposed ∧ current.seats = e.preceding ∧
+      current.seats.length = 7 ∧ (pads = 2 ∨ pads = 3) then
+    let i := e.role.val
+    let n := (current.seats[i]?.getD 0 + 1) % (pads + 1)
+    some ⟨e.proposed,current.seats.set i n⟩
+  else none
+
+theorem edit_requirements {a b : Assignments} {n s : Nat} {e : Edit} {h g : View} {x y : Bool}
+    (ok : install a n e h g s x y = some b) :
+    s = 1 ∧ h = g ∧ h.screen = .menu 1 ∧ x = true ∧ y = true ∧
+      a.seats = e.preceding ∧ b.revision = e.proposed ∧ b.revision = a.revision + 1 := by
+  unfold install at ok
+  split at ok
+  · rename_i accepted
+    obtain ⟨rfl,rfl,screen,rfl,rfl,rev,ids,_⟩ := accepted
+    cases ok
+    exact ⟨rfl,rfl,screen,rfl,rfl,ids,rfl,rev.symm⟩
+  · contradiction
+
+theorem edit_not_reusable {a b : Assignments} {n s : Nat} {e : Edit} {h g : View} {x y : Bool}
+    (ok : install a n e h g s x y = some b) :
+    install b n e h g s x y = none := by
+  obtain ⟨_,_,_,_,_,_,rev,_⟩ := edit_requirements ok
+  simp [install, rev]
+
+def inputReady (current : Assignments) (advertised device echo : Nat) (connected : Bool) : Bool :=
+  connected && decide (current.revision = advertised ∧ device = echo)
+
+theorem earlier_controller_blocked {a b : Assignments} {n s : Nat} {e : Edit} {h g : View} {x y : Bool}
+    (ok : install a n e h g s x y = some b) (device echo : Nat) (connected : Bool) :
+    inputReady b a.revision device echo connected = false := by
+  obtain ⟨_,_,_,_,_,_,_,rev⟩ := edit_requirements ok
+  simp [inputReady, rev]
+
+theorem lost_controller_blocked (a : Assignments) (r device echo : Nat)
+    (connected : Bool) (lost : connected = false ∨ device ≠ echo) :
+    inputReady a r device echo connected = false := by
+  rcases lost with off | stale
+  · simp [inputReady, off]
+  · simp [inputReady, stale]
+
 end Coop.SharedControl

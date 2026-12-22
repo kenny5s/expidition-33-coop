@@ -234,6 +234,31 @@ internal static class CampaignTests
                 CampaignFiles.Read(source,0).Encode().SequenceEqual(checkpoint.Encode()),
                 "interrupted index write leaves only a disposable partial profile, never the original slot");
         }
+        var orders=Directory.CreateDirectory(Path.Combine(folder,"orders")).FullName;
+        var mailbox=Path.Combine(orders,"campaign.txt");
+        CampaignFiles.Publish(orders,"campaign.txt","test join prepare 1 0\n"u8);
+        using(var locked=File.Open(mailbox,FileMode.Open,FileAccess.Read,FileShare.None))
+        {
+            check(!DualLive.GuestLoadIssued(orders,"test"),"busy campaign mailbox never counts as a loaded guest");
+            if (OperatingSystem.IsWindows())
+            {
+                bool held=false;
+                try { CampaignFiles.Publish(orders,"campaign.txt","test join load 1 0\n"u8); }
+                catch(Exception e) when (e is IOException or UnauthorizedAccessException && (e.HResult & 0xffff) is 5 or 32 or 33) { held=true; }
+                check(held && !Directory.EnumerateFiles(orders,"*.tmp").Any(),"persistent mailbox lock aborts and cleans up the unpublished order");
+            }
+        }
+        check(!DualLive.GuestLoadIssued(orders,"test"),"the old prepare order remains intact after a sharing failure");
+        using(var observer=File.Open(mailbox,FileMode.Open,FileAccess.Read,FileShare.Read))
+        {
+            var releaseReader=new Thread(()=>{Thread.Sleep(25); observer.Dispose();});
+            releaseReader.Start();
+            try { CampaignFiles.Publish(orders,"campaign.txt","test join load 1 0\n"u8); }
+            finally { releaseReader.Join(); }
+        }
+        check(DualLive.GuestLoadIssued(orders,"test") && !DualLive.GuestLoadIssued(orders,"wrong"),
+            "an atomic guest load order survives a temporary reader and stays bound to this profile");
+
         var guestBridge = Directory.CreateDirectory(Path.Combine(folder, "guest-bridge")).FullName;
         var guestId = Guid.NewGuid().ToString("N");
         var fresh = await CampaignGame.Prepare(root, guestBridge, guestId, account, "join", null, default);
@@ -528,6 +553,14 @@ internal static class CampaignTests
                 "both Lua load acknowledgments restore a host-led campaign");
         }
         await Confirm();
+        gd.Player!.Check=new(false,1,"P2 disconnected");
+        await SpinUntil(()=>g.Status?.Phase=="verify" && h.Status?.Phase=="controllers" &&
+            gd.Player.Output==default && hd.Player!.Output==default);
+        check(h.Status?.Roles==g.Status?.Roles && !g.WindupSettings.StartsWith('U') &&
+            !h.WindupSettings.StartsWith('L'),"two-controller campaign loses grants while P2 is missing");
+        gd.Player.Check=new(true,1);
+        await SpinUntil(()=>g.Status?.Phase=="live" && h.Status?.Phase=="live" && gd.Player.Output==pad);
+        check(hd.Player!.Output==default,"both peers echo the changed device revision before resuming a pair");
         var world=State.Parse("Level_Side_CleasTower@1 W Hero 0 0 0 0 0 0 0 0 +30");
         hd.Player!.Scene=gd.Player!.Scene=world;
         await SpinUntil(()=>gd.Player.Update?.Text==world.Text);

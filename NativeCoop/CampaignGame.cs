@@ -24,7 +24,7 @@ internal sealed class CampaignGame : ICampaignEndpoint
     internal string? Backup { get; private init; }
 
     // Keep legacy clients and save sessions separate even with identical script builds.
-    public static byte[] BuildId(byte[] build) => SHA256.HashData((byte[])[.. "campaign-5"u8, .. build]);
+    public static byte[] BuildId(byte[] build) => SHA256.HashData((byte[])[.. "campaign-6"u8, .. build]);
 
     public static async Task<CampaignGame> Create(string folder, string id, string role, string? source,
         CancellationToken ct)

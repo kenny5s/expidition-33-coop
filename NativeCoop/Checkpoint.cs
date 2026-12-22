@@ -118,7 +118,23 @@ internal static class CampaignFiles
             f.Write(data);
             f.Flush(true);
         }
-        try { File.Move(temp, path, true); }
+        try
+        {
+            for(int attempt=0;;attempt++)
+            {
+                try { File.Move(temp,path,true); break; }
+                // Unreal briefly opens this mailbox without FILE_SHARE_DELETE.
+                // Retry only the same atomic rename on a Windows sharing conflict.
+                // MoveFileEx on a destination held without delete sharing can
+                // also report ERROR_ACCESS_DENIED. Never change its attributes.
+                catch(Exception e) when(name=="campaign.txt" && OperatingSystem.IsWindows() && attempt<10 &&
+                    (e is IOException && (e.HResult & 0xffff) is 32 or 33 ||
+                     e is UnauthorizedAccessException && (e.HResult & 0xffff)==5 && File.Exists(path)))
+                {
+                    Thread.Sleep(10);
+                }
+            }
+        }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 

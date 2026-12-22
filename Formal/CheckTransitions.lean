@@ -155,6 +155,35 @@ private def overview := [tower,"V","inventory.1"]
 #guard !inventoryReturned (sampleInventory.set 4 (menuKey "row.2.2.3.0123456789ABCDEF.0.B")) overview overview
 #guard !inventoryReturned (sampleInventory.set 5 (menuKey "back.row.1.1.3.0123456789ABCDEF.1.A")) overview overview
 
+-- Private Team overview. P1 cycles Verso from Follow slot to P1 then
+-- P2, and hands Party to P2. A role request carries its full predecessor.
+private def roleEdits := [menuKey "roles.1.0000001.5", menuKey "roles.2.0000101.5",
+  menuKey "roles.3.0000201.7"]
+
+private def rolesReturned (keys host guest : List String) : Bool :=
+  (keys.drop 2).take 3 == roleEdits &&
+    inventoryReturned (keys.take 2 ++ keys.drop 5) host guest
+
+private def sampleRoles := sampleInventory.take 2 ++ roleEdits ++ sampleInventory.drop 2
+#guard rolesReturned sampleRoles overview overview
+#guard !rolesReturned sampleInventory overview overview
+#guard !rolesReturned (sampleRoles.set 3 (menuKey "roles.2.0000001.5")) overview overview
+#guard !rolesReturned (sampleRoles.set 4 (menuKey "roles.3.0000201.6")) overview overview
+
+private def checkRoles (path : String) (rows : List String) : IO Unit := do
+  unless path.endsWith ".log" && rows.contains "PASS Automatic guest download matched both private host files." do
+    throw (IO.userError "Missing verified guest save")
+  let base := path.take (path.length - 4)
+  for role in ["host","join"] do
+    let text ← IO.FS.readFile (base ++ "/" ++ role ++ "-mail/inventory.txt")
+    let mut remaining := (text.replace "\r" "").splitOn "\n"
+    for label in ["roles 1 0000101 Roles 1    Verso    P1 ", "roles 2 0000201 Roles 2    Verso    P2 ",
+        "roles 3 0000202 Roles 3    Party    P2 ", "PASS inventory "] do
+      let _ :: rest := remaining.dropWhile (fun x => !x.startsWith label)
+        | throw (IO.userError s!"Missing or out-of-order {role} HUD evidence for {label}")
+      remaining := rest
+    IO.println s!"Verified both Verso assignments and Party on the {role} overview."
+
 -- Follow Up on the reviewed build has one actual effect on track zero.
 -- The sampling code runs in the private driver, never in the player package.
 private def effectTrace (lines : List String) : Option String := do
@@ -533,7 +562,8 @@ private def checkJump (path : String) (keys rows : List String) (pair : Bool) : 
 
 def main (args : List String) : IO Unit := do
   let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
-  let inventory := flags == ["--inventory"]
+  let roles := flags == ["--roles"]
+  let inventory := roles || flags == ["--inventory"]
   let effect := flags == ["--effect"]
   let jump := flags == ["--jump"] || flags == ["--jump-pair"]
   let move := if flags == ["--parry"] then "p" else if flags == ["--dodge"] then "d" else ""
@@ -575,6 +605,8 @@ def main (args : List String) : IO Unit := do
         if who == "Host" then host := fields else guest := fields
       continue
     let [n,p,k] := rest | throw (IO.userError "Truncated script observation")
+    if roles && k.startsWith (menuKey "roles.") && fields.take 3 != overview then
+      throw (IO.userError "Role change outside the team overview")
     if inventory && p != "v" && (k.startsWith (menuKey "row.") || k.startsWith (menuKey "back.row.")) then
       let detail := k.drop (menuKey "").length
       let row := if detail.startsWith "back." then detail.drop 5 else detail
@@ -590,7 +622,11 @@ def main (args : List String) : IO Unit := do
       head := next
   unless head.complete do throw (IO.userError s!"Incomplete event {head.serial} {head.key}")
   if inventory then
-    unless inventoryReturned keys.reverse host guest do
+    if roles then
+      unless rolesReturned keys.reverse host guest do
+        throw (IO.userError "Missing committed role edits or menu return")
+      checkRoles path rows
+    else unless inventoryReturned keys.reverse host guest do
       throw (IO.userError "Missing matching menu highlights or return to overview")
     IO.println "Both bridges verified both enabled highlights and returned to the overview."
   else if effect then

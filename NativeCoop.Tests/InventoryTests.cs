@@ -1,4 +1,5 @@
 using MoonSharp.Interpreter;
+using NativeCoop;
 
 internal static class InventoryTests
 {
@@ -91,11 +92,91 @@ internal static class InventoryTests
 
     public static void Run(Func<Script> start,Action<bool,string> check)
     {
+        var initial=new CampaignRoles("000000",1);
+        var layout=PadLayout.Pair;
+        const string detail="roles.1.0000001.5";
+        State Frame(int tick,char phase='-',string key=detail,string map="Tower@1",string page="inventory.1",int serial=1)
+            =>State.Parse($"{map} V {tick} {page} -"+(phase=='-' ? "" : $"|{serial}:{phase}:{tick}:menu.{map}.{key}"));
+        var h=new Transitions(initial);
+        var g=new Transitions(initial);
+        var p=Frame(12,'p');
+        check(g.Step(false,Frame(10),p,1,layout)=="Z1.1.10.1.0000001.5 " &&
+            h.Step(true,p,Frame(11,'p'),1,layout)=="X1.12.c " &&
+            g.Step(false,Frame(11,'p'),Frame(13,'c'),2,layout)=="X1.11.d " &&
+            h.Step(true,Frame(13,'c'),Frame(14,'d'),3,layout)=="X1.13.v " &&
+            g.Step(false,Frame(14,'d'),Frame(15,'v'),4,layout)=="X1.14.v " &&
+            g.Roles==initial && h.Roles==initial,"role ownership stays unchanged through preparation and both receipts");
+        var edited=new CampaignRoles("000010",1,1,5);
+        check(h.Step(true,Frame(15,'v'),Frame(16,'v'),5,layout)=="X1.15.r " &&
+            g.Step(false,Frame(16,'v'),Frame(15,'v'),5,layout)==null &&
+            h.Step(true,Frame(15,'v'),Frame(16,'v'),6,layout)=="X1.15.r " &&
+            g.Step(false,Frame(17,'v'),Frame(17),6,layout)=="X1.17.r " &&
+            h.Roles==edited && g.Roles==edited && new Roster(layout,true).ForSession(edited).StartsWith("R121.000010@1.5/"),
+            "a repeated verification updates both roster snapshots once, including the in-game HUD revision");
+        var next=Frame(18,'p',"roles.2.0000101.7",serial:2);
+        check(g.Step(false,Frame(18),next,7,layout)=="Z1.2.18.2.0000101.7 " &&
+            edited.Edit(layout,next,Frame(18),next.Script!)==new CampaignRoles("000010",2,2,7) &&
+            initial.Edit(layout,p,Frame(11,map:"Tower@2"),p.Script!)==null &&
+            initial.Edit(layout,p,Frame(11,page:"inventory.2"),p.Script!)==null &&
+            new Transitions(initial).Step(true,Frame(10),p,1,layout)==null,
+            "Party edit retains hero grants and requires the host queue on the same overview and load");
+        foreach (string key in new[]{detail,"roles.2.0000001.5","roles.2.0000101.8","roles.02.0000101.7","roles.2.0000101.5.2"})
+        {
+            var stale=new Transitions(edited);
+            var bad=Frame(18,'p',key);
+            check(stale.Step(false,Frame(17),bad,7,layout)==null &&
+                stale.Step(true,bad,bad,8,layout)==null && stale.Failed && stale.Roles==edited,
+                "reject stale or out-of-layout role edit "+key);
+        }
         void Lua(string test,string title)
         {
             try { check(start().DoString(Fixture+test).Boolean,title); }
             catch(ScriptRuntimeException e) { throw new Exception(title+": "+e.DecoratedMessage,e); }
         }
+        Lua("""
+            r={guest=false,tx=gate}
+            local s={campaign=true,slots="111",seat=1,names={"Alex","Alex"}}
+            local function tick(t,key)
+                pressed=key
+                s.approved=t-1
+                inventory.step(r,pc,c,{},s,t)
+            end
+            tick(1,"RightBracket") tick(2)
+            assert(not pending and r.roleHint:find("Gustave",1,true))
+            tick(3,"Gamepad_LeftThumbstick") tick(4,"Gamepad_LeftThumbstick") tick(5)
+            tick(6,"Gamepad_RightThumbstick") tick(7,"Gamepad_RightThumbstick")
+            assert(pending.key=="roles.1.0000001.2" and r.roleHint:find("Waiting",1,true))
+            commit()
+            s.roleRevision,s.heroes=1,"010000"
+            tick(8,"Gamepad_RightThumbstick")
+            assert(not pending and r.roleHint:find("Roles 1    Maelle    P1 Alex",1,true))
+            tick(9) tick(10,"RightBracket")
+            assert(pending.key=="roles.2.0100001.2")
+            pending.apply()
+            c.CurrentActiveWidget=panel
+            return not pcall(pending.finish)
+            ""","host changes a single role via stick or keyboard, ignores held gestures and stops on premature menu exit");
+        Lua("""
+            r={guest=true,tx=gate}
+            local function parse(ticket)
+                lobby="1000 "..string.rep("b",32).." 0 campaignjoin join D1.1.2.0 S00000001 "..ticket..
+                    "W0.0.0 R121.000020@2.5/Party/Alex/Alex|Browsing\n"
+                return menu.read("")
+            end
+            local s=parse("").defense
+            pressed="RightBracket"
+            inventory.step(r,pc,c,{},s,5)
+            assert(not pending and r.roleHint:find("Verso    P2 Alex",1,true))
+            local ticket="Z1.4.5.3.0000201.7 "
+            s=parse(ticket).defense
+            inventory.step(r,pc,c,{},s,6)
+            assert(pending.key=="roles.3.0000201.7")
+            commit()
+            assert(not parse("Z1.4.5.2.0000201.7 ") and not parse("Z1.4.5.3.0000301.7 "))
+            parse(ticket)
+            lobby=lobby:gsub("campaignjoin join","campaignhost host")
+            return menu.read("")==nil
+            ""","guest HUD identifies the current port despite duplicate names and accepts only an exact fresh host role ticket");
         Lua("""
             list[1],list[2]=list[2],list[1]
             setup(true)

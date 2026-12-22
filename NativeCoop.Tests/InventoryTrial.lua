@@ -2,7 +2,7 @@
 local function firstTrial(config,entry)
     local step=entry.step
     local since,opened,menu,selected,moved,done,prior,bound
-    local focus,settled
+    local focus,settled,editing
     local function valid(o) return o and o:IsValid() end
     local function record(line)
         if line==prior then return end
@@ -10,6 +10,33 @@ local function firstTrial(config,entry)
         file:write(line,"\n")
         file:close()
         prior=line
+    end
+    local function roleTrial(settings,guest,tick)
+        local rev=settings.roleRevision or 0
+        local expected=({"0000001","0000101","0000201","0000202"})[rev+1]
+        assert((settings.heroes or "000000")..settings.seat==expected,"wrong assignments")
+        if rev>0 then assert(settings.changed==(rev==3 and 7 or 5),"wrong edited role") end
+        local label=require("menu").roleLabel()
+        if not label or not label:IsVisible() then record("waiting for role label") return end
+        local text=label:GetText():ToString()
+        if not text:find("Roles "..rev.." ",1,true) then return end
+        local name=text:match("Roles %d+ +(%a+)")
+        if not name then return end
+        record("roles "..rev.." "..expected.." "..text:gsub("[\r\n]"," "))
+        if rev==3 then return text:find("Party    P2",1,true)~=nil end
+        if guest or tick<(editing or 0) then return end
+        local target=rev<2 and "Verso" or "Party"
+        local inventory=require("inventory")
+        local key=target==name and "RightBracket" or "LeftBracket"
+        local held=inventory.held
+        inventory.held=function(pc,button)
+            if button==key then
+                inventory.held=held
+                return true
+            end
+            return held(pc,button)
+        end
+        editing=tick+9
     end
     local function drive(pc,frame,settings,guest,tick,tx)
         if not settings or not settings.campaign or not tx or tx.pending() or not frame or
@@ -36,7 +63,10 @@ local function firstTrial(config,entry)
         local stamp=settings.approved
         local ready=stamp and stamp<tick and tick-stamp<=6
         if kind=="WBP_GM_TeamOverview3D_Page_C" then
+            if tick-menu>380 then error("overview or roles timeout") end
+            if not focus and (not ready or tick-menu<12 or not roleTrial(settings,guest,tick)) then return end
             if focus and ready then
+                assert(settings.roleRevision==3 and settings.seat==2 and settings.heroes=="000020","lost role edit")
                 record("PASS inventory "..focus.." returned to overview")
                 done=true
             elseif not guest and not selected and ready and tick-menu>=28 then
@@ -58,7 +88,7 @@ local function firstTrial(config,entry)
         local detail,pos,_,widgets,info=inventory.inspect()
         local button=widgets and widgets[2] and widgets[2].BaseButton
         record(current..ack.." "..#list.." target "..id.." "..tostring(info).." focus "..tostring(pos).." button "..tostring(button~=nil))
-        if tick-menu>250 then error("highlight timeout "..current.." "..tostring(info)) end
+        if tick-menu>500 then error("highlight timeout "..current.." "..tostring(info)) end
         if not guest and not moved and ready and tick-menu>55 then
             moved=tick
             tile:BP_NavigateToItem(target)

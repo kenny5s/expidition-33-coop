@@ -40,7 +40,7 @@ for n=0,8 do
         pages[key][k+1]={letter==" " and "Space" or letter,"key"..k}
     end
 end
-local active, view, hooked, pressed, lastPage
+local active, view, hooked, pressed, lastPage, roleView
 local function valid(o) return o and o:IsValid() end
 
 function Menu.read(folder)
@@ -65,7 +65,7 @@ function Menu.read(folder)
                     text=text:sub(3)
                 end
                 if text:sub(1,1)=="S" then
-                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWRJKQNBY].+)$")
+                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWRJKQNBYZ].+)$")
                     if not seed or #seed~=8 then return nil end
                     defense.seed=tonumber(seed,16)
                     text=tail
@@ -78,7 +78,7 @@ function Menu.read(folder)
                         defense.command={serial=tonumber(id),tick=tonumber(stamp),op=op}
                         text=rest
                     end
-                    if text:match("^[OCPLETUJKQNY]") then
+                    if text:match("^[OCPLETUJKQNYZ]") then
                         local host=page=="campaignhost" and role=="host"
                         if not host and (page~="campaignjoin" or role~="join") then return nil end
                         if text:match("^[OCL]") then
@@ -87,6 +87,14 @@ function Menu.read(folder)
                                 tonumber(load)==0 or tonumber(rev)==0 then return nil end
                             if host then defense.reload,defense.approved=tonumber(load),tonumber(rev)
                             else defense.toggle={open=action=="O",load=tonumber(load),revision=tonumber(rev)} end
+                            text=rest
+                        elseif text:sub(1,1)=="Z" then
+                            local load,serial,stamp,rev,prior,index,rest=text:match(
+                                "^Z([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([0-3]+)%.([1-7]) (W0%.0%.0 R.+)$")
+                            if host or not load or #load>10 or #serial>10 or #stamp>10 or #rev>10 or
+                                #prior~=7 or prior:find("3") and defense.total<3 then return nil end
+                            defense.edit={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp),
+                                revision=tonumber(rev),prior=prior,index=tonumber(index)}
                             text=rest
                         elseif text:sub(1,1)=="N" then
                             local load,serial,stamp,op,rev,index,rest=text:match(
@@ -184,6 +192,13 @@ function Menu.read(folder)
                     text=tail
                 end
                 if text:sub(1,1)=="R" and text:find("|",1,true) then
+                    local initial,rev,index,tail=text:match("^(R[%d%.]+)@([1-9]%d*)%.([1-7])(/.+)$")
+                    if initial then
+                        if #rev>10 or tonumber(rev)>2147483646 or
+                            (page~="campaignhost" and page~="campaignjoin") then return nil end
+                        text=initial..tail
+                        defense.roleRevision,defense.changed=tonumber(rev),tonumber(index)
+                    end
                     local base,heroes,rest=text:match("^R([123][123][123])%.([0-3]+)(/.+)$")
                     if heroes then
                         if #heroes~=6 or heroes=="000000" or heroes:find("3") and defense.total<3 then return nil end
@@ -198,6 +213,8 @@ function Menu.read(folder)
                         names[#names+1]=value
                     end
                     if #names~=defense.total or table.concat(names,"/")~=list then return nil end
+                    if defense.edit and (defense.edit.revision~=(defense.roleRevision or 0)+1 or
+                        defense.edit.prior~=(defense.heroes or "000000")..defense.seat) then return nil end
                     defense.slots,defense.names,defense.room=slots,names,room
                     note=status
                 end
@@ -220,7 +237,7 @@ local function send(action)
 end
 
 function Menu.reset()
-    view,pressed,lastPage=nil,nil,nil
+    view,pressed,lastPage,roleView=nil,nil,nil,nil
 end
 
 local function bind(template)
@@ -340,7 +357,49 @@ local function attach(world,pc,title)
     end
 end
 
+-- The native HUD can be hidden behind the game menu. Put the host's
+-- editor and the guest's current assignment on the overview itself.
+function Menu.roleLabel()
+    return roleView and valid(roleView.text) and roleView.text or nil
+end
+local function showRoles(pc,hint)
+    if not hint or not hint:match("^Roles %d+ ") then
+        local text=Menu.roleLabel()
+        if text and roleView.note then text:SetVisibility(1) roleView.note=nil end
+        return
+    end
+    if not valid(pc) or not valid(pc.GameMenuSceneActor) then return end
+    local ui=pc.GameMenuSceneActor.MainMenuUI
+    if not valid(ui) then return end
+    local container=ui.WBP_GM_MainMenuContainer
+    if not valid(container) or not valid(container.CurrentActiveWidget) then return end
+    local panel=container.CurrentActiveWidget
+    if panel:GetClass():GetFName():ToString()~="WBP_GM_TeamOverview3D_Page_C" then return end
+    if not roleView or roleView.panel~=panel:GetAddress() or not valid(roleView.owner) then
+        roleView=nil
+        for _,owner in ipairs({panel,container,ui}) do
+            if valid(owner.WidgetTree) and valid(owner.WidgetTree.RootWidget) then
+                local text=label(owner)
+                if text then
+                    roleView={panel=panel:GetAddress(),owner=owner,text=text}
+                    break
+                end
+            end
+        end
+    end
+    local text=Menu.roleLabel()
+    if text and roleView.note~=hint then
+        text:SetText(FText(hint))
+        text:SetVisibility(3)
+        roleView.note=hint
+    end
+end
+
 function Menu.draw(world,pc,title,tick,group)
+    if not title then
+        showRoles(pc,group)
+        if roleView and roleView.note and Menu.roleLabel() then group=nil end
+    end
     if view and not valid(view.owner) then Menu.reset() end
     if not view and active and (title or active.page=="paired" or active.page=="campaignhost" or active.page=="campaignjoin") and tick%20==0 then
         view=attach(world,pc,title)
