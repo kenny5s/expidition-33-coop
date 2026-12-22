@@ -22,6 +22,14 @@ On Steam 23765773, the character sets its jump flag and attacker at 58027 and 58
 
 The production game still needs a safe interception before the native jump counter and damage callbacks. The proof assumes an early callback can hold the flag before the nested trigger. A post-hook on the parent would be too late. These exercises send replies over TLS with synthetic local times. They do not measure a real enemy defense.
 
+### Native enemy contacts
+
+The [private defense trial](../../NativeCoop.Tests/Testing.md) downloads the host checkpoint into an empty guest slot and waits for both games to agree before skipping a party turn. On build 23765773 the first enemy acted on turn 13. In the first CloseSide run the two games reported the same 617 damage to Monoco but switched to Sciel before either could confirm the hit. Luster's Blueprint starts independent 1.42-second delays at 3784, 8267 and 12693. A slow sequence player alone does not hold those timers.
+
+The bridge now holds the world during an enemy opening and when a hit has finished resolving. The watchdog runs in real time. [HostImpact.Barrier](../../Formal/Coop/HostImpact.lean) proves the deadline invariant under the assumption that an owned world pause stops both gameplay clocks. [CheckTransitions](../../Formal/CheckTransitions.lean) checks the skipped turns, assigned seat, final target at admission, successive native reactions, proposals, echo and both releases.
+
+On two private game instances with 40/80 ms simulated delay and 15 ms jitter, the guest initially targeted Sciel. It followed the host to Verso before release. With P1 assigned, both games confirmed Luster's two hits on Verso and Ramasseur's next two hits on Sciel. With P2 assigned, the games confirmed Luster's two hits on Sciel. Lean checked the corresponding proposals and releases for all six hits. These attacks were deliberately left undefended. The earlier P2 first-hit test on CloseSide verified one impact on Monoco. Its three-target sequence still needs a complete recording.
+
 Compare local decisions with the prompt model under asymmetric delay and jitter. Demonstrate that a conflicting or missing report cannot release damage or a counter. Check actual input timing in a private fight.
 
 ## Relevant files

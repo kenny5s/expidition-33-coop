@@ -500,6 +500,16 @@ internal static class BattleTests
             "a changed animation rate belongs to the game and is never overwritten");
         var singleHost=Begin(true,true);
         var singleGuest=Begin(false,true);
+        check(singleHost.DoString("return paused").Boolean && singleGuest.DoString("return paused").Boolean,
+            "an enemy opening holds latent world delays as well as its sequence");
+        var exhausted=Begin(true,true);
+        exhausted.DoString("watchdog() tick()");
+        check(Read(exhausted).Battle?.Opening?.Phase=='x' && exhausted.DoString("return not paused and seq.rate==1").Boolean,
+            "expired opening restores the world and camera without granting defense");
+        var lost=Begin(true,true);
+        lost.DoString("paused=false tick()");
+        check(Read(lost).Battle?.Opening?.Phase=='x' && lost.DoString("return not paused and seq.rate==1").Boolean,
+            "a lost world pause invalidates the opening without reacquiring it");
         singleHost.DoString("hs.CurrentHP=7 tick()");
         var from=Read(singleHost);
         var old=Read(singleGuest);
@@ -715,6 +725,8 @@ internal static class BattleTests
         var (h,g)=Pair();
         var a=Contact(h,"hit");
         var b=Contact(g,"hit");
+        check(h.DoString("return paused").Boolean && g.DoString("return paused").Boolean,
+            "the independent camera timer is held while both games agree on the hit");
         var differentDefense=new CombatAgreement();
         var parried=State.Parse(b.Text.Replace(":"+b.Battle!.Reactions+":",":p3:"));
         check(parried.Battle!.Reactions!=b.Battle.Reactions &&
@@ -736,6 +748,8 @@ internal static class BattleTests
             g.DoString("return seq.rate==0.01").Boolean && !commit.Matches(ack),
             "host commits only after observing the guest echo");
         var live=Signal(g,HitReceipt.Signal(ack,commit)!);
+        check(h.DoString("return not paused").Boolean && g.DoString("return not paused").Boolean,
+            "each world clock is released after its own receipt");
         check(live.Matches(commit) && live.CanInstall(commit) && g.DoString("return seq.rate==1").Boolean,
             "matched host commit releases the guest sequence and controls");
         var audit=new DualMonitor(_=>{});
@@ -865,10 +879,10 @@ internal static class BattleTests
               HitReceipt.Signal(Read(lastGuest),Read(lastHost))!=null,
             "a knockout that clears the live target can still confirm its damage and shield effect");
         ko.DoString("hitWatchdog() tick()");
-        check(Read(ko).Conflict && ko.DoString("return seq.rate==1").Boolean,
+        check(Read(ko).Conflict && ko.DoString("return not paused and seq.rate==1").Boolean,
             "missing echo restores animation and suspends co-op");
         revived.DoString("beforeLoad() hitWatchdog() afterLoad() tick() tick()");
-        check(!Read(revived).Conflict && revived.DoString("return seq.rate==0.01 or seq.rate==1").Boolean,
+        check(!Read(revived).Conflict && revived.DoString("return not paused and (seq.rate==0.01 or seq.rate==1)").Boolean,
             "map change discards held receipt and expired callbacks");
         var (cancelled,incomplete)=Pair();
         check(Contact(cancelled,"parry").Battle is {Hit:null,Reactions:"p3"} &&

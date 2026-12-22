@@ -70,6 +70,7 @@ dotnet build NativeCoop.Tests -c Release
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Menu
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Trial -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Attack -PrivateCampaign $prior
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Defense -PrivateCampaign $prior -GuestOwner -Latency 40/80 -Jitter 15 -Seed 42
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Recovery -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Recovery -PrivateCampaign $prior -GuestOwner -Press p -Latency 40/80 -Jitter 15 -Seed 42
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action FollowUpSkill -PrivateCampaign $prior -GuestOwner -Press p -Latency 40/80 -Jitter 15 -Seed 42
@@ -88,6 +89,10 @@ Attack and Recovery use the same fixture with Verso acting first. A test-only dr
 FollowUpSkill selects Verso's Follow Up. This fixture requires the skill and 5 AP on the first turn. From Formal run `lake env lean --run CheckTransitions.lean <session.log> --effect` beside the original session folder. Keep each mailbox's `attack.txt`, `state.txt` and single combat trace. The checker requires a pending map entry, one effect callback and dispatch at the same timestamp in each game, a verified grade before damage and a live matched turn two. A queue-only observation is inconclusive. The action's animation clock can pause. A delayed result spanning its nominal deadline does not imply the paused clock advanced.
 
 The checker links each damage notification to a completed contact and its shared roll. On this checkpoint the observed ordinary first hit has reason 1. A critical first hit also produced a second contact with reason 6. Both copies must match the observed branch, roll values and turn-two actor stats. Other loadouts need separate evidence. This test stops early and cannot establish whole-battle agreement.
+
+Defense gives P1 every party position by default. Add `-GuestOwner` to put them on P2. Each bridge must see the assigned hero ready to act before the test host authorizes that exact turn. Each game calls its native Skip Turn once. The driver stops skipping on an approved enemy opening and refuses to skip beyond turn 32. The test leaves the first attack undefended. It needs a real, acknowledged single-target impact and reciprocal releases before the deadline. A group opening or an enemy skill with no qualifying hit is inconclusive. Inspect each mailbox's `defense.txt` alongside the session log. Keep both windows free of manual input.
+
+Add `-FullCombo` to check the whole first Luster attack. This accepts either one melee sequence with repeated hits on the same character or three successive CloseSide cameras aimed at three different heroes. It checks the next Ramasseur combo separately if both of its hits were captured. Use `lake env lean --run CheckTransitions.lean <session.log> --combo` from Formal to rerun the check. Use `--defense` for a single impact. Keep both mailbox folders beside the log. The diagnostic `defense-clock.txt` records the sequence asset, playhead and rate at each sampled tick. A sequence playhead alone cannot establish the deadline of a Blueprint delay.
 
 To exercise the priority branches add `-FollowUp Queue` or `-FollowUp Auto` to Recovery. Both call the native queue method for the current skill. Auto also enables the forced attack on this disposable actor. Require one matching execution per game on turn two. Auto must retain the same queued object, agree on the target and reach the next matched choice. Queue must consume the same queued object. Keep the private copies disposable even after a successful run.
 

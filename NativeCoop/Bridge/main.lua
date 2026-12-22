@@ -139,7 +139,7 @@ local function battle(world, map)
         return nil, "waiting for battle actors"
     end
     local action,skill=actionKey(active,owner)
-    local frame={mode="B", map=map, actors=actors, round=manager.TurnCount, action=action,skill=skill,rollAction=rollAction}
+    local frame={mode="B", map=map, world=world, actors=actors, round=manager.TurnCount, action=action,skill=skill,rollAction=rollAction}
     return Battle.capture(frame, owner, tick, guest)
 end
 
@@ -182,7 +182,7 @@ local function capture()
         return nil, "standby " .. label
     end
     if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) and not Tx.holding() and not Tx.turnHeld()
-        and not Tx.gradeHeld() and not Tx.forcedHeld() then
+        and not Tx.gradeHeld() and not Tx.forcedHeld() and not Battle.worldHeld(world) then
         return {mode="M", map=map, reason="pause"}
     end
     if name(controller:GetClass()) ~= "BP_jRPG_Controller_World_C" then

@@ -79,24 +79,55 @@ local function restoreAssignments()
     group.config=nil
 end
 
-local function resume(ticket)
-    if not ticket or ticket~=slow then return end
-    local player=ticket.player
-    if valid(player) and math.abs(player:GetPlayRate()-ticket.rate)<0.0001 then
-        player:SetPlayRate(1)
-    end
-    slow=nil
+local function ownsWorld(ticket,world)
+    return ticket and ticket.paused and valid(ticket.world) and
+        ticket.world:GetAddress()==world:GetAddress() or false
 end
 
--- A receipt owns only the rate it installed. Never resume another
--- sequence, override a later rate edit, or retain the hold on disconnect.
+function Battle.worldHeld(world)
+    return ownsWorld(hold,world) or ownsWorld(slow,world)
+end
+
+-- Luster's latent Delay can expire independently of the camera sequence.
+-- Hold game time during the opening and again after the hit callbacks.
+-- Polls and the real-time watchdog keep running outside game time.
+local function holdWorld(h,world)
+    assert(valid(world),"missing battle world")
+    if h.paused then
+        assert(ownsWorld(h,world) and truth(h.statics:IsGamePaused(world)),"lost battle pause")
+        return
+    end
+    local statics=require("UEHelpers").GetGameplayStatics()
+    assert(not truth(statics:IsGamePaused(world)),"another pause owns the battle")
+    h.world,h.statics=world,statics
+    statics:SetGamePaused(world,true)
+    h.paused=truth(statics:IsGamePaused(world))
+    assert(h.paused,"could not hold battle world")
+end
+
+-- Never resume a different world, override a later rate edit, or retain
+-- either hold on disconnect.
+local function restoreClock(h)
+    if h.paused and valid(h.world) and truth(h.statics:IsGamePaused(h.world)) then
+        h.statics:SetGamePaused(h.world,false)
+        assert(not truth(h.statics:IsGamePaused(h.world)),"could not release battle world")
+    end
+    if valid(h.player) and math.abs(h.player:GetPlayRate()-h.rate)<0.0001 then
+        h.player:SetPlayRate(1)
+    end
+end
+
+local function resume(ticket)
+    if not ticket or ticket~=slow then return end
+    slow=nil
+    restoreClock(ticket)
+end
+
 local function endHold(h,abort)
     if not h or hold~=h then return end
     hold=nil
     if abort then failed=true end
-    if valid(h.player) and math.abs(h.player:GetPlayRate()-h.rate)<0.0001 then
-        h.player:SetPlayRate(1)
-    end
+    restoreClock(h)
 end
 
 local function releaseCue()
@@ -171,9 +202,10 @@ local function slowOpening(actor,ms,tick,rate,limit)
     return ticket
 end
 
-local function headStart(actor,delay,tick)
+local function headStart(actor,delay,tick,world)
     if delay<16 or delay>120 then return end
-    slowOpening(actor,math.floor(delay*8/7+0.5),tick,0.125,4)
+    local ticket=slowOpening(actor,world and delay or math.floor(delay*8/7+0.5),tick,0.125,4)
+    if ticket and world then holdWorld(ticket,world) end
 end
 
 local function coopConfig(controller)
@@ -264,6 +296,7 @@ end
 local function windup(run,actor,delay,tick,frame,signal)
     local c=frame.combat
     local w=run.windup
+    local world=run.kind~="q" and frame.world or nil
     local early=actor.CurrentActionEffectNumber==0 and #run.hits==0
     if not w and signal and not run.started and tick-run.first<=2 and early then
         -- Both approvals can take several round trips plus mailbox polls.
@@ -285,6 +318,7 @@ local function windup(run,actor,delay,tick,frame,signal)
         local t=w.ticket
         local current=sequence(actor)
         if not signal or not early or key~=w.key or slow~=t or tick>=t.expires or
+            (world and not pcall(holdWorld,t,world)) or
             not valid(current) or not valid(t.player) or current:GetAddress()~=t.player:GetAddress() or
             not t.player:IsPlaying() or math.abs(t.player:GetPlayRate()-t.rate)>0.0001 then
             w.phase="x"
@@ -295,7 +329,7 @@ local function windup(run,actor,delay,tick,frame,signal)
             elseif signal.decision==2 and w.peer==signal.peer then
                 w.phase="a"
                 resume(t)
-                if not pcall(headStart,actor,delay,tick) then resume(slow) end
+                if not pcall(headStart,actor,delay,tick,world) then resume(slow) end
             end
         end
     end
@@ -745,6 +779,7 @@ local function checkpoint(frame,settings,tick)
         assert(#hit.run.hits==hit.reactions+1 and hit.run.hits[#hit.run.hits]=="h"..dst,
             "missing or contradictory hit response")
     end
+    holdWorld(h,frame.world)
     local evidence=table.concat({h.index,src,dst,hit.occurrence,string.format("%.0f",hit.word),
         integer(hit.goal),health(hit.hp),health(hit.after),integer(hit.shields),integer(hit.remaining),
         hit.absorbed and "1" or "0",table.concat(shields,".")},",")

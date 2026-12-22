@@ -121,6 +121,7 @@ internal static class EncounterTests
             vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"BridgeFixture.lua")));
             vm.Globals["firstTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"TowerTrial.lua"))+"\nreturn firstTrial");
             vm.Globals["attackTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"AttackTrial.lua"))+"\nreturn attackTrial");
+            vm.Globals["defenseTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"DefenseTrial.lua"))+"\nreturn defenseTrial");
             vm.DoString("""
                 local function wrap(v) return {get=function() return v end} end
                 local callback
@@ -341,6 +342,49 @@ internal static class EncounterTests
             simulate(false)
             return #log==4 and log[2]=="guest waiting for target approval" and log[4]=="host confirming target"
             ""","isolated attack test selects once after approval and never confirms on the guest");
+        Lua("""
+            local order,skipped,ready,failed=nil,0
+            io.open=function(path,mode)
+                if mode=="rb" then return {read=function() return order end,close=function() end} end
+                return {write=function(_,text)
+                    if path=="choice-ready.txt" then ready=text end
+                    if text:match("^FAIL") then failed=text end
+                end,close=function() end}
+            end
+            local waiting=true
+            local tx={pending=function() return false end,turnHeld=function() return false end}
+            local driver={step=function() return true,nil,waiting end}
+            local battle={controls=function() end}
+            defenseTrial({folder=""},driver,battle)
+            local m=pc.AC_jRPG_BattleManager
+            local hero=object(93,"Verso")
+            m.CurrentCharacter=hero
+            m.TurnCount=1
+            function m:OnSelectSkip() skipped=skipped+1 end
+            b.actors={Verso={object=hero}}
+            local function drive(t) driver.step(pc,b,{campaign=true,approved=t-1},true,t,tx) end
+            drive(4)
+            assert(not ready)
+            waiting=false
+            drive(5)
+            assert(ready=="1 Verso")
+            order="1 Sciel"
+            drive(6)
+            assert(skipped==0)
+            order=ready
+            drive(7)
+            drive(8)
+            b.combat.source={object={["Enemy?"]=true}}
+            b.combat.targets,b.combat.heroes,b.combat.single,b.combat.events="1","-","-","-"
+            b.combat.opening={phase="a"}
+            battle.controls(b,{},nil,9)
+            b.round=2
+            m.TurnCount=2
+            order="2 Verso"
+            drive(10)
+            assert(not failed,failed)
+            return skipped==1 and ready=="1 Verso"
+            ""","private defense trial skips once only on matching host order and stops after an enemy opening");
         Lua("""
             assert(step(1) and not npc.CanBeInteractedWith and updated and opened==0)
             assert(step(2,w,offer(102)) and opened==1)

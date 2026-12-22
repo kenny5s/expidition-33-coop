@@ -249,11 +249,228 @@ private def checkEffects (path : String) (keys : List String) (hostHits guestHit
   IO.println s!"Both traces confirm {hostHits} shared damage notification(s) and equal turn two actor stats."
   IO.println s!"Both observers found effect 4 pending at {host} and dispatched it once."
 
+private def skipOrders (log : List String) : Option (List String) := do
+  let mut choice := ""
+  let mut orders := []
+  for row in log do
+    match (row.replace "\r" "").splitOn " " with
+    | [_, "Matched", "choice", world, "encounter", "1", "turn", turn, hero] =>
+      guard (world == tower && choice.isEmpty && slot turn && turn == toString (orders.length+1))
+      choice := turn ++ " " ++ hero
+    | ["Test","host","approves","skip",turn,hero] =>
+      guard (choice == turn ++ " " ++ hero)
+      orders := choice :: orders
+      choice := ""
+    | _ => pure ()
+  guard (choice.isEmpty && !orders.isEmpty)
+  return orders.reverse
+
+private def skipEvidence (orders : List String) (log : List String) : Bool := Id.run do
+  let mut pending := orders.flatMap fun k => ["ready " ++ k,"skip " ++ k]
+  for row in log do
+    let text := row.replace "\r" ""
+    if text.isEmpty then continue
+    if text.startsWith "enemy " then
+      if !pending.isEmpty then return false
+      continue
+    if pending.head? != some text then return false
+    pending := pending.drop 1
+  return pending.isEmpty
+
+private def exampleSkip := [s!"1 Matched choice {tower} encounter 1 turn 1 Verso","Test host approves skip 1 Verso"]
+#guard skipOrders exampleSkip == some ["1 Verso"]
+#guard skipOrders (exampleSkip ++ exampleSkip) == none
+#guard skipOrders ["Test host approves skip 1 Verso"] == none
+#guard skipEvidence ["1 Verso"] ["ready 1 Verso","skip 1 Verso"]
+#guard !skipEvidence ["1 Verso"] ["ready 1 Verso","skip 1 Sciel"]
+#guard !skipEvidence ["1 Verso"] ["ready 1 Verso","enemy 45","skip 1 Verso"]
+#guard !skipEvidence ["1 Verso"] ["ready 1 Verso","skip 1 Verso","skip 1 Verso"]
+
+-- Check both per-game logs as well as the relay. These logs are sampled,
+-- so a missing phase makes a trial inconclusive even if the game continued.
+private structure Opening where
+  turn : String
+  action : String
+  seat : String
+  target : String
+  reaction : String
+  damage : String
+  deriving BEq
+
+private def defenseTrace (rows : List String) (orders : List String) (seat : String)
+    (count : Nat) : Option (List Opening) := do
+  guard (skipEvidence orders rows)
+  let mut opened := none
+  let mut waiting := none
+  let mut history := "-"
+  let mut reactions := ""
+  let mut confirmed : List Opening := []
+  for row in rows do
+    let "enemy" :: t :: turn :: action :: targets :: heroes :: target :: cue :: phase :: events :: [] :=
+      (row.replace "\r" "").splitOn " " | continue
+    guard (positive t)
+    if phase == "-" then continue
+    let key := (turn,action)
+    if phase == "w" then
+      -- A guest may retarget the same pending attack before the mutual
+      -- echo. Its last proposed target must be the one actually admitted.
+      guard ((waiting.isNone || waiting.map Prod.fst == some key) &&
+        cue == s!":s{seat}:-" && history == events && targets == target && heroes == target)
+      waiting := some (key,target)
+      opened := none
+      reactions := ""
+      continue
+    guard (phase == "a" && slot target && targets == target && heroes == target)
+    let ["act",enemy,skill,"0"] := action.splitOn ":" | none
+    guard (enemy.startsWith "BP_EnemyBattle_" && skill != "-")
+    match opened with
+    | none =>
+      guard (waiting == some (key,target) && cue == s!":s{seat}:-" && events == history)
+      waiting := none
+      opened := some (key,target)
+    | some prior =>
+      guard ((key,target) == prior)
+      let before := if history == "-" then "-#" else history
+      reactions := (if reactions.isEmpty then "" else reactions ++ ",") ++ "h" ++ target
+      guard (cue == s!":s{seat}:{reactions}" && [before ++ "010",before ++ "011"].contains events)
+      confirmed := ⟨turn,action,seat,target,reactions,events⟩ :: confirmed
+      history := events
+      if confirmed.length == count then return confirmed.reverse
+  none
+
+-- A two-hit Luster opener and one unrelated attack cannot stand in for
+-- three successive Luster cameras, even with three matching receipts.
+private def fullCombo (n : Nat) (events : List Opening) : Bool := Id.run do
+  let a :: b :: tail := events | return false
+  let luster := "act:BP_EnemyBattle_Luster_C.0.GO_Luster:Seq.SEQ_"
+  let close := luster ++ "EnemyAttack5_CloseSide_Luster_"
+  let repeats (x y : Opening) := x.turn == y.turn && x.action == y.action && x.target == y.target &&
+    y.reaction == x.reaction ++ ",h" ++ x.target
+  if a.turn != toString n || b.turn != a.turn then return false
+  if a.action == close ++ "1:0" then
+    let [c] := tail | return false
+    return b.action == close ++ "2:0" && c.action == close ++ "3:0" && c.turn == a.turn &&
+      a.target != b.target && a.target != c.target && b.target != c.target
+  if !repeats a b then return false
+  if a.action == luster ++ "LusterMeleeCombo:0" then
+    let [c] := tail | return false
+    return repeats b c
+  if a.action != luster ++ "LusterMeleeCombo_Simple:0" then return false
+  if tail.isEmpty then return true
+  let [c,d] := tail | return false
+  return c.turn == toString (n+1) && repeats c d &&
+    c.action == "act:BP_EnemyBattle_Ramasseur_C.1.FB_Ramasseur:Seq.SEQ_RamasseurCombo_Simple:0"
+
+private def validateImpact (log : List String) (events : List Opening) : Bool := Id.run do
+  let mut h := ""
+  let mut g := ""
+  let mut proposal := ""
+  let mut left := events
+  let mut receipts : List (String × String) := []
+  let mut confirmed := []
+  let mut stage := 0
+  let mut live := false
+  for row in log do
+    let line := (row.replace "\r" "").splitOn " "
+    if line[1]? == some "campaignhost" then
+      live := (line.drop 2).take 4 == ["live","/","campaignjoin","live"]
+    if (line.drop 1).take 2 == ["Verified","hit"] then
+      let [_,_,_,serial,"in",world,"encounter","1,","reciprocal","releases",pair] := line | return false
+      if world != tower then return false
+      confirmed := (serial,pair) :: confirmed
+    if !line.contains "receipt" then continue
+    let _ :: who :: turn :: enemy :: skill :: effect :: seat :: phase :: reaction :: _ ::
+        "hits" :: hitCount :: "trial" :: "1/25" :: "receipt" :: seq :: decision :: ticket :: rest := line
+      | return false
+    let [own,peer] := ticket.splitOn "/" | return false
+    if !positive own then return false
+    if decision == "r" then
+      let pair := if who == "Host" then ticket else peer ++ "/" ++ own
+      -- A persisted release can outlive a camera or a target. Ignore
+      -- repeats of that exact ticket without counting another release.
+      if receipts.head? == some (seq,pair) then continue
+      if stage == 3 && who == "Host" && ticket == h ++ "/" ++ g &&
+          seq == toString (receipts.length+1) then continue
+    let event :: remaining := left | return false
+    if seq != toString (receipts.length+1) || hitCount != seq || turn != event.turn ||
+        s!"act:{enemy}:{skill}:{effect}" != event.action || seat != "s" ++ event.seat ||
+        phase != "a" || reaction != event.reaction then return false
+    let evidence := rest.head?.getD ""
+    match who,decision with
+    | side,"p" =>
+      if stage != 0 || peer != "0" || (!proposal.isEmpty && proposal != evidence) then return false
+      let fields := evidence.splitOn ","
+      if fields.length != 12 || fields[0]? != some seq || fields[2]? != some event.target then return false
+      proposal := evidence
+      if side == "Host" && h.isEmpty then h := own
+      else if side == "Guest" && g.isEmpty then g := own
+      else return false
+      if !h.isEmpty && !g.isEmpty then stage := 1
+    | "Guest","a" =>
+      if stage != 1 || own != g || peer != h || evidence != proposal then return false
+      stage := 2
+    | "Host","r" =>
+      if stage != 2 || own != h || peer != g then return false
+      stage := 3
+    | "Guest","r" =>
+      if stage != 3 || own != g || peer != h then return false
+      receipts := (seq,h ++ "/" ++ g) :: receipts
+      left := remaining
+      stage := 0
+      proposal := ""
+      h := ""
+      g := ""
+    | _,_ => return false
+  return left.isEmpty && !events.isEmpty && confirmed == receipts && live
+
+private def exampleImpact := Opening.mk "2" "act:BP_EnemyBattle_A:Seq.X:0" "1" "5" "h5" "-#010"
+private def impactFixture (guestRelease : String) : List String :=
+  let line := " 2 BP_EnemyBattle_A Seq.X 0 s1 a h5 xaaaa hits 1 trial 1/25 receipt 1 "
+  let data := " 1,3,5,0,7,9,2.0,1.0,0,0,0,0.0.0.0.0"
+  ["t Host" ++ line ++ "p 41/0" ++ data, "t Guest" ++ line ++ "p 12/0" ++ data,
+   "t Guest" ++ line ++ "a 12/41" ++ data, "t Host" ++ line ++ "r 41/12",
+   s!"t Verified hit 1 in {tower} encounter 1, reciprocal releases 41/12",
+   "t Guest" ++ line ++ "r " ++ guestRelease,
+   "t campaignhost live / campaignjoin live"]
+
+#guard validateImpact (impactFixture "12/41") [exampleImpact]
+#guard !validateImpact (impactFixture "12/40") [exampleImpact]
+#guard !validateImpact (impactFixture "12/41") [{ exampleImpact with seat := "2" }]
+#guard !validateImpact (impactFixture "12/41") [exampleImpact,exampleImpact]
+#guard !validateImpact ((impactFixture "12/41").drop 1) [exampleImpact]
+
+private def checkDefense (combo : Bool) (path : String) (keys : List String) (rows : List String) : IO Unit := do
+  unless path.endsWith ".log" && keys == (victoryRoute "1").take 3 &&
+      rows.contains "PASS Automatic guest download matched both private host files." do
+    throw (IO.userError "Missing first trial or host checkpoint")
+  let seat := if rows.contains "PASS P2 defends all." then "2" else "1"
+  unless (seat == "1") == rows.contains "PASS All three slots assigned to P1." do
+    throw (IO.userError "Missing or conflicting defender assignment")
+  let count := (rows.filter fun row => ((row.splitOn " ").drop 1).take 2 == ["Verified","hit"]).length
+  unless (if combo then [2,3,4].contains count else count == 1) do
+    throw (IO.userError "Incomplete enemy sequence")
+  let some orders := skipOrders rows | throw (IO.userError "Missing or reordered skip approval")
+  let base := path.take (path.length - 4)
+  let read := fun (side : String) => do
+    let text ← IO.FS.readFile (base ++ "/" ++ side ++ "-mail/defense.txt")
+    let some event := defenseTrace (text.splitOn "\n") orders seat count
+      | throw (IO.userError s!"Incomplete skip or enemy observations on {side}")
+    return event
+  let host ← read "host"
+  let guest ← read "join"
+  unless host.head?.any (fun x => x.turn == toString (orders.length+1)) &&
+      (!combo || fullCombo (orders.length+1) host) do
+    throw (IO.userError "Incomplete or unexpected move sequence")
+  unless host == guest && validateImpact rows host do
+    throw (IO.userError "Different openings or incomplete reciprocal hit evidence")
+  IO.println s!"Both games skipped {orders.length} agreed choices, P{seat} assigned, reciprocal releases for {host.length} enemy hit(s)."
+
 def main (args : List String) : IO Unit := do
   let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
   let inventory := flags == ["--inventory"]
   let effect := flags == ["--effect"]
-  unless flags == [] || flags == ["--tower-victory"] || inventory || effect do throw (IO.userError "Unknown option")
+  let defense := flags == ["--defense"] || flags == ["--combo"]
+  unless flags == [] || flags == ["--tower-victory"] || inventory || effect || defense do throw (IO.userError "Unknown option")
   let mut head : Head := {}
   let mut keys := []
   let mut host := []
@@ -262,7 +479,8 @@ def main (args : List String) : IO Unit := do
   let mut observedGuest := ""
   let mut matched := false
   let mut live := false
-  for line in (← IO.FS.readFile path).splitOn "\n" do
+  let rows := ((← IO.FS.readFile path).replace "\r" "").splitOn "\n"
+  for line in rows do
     let words := (line.replace "\r" "").splitOn " "
     if !flags.isEmpty && (words.contains "conflict" || words.contains "scriptError") then
       throw (IO.userError "Campaign conflict during trial")
@@ -310,6 +528,8 @@ def main (args : List String) : IO Unit := do
   else if effect then
     unless matched && live do throw (IO.userError "Missing approved hits or live second turn")
     checkEffects path keys.reverse observedHost observedGuest
+  else if defense then
+    checkDefense (flags == ["--combo"]) path keys.reverse rows
   else if !flags.isEmpty then
     unless returned keys.reverse host guest do
       throw (IO.userError "Missing first trial victory or matching return to exploration")

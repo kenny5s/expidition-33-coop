@@ -12,6 +12,15 @@ internal sealed class DualMonitor(Action<string> log)
     int stage;
     string? proposal, response, outcome;
     public int Confirmed { get; private set; }
+    public State? Choice
+    {
+        get
+        {
+            lock (gate)
+                return host is {Script:null, Battle.Cue:'t', Action.Phase:"choose"} &&
+                    guest is {Script:null, Battle.Cue:'t'} && host.Matches(guest) ? host : null;
+        }
+    }
 
     public void Observe(bool fromHost, State? sample)
     {

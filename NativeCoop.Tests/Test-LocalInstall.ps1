@@ -3,16 +3,18 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Game,
-    [ValidateSet('Prepare','Check','Menu','Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill')][string]$Action='Check',
+    [ValidateSet('Prepare','Check','Menu','Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill','Defense')][string]$Action='Check',
     [string]$PrivateCampaign,
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
+    [switch]$FullCombo,
     [ValidateSet('None','Queue','Auto')][string]$FollowUp='None',
     [string]$Latency='0',
     [int]$Jitter=0,
     [int]$Seed=33
 )
 $ErrorActionPreference='Stop'
+if ($FullCombo -and $Action -ne 'Defense') {throw 'FullCombo requires Defense.'}
 if ($PSVersionTable.PSVersion -lt [version]'7.4' -or !$IsWindows) {throw 'Use PowerShell 7.4 or newer on Windows.'}
 $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {throw 'Use an ordinary Steam user session.'}
@@ -93,14 +95,17 @@ if (Test-Path -LiteralPath $link) {throw 'Unexpected content path. Inspect the p
 "Verified $($files.Count) private runtime files. Installed mods present."
 if ($Action -in 'Prepare','Check') {return}
 if ($Action -ne 'Recovery' -and $FollowUp -ne 'None') {throw 'Only Recovery can stage a forced follow-up.'}
-if ($Action -notin 'Recovery','FollowUpSkill' -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Choose a timed skill for timing and owner choices.'}
-if (($Action -in 'Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
+if ($Action -notin 'Recovery','FollowUpSkill' -and ($Press -ne 'm' -or ($GuestOwner -and $Action -ne 'Defense'))) {throw 'Choose a timed skill for timing or a defense for owner choices.'}
+if (($Action -in 'Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill','Defense') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
 $options=@{View=$view; Action='Run'; SecondLaunch='Game'; Multiprocess=$true; Compact=$true}
 $sessionLog=$null
 if ($PrivateCampaign) {
     $options.SessionLog=[ref]$sessionLog
     $options.PrivateCampaign=$PrivateCampaign
-    $options.FirstTrial=$Action -in 'Trial','Attack','Recovery','FollowUpSkill'
+    $options.FirstTrial=$Action -in 'Trial','Attack','Recovery','FollowUpSkill','Defense'
+    $options.DefenseTest=$Action -eq 'Defense'
+    $options.FullCombo=$FullCombo
+    if ($options.DefenseTest) { $options.TimeoutSeconds=135 }
     $options.AttackTest=$Action -in 'Attack','Recovery','FollowUpSkill'
     $options.RecoveryTest=$Action -eq 'Recovery'
     $options.FollowUpSkill=$Action -eq 'FollowUpSkill'
@@ -135,6 +140,8 @@ if ($sessionLog -and $Action -ne 'Solo') {
     $extra=@()
     if ($Action -eq 'FollowUpSkill') { $extra+='--effect' }
     if ($Action -eq 'Inventory') { $extra+='--inventory' }
+    if ($FullCombo) { $extra+='--combo' }
+    elseif ($Action -eq 'Defense') { $extra+='--defense' }
     if (Test-Path -LiteralPath "$toolchain\lake.exe") {
         $oldPath=$env:PATH
         Push-Location -LiteralPath "$root\Formal"

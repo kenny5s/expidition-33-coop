@@ -74,6 +74,7 @@ function require(k)
     assert(k=="UEHelpers")
     return {GetGameInstance=function() return gi end,
         GetGameplayStatics=function() return {GetPlayerController=getControllerOverride or function() return pc end,
+            SetGamePaused=function(_,level,value) assert(level==world) paused=value end,
             IsGamePaused=function(_,level) assert(level==world) return paused==true end} end}
 end
 -- In-memory bridge. No file or OS access from the script under test.

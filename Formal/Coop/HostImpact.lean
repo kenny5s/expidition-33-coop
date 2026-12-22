@@ -113,4 +113,57 @@ example :
     release (release s d) d =
       ⟨none,1,800,1,1,true,[.connected 2,.damage 200,.settled 800]⟩ := by decide
 
+/- An enemy may run a latent Delay independently of the sequence player.
+   The watchdog uses elapsed real time. Both gameplay clocks use game time.
+   This projection assumes an acknowledged world pause stops game time.
+   An expired or lost pause invalidates the ticket even if the peer replies. -/
+namespace Barrier
+
+structure Clocks where
+  realMs : Nat
+  gameMs : Nat
+  sequenceMs : Nat
+  deriving DecidableEq
+
+def elapse (c : Clocks) (worldHeld : Bool) (wallDelta cameraDelta : Nat) : Clocks :=
+  ⟨c.realMs + wallDelta, c.gameMs + (if worldHeld then 0 else wallDelta),
+    c.sequenceMs + (if worldHeld then 0 else cameraDelta)⟩
+
+-- Even a stationary camera cannot keep a latent timer from firing.
+example : elapse ⟨1300,1300,1300⟩ false 160 0 = ⟨1460,1460,1300⟩ := by decide
+
+def waitForPeer (c : Clocks) (polls : List (Nat × Nat)) : Clocks :=
+  polls.foldl (fun clock delta => elapse clock true delta.1 delta.2) c
+
+theorem elapsed_while_held (c : Clocks) (polls : List (Nat × Nat)) :
+    waitForPeer c polls =
+      ⟨c.realMs + (polls.map Prod.fst).sum, c.gameMs, c.sequenceMs⟩ := by
+  induction polls generalizing c with
+  | nil => simp [waitForPeer]
+  | cons d ds ih =>
+    change waitForPeer (elapse c true d.1 d.2) ds = _
+    rw [ih]
+    simp [elapse, Nat.add_assoc]
+
+theorem latent_deadline_preserved (c : Clocks) (polls : List (Nat × Nat)) (due : Nat)
+    (early : c.gameMs < due) : (waitForPeer c polls).gameMs < due := by
+  rw [elapsed_while_held]
+  exact early
+
+def grant (s : Copy) (d : Decision) (c : Clocks) (expires : Nat) (ownsPause : Bool) : Copy :=
+  if ownsPause && c.realMs < expires then release s d else s
+
+theorem grant_requires_pause_and_live_ticket {s d c expires owned}
+    (changed : grant s d c expires owned ≠ s) :
+    owned = true ∧ c.realMs < expires ∧ s.held = some d.key ∧ s.revision = d.key.revision := by
+  unfold grant at changed
+  split at changed
+  · rename_i h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    have current := onlyCurrent changed
+    exact ⟨h.1,h.2,current.1,current.2.1⟩
+  · contradiction
+
+end Barrier
+
 end Coop.HostImpact

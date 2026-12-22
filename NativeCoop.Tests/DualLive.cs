@@ -141,11 +141,16 @@ internal static class DualLive
             await Pause();
         }
         // Each game must independently identify the newly created profile.
-        bool guestOwner=File.ReadAllText(file("play"))=="guest-owner";
+        string mode=File.ReadAllText(file("play"));
+        bool guestOwner=mode is "guest-owner" or "defense-guest";
+        bool defense=mode is "defense-host" or "defense-guest";
         await Choose(h,"multi","host","pair","players","slots","slot2","back");
-        if (guestOwner)
+        if (guestOwner && defense)
+            await Choose(h,"slots","slot1","slot2","slot3","back");
+        else if (guestOwner)
             await Choose(h,"heroes","nextHero","nextHero","nextHero","nextHero","nextPad","nextPad","back");
         await Choose(h,"back");
+        if (defense && guestOwner) await Choose(h,"defense","one","seat2");
         while (!hc.Isolated || !gc.Isolated)
         {
             var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -171,10 +176,28 @@ internal static class DualLive
             if (h.Page=="p1" || g.Page=="p2") throw new IOException("Loopback handshake failed.");
         }
         if (!hc.Started) throw new InvalidDataException("Campaign did not automatically start the host checkpoint.");
-        string assignments=guestOwner ? "R111.000020/" : "R111/";
+        string assignments=guestOwner ? defense ? "R222/" : "R111.000020/" : "R111/";
         if (!h.RosterSettings.StartsWith(assignments,StringComparison.Ordinal) || h.RosterSettings!=g.RosterSettings)
             throw new InvalidDataException("Private assignment mismatch");
-        Console.WriteLine(guestOwner ? "PASS Only Verso assigned to P2." : "PASS All three slots assigned to P1.");
+        Console.WriteLine(guestOwner ? defense ? "PASS P2 defends all." : "PASS Only Verso assigned to P2." : "PASS All three slots assigned to P1.");
+        int lastSkip=0;
+        void SkipIfAgreed()
+        {
+            if (h.Status?.Phase!="live" || g.Status?.Phase!="live" ||
+                monitor.Choice is not {} choice || choice.Round<=lastSkip || choice.Round>32 ||
+                choice.MapKey!="Level_Side_CleasTower@1" || choice.Battle?.Encounter!=1) return;
+            string key=$"{choice.Round} {choice.Action!.Owner}";
+            foreach (var dir in new[]{hf,gf})
+            {
+                string path=Path.Combine(dir,"choice-ready.txt");
+                try { if (!File.Exists(path) || File.ReadAllText(path)!=key) return; }
+                catch (IOException) { return; }
+            }
+            lastSkip=choice.Round;
+            Console.WriteLine($"Test host approves skip {key}");
+            foreach (var dir in new[]{hf,gf})
+                CampaignFiles.Publish(dir,"choice-skip.txt",System.Text.Encoding.ASCII.GetBytes(key));
+        }
         deadline.CancelAfter(Timeout.Infinite);
         try
         {
@@ -191,6 +214,7 @@ internal static class DualLive
                 }
                 if (!installed && (h.Status?.Phase=="live" || g.Status?.Phase=="live"))
                     throw new InvalidDataException("Gameplay resumed before verification of the initial download.");
+                if (defense && installed) SkipIfAgreed();
             }
         }
         finally

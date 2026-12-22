@@ -11,6 +11,8 @@ param(
     [switch]$StopAtChoice,
     [switch]$InventoryTest,
     [switch]$AttackTest,
+    [switch]$DefenseTest,
+    [switch]$FullCombo,
     [switch]$RecoveryTest,
     [switch]$FollowUpSkill,
     [ref]$SessionLog,
@@ -27,6 +29,7 @@ param(
     [ValidateRange(30,180)][int]$TimeoutSeconds=90
 )
 $ErrorActionPreference='Stop'
+if ($FullCombo -and !$DefenseTest) {throw 'FullCombo requires a defense test.'}
 $View=(Resolve-Path -LiteralPath $View).ProviderPath.TrimEnd('\')
 $meta=Get-Content -LiteralPath "$View\NativeCoop.view.json" -Raw | ConvertFrom-Json
 $privateTree=$meta.kind -ceq 'NativeCoop-Dual-1'
@@ -92,7 +95,8 @@ if ($AttackTest -and (!$privateTree -or !$FirstTrial -or $StopAtChoice)) {throw 
 $timedSkill=$RecoveryTest -or $FollowUpSkill
 if ($timedSkill -and (!$AttackTest -or ($RecoveryTest -and $FollowUpSkill))) {throw 'Select one skill in a private attack test.'}
 if (!$RecoveryTest -and $FollowUp -ne 'None') {throw 'Forced follow-up requires a private Recovery test.'}
-if (!$timedSkill -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Press and GuestOwner require a timed skill.'}
+if ($DefenseTest -and (!$privateTree -or !$FirstTrial -or $AttackTest -or $StopAtChoice)) {throw 'Defense test requires a separate private first trial.'}
+if (!$timedSkill -and ($Press -ne 'm' -or ($GuestOwner -and !$DefenseTest))) {throw 'Select a timed skill or a defense owner.'}
 if ($InventoryTest -and (!$privateTree -or !$PrivateCampaign -or $FirstTrial -or $SoloLoad -or $Action -ne 'Run')) {
     throw 'Inventory test requires a separate private campaign run.'
 }
@@ -159,8 +163,12 @@ if ($FirstTrial -or $InventoryTest) {
         $skill=if ($FollowUpSkill) {'"FollowUp"'} elseif ($RecoveryTest) {'"PerfectRecovery"'} else {'nil'}
         $attach+=' attackTrial(Config,Entry,'+$skill+',"'+$Press.ToLowerInvariant()+'",'+$GuestOwner.ToString().ToLowerInvariant()+',"'+$FollowUp.ToLowerInvariant()+'")'
     }
+    if ($DefenseTest) {
+        $code=[IO.File]::ReadAllText("$PSScriptRoot\DefenseTrial.lua")+"`n"+$code
+        $attach+=' defenseTrial(Config,Entry,Battle)'
+    }
     $code=$code.Replace($point,'if not Entry then Entry=require("encounter") '+$attach+' end')
-    if ($InventoryTest -or $AttackTest) {
+    if ($InventoryTest -or $AttackTest -or $DefenseTest) {
         $anchor='local Campaign = require("campaign")'
         if (!$code.Contains($anchor)) {throw 'Review changed campaign entry point'}
         $code=$code.Replace($anchor,$anchor+"`n"+@'
@@ -322,11 +330,25 @@ foreach ($p in $profiles) {
     [IO.File]::WriteAllText("$($p.Dir)\Saved\NativeCoop-$($p.Id).marker",$p.Id)
 }
 foreach ($p in $profiles) {
-    if ($p.Device -eq 'Controller') {continue}
+    if ($p.Device -eq 'Controller' -and !$DefenseTest) {continue}
     # Only newly prepared, private profiles. Never edit an existing INI.
     Assert-TestDirectory "$($p.Dir)\Saved"
     $config=New-Item -ItemType Directory -Path "$($p.Dir)\Saved\Config\Windows"
     Assert-TestDirectory $config.FullName
+    if ($DefenseTest) {
+        $render=@'
+[SystemSettings]
+t.MaxFPS=30
+r.ScreenPercentage=45
+r.Streaming.PoolSize=768
+r.Streaming.MipBias=2
+r.ShadowQuality=0
+r.ReflectionMethod=0
+r.DynamicGlobalIlluminationMethod=0
+'@
+        New-Item -ItemType File -Path (Join-Path $config.FullName 'Engine.ini') -Value $render | Out-Null
+    }
+    if ($p.Device -eq 'Controller') {continue}
     $inputFile=Join-Path $config.FullName 'Input.ini'
     $ini="[/Script/Engine.InputSettings]`r`nbCaptureMouseOnLaunch=False`r`nDefaultViewportMouseLockMode=DoNotLock`r`nDefaultViewportMouseCaptureMode=NoCapture`r`n"
     New-Item -ItemType File -Path $inputFile -Value $ini | Out-Null
@@ -375,7 +397,7 @@ try {
     if ($profiles[0].Pid -eq $profiles[1].Pid) {throw 'Reused process'}
     Set-TestLayout
     $both=[datetime]::UtcNow
-    $settle=if ($InventoryTest -or $AttackTest) {20} else {6}
+    $settle=if ($InventoryTest -or $AttackTest -or $DefenseTest) {20} else {6}
     1..$settle | ForEach-Object { Publish-TestMenu; Start-Sleep -Milliseconds 500 }
     foreach ($p in $profiles) {
         $proc=Get-TestProcess $p
@@ -399,7 +421,8 @@ try {
         }
     }
     if ($driver) {
-        [IO.File]::WriteAllText("$session\play",$(if ($GuestOwner) {'guest-owner'} else {'start'}))
+        $play=if ($DefenseTest) {if ($GuestOwner) {'defense-guest'} else {'defense-host'}} elseif ($GuestOwner) {'guest-owner'} else {'start'}
+        [IO.File]::WriteAllText("$session\play",$play)
         $repairs=@(0,0)
         $choiceLimit=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
         $matched=$false
@@ -471,6 +494,34 @@ try {
                 }
                 if ([datetime]::UtcNow -gt $choiceLimit) {throw 'No agreed second choice before deadline.'}
             }
+            if ($DefenseTest) {
+                $log=Get-Content -LiteralPath "$session.log" -Tail 400
+                if ($log -match '\b(conflict|scriptError)\b') {throw 'Defense trial conflict.'}
+                foreach ($p in $profiles) {
+                    $path="$($p.Mail)\defense.txt"
+                    if ((Test-Path -LiteralPath $path) -and (Get-Content -LiteralPath $path) -match '^FAIL') {
+                        throw "Defense stopped on $($p.Role). Check defense.txt."
+                    }
+                }
+                $seat=if ($GuestOwner) {2} else {1}
+                $hit=' \d+ BP_EnemyBattle_\S+ \S+ \d+ s'+$seat+' a h\d+'
+                $count=1
+                if ($FullCombo) {
+                    $first=$log -match ' Host \d+ BP_EnemyBattle_\S+ Seq\.\S+ 0 s\d a - \w+ hits 0 ' | Select-Object -First 1
+                    if ($first -match ' Seq\.SEQ_LusterMeleeCombo_Simple ') { $count=2 }
+                    elseif (!$first -or $first -match ' Seq\.SEQ_(LusterMeleeCombo|EnemyAttack5_CloseSide_Luster_1) ') { $count=3 }
+                    else {throw 'Unrecognized first enemy combo. Review both defense logs.'}
+                }
+                $lastPhase=@($log -match 'campaignhost \w+ / campaignjoin \w+') | Select-Object -Last 1
+                if ($log -match " Host$hit" -and $log -match " Guest$hit" -and
+                    $log -match "Verified hit $count in Level_Side_CleasTower@1 encounter 1," -and
+                    $lastPhase -match 'campaignhost live / campaignjoin live') {
+                    $matched=$true
+                    "PASS Reciprocal enemy impacts through hit $count for P$seat."
+                    break
+                }
+                if ([datetime]::UtcNow -gt $choiceLimit) {throw 'No matching enemy hit receipts before deadline.'}
+            }
             if ($StopAtChoice) {
                 $log=Get-Content -LiteralPath "$session.log" -Tail 100
                 if ($log -match '\b(conflict|scriptError)\b') {throw 'Private trial conflict.'}
@@ -505,6 +556,7 @@ try {
         if ($StopAtChoice -and !$matched) {throw 'Incomplete trial.'}
         if ($InventoryTest -and !$matched) {throw 'Incomplete inventory test.'}
         if ($AttackTest -and !$matched) {throw 'Incomplete attack test.'}
+        if ($DefenseTest -and !$matched) {throw 'Incomplete defense test.'}
     }
 } finally {
     "Released keyboard window cursor confinement $($navigation.Releases) times."
