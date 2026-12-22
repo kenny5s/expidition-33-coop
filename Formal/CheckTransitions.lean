@@ -1,4 +1,5 @@
 import Coop.Transitions
+import Coop.Combat.TraceHit
 
 open Coop.Transitions
 
@@ -174,7 +175,61 @@ private def fixture := ["add 4 1.016", "queue 4 1.016 from 1","pending 4 1.016 m
 #guard (effectTrace (fixture.set 2 "effect 1.016")).isNone
 #guard (effectTrace (fixture.set 2 "pending 4 1.016 queue tick 42")).isNone
 
-private def checkEffects (path : String) (keys : List String) : IO Unit := do
+-- The private checkpoint has two observed Follow Up paths. A normal
+-- hit produces reason 1 alone. A critical is followed by reason 6,
+-- with a second independent shared roll. This is fixture-specific.
+private def history (observed : List (Nat × Bool)) : Option String :=
+  match observed with
+  | [(1,false)] => some "010"
+  | [(1,true),(6,false)] => some "011060"
+  | [(1,true),(6,true)] => some "011061"
+  | _ => none
+
+#guard history [(1,false)] == some "010"
+#guard history [(1,true),(6,true)] == some "011061"
+#guard history [(1,true),(6,false)] == some "011060"
+#guard (history [(1,true)]).isNone
+#guard (history [(1,false),(6,true)]).isNone
+#guard (history [(6,false),(1,true)]).isNone
+
+open Coop.Combat.Live in
+private def firstTurn (folder : System.FilePath) (hits : String) :
+    IO (List Contact × List String) := do
+  let files := (← folder.readDir).toList.filter fun f => f.fileName.endsWith ".e33trace"
+  let [file] := files | throw (IO.userError "Expected exactly one private combat recording")
+  let text := (← IO.FS.readFile file.path).replace "\r" ""
+  let "E33TRACE 2 23765773" :: rows := text.splitOn "\n" | throw (IO.userError "Unexpected build")
+  -- These runs stop at turn two. Check the completed attack prefix
+  -- without claiming to have observed the rest of the battle.
+  let mut audit : Audit := {}
+  let mut links : Links := {}
+  let mut events := []
+  for line in rows do
+    let fields := line.splitOn " "
+    if ["scope","hook","ready",""].contains (fields.headD "") then continue
+    let r ← IO.ofExcept (parseRow fields)
+    links ← IO.ofExcept (links.observe audit r)
+    audit ← IO.ofExcept (observe audit r.toRow)
+    if ["sequence.start","notify","sequence.effect","sequence.end","turn.manager"].contains r.tag then
+      events := r.tag :: events
+  let contacts := links.contacts.toList
+  let some code := history (contacts.map fun c => (c.reason,c.critical))
+    | throw (IO.userError "Unexpected Follow Up critical path")
+  let sequence := ["turn.manager","sequence.start","notify","sequence.effect"] ++
+    (if contacts.length == 2 then ["notify"] else []) ++ ["sequence.end","turn.manager"]
+  unless events.reverse == sequence && hits == toString contacts.length &&
+      audit.pending.isEmpty && links.pending.isEmpty && links.locked.isEmpty &&
+      links.verified == contacts.length do throw (IO.userError "Incomplete Follow Up damage trace")
+  let state := (← IO.FS.readFile (folder / "state.txt")).trim.splitOn " "
+  let _ :: w :: "B" :: "2" :: actor :: summary :: actors := state
+    | throw (IO.userError "Missing second turn snapshot")
+  unless w == tower && actor == "choose:BP_Verso_Battle2_C.2.Verso:-:0" &&
+      (summary.splitOn "#").length == 2 &&
+      ((summary.splitOn "#")[1]?).any (·.startsWith (code ++ ":t1:")) && actors.length == 8 do
+    throw (IO.userError "Snapshot disagrees with shared rolls")
+  return (contacts,actors.dropLast)
+
+private def checkEffects (path : String) (keys : List String) (hostHits guestHits : String) : IO Unit := do
   let [_,_,_,pick,grade] := keys | throw (IO.userError "Expected pick and grade")
   unless path.endsWith ".log" && keys.take 3 == (victoryRoute "2").take 3 &&
       pick == s!"pick.{tower}.1.1.7.5.FollowUp.3" && grade.startsWith "grade." &&
@@ -188,6 +243,10 @@ private def checkEffects (path : String) (keys : List String) : IO Unit := do
   let host ← trace "host"
   let guest ← trace "join"
   unless host == guest do throw (IO.userError "Different effect times")
+  let left ← firstTurn (base ++ "/host-mail") hostHits
+  let right ← firstTurn (base ++ "/join-mail") guestHits
+  unless left == right do throw (IO.userError "Different shared contacts or second turn stats")
+  IO.println s!"Both traces confirm {hostHits} shared damage notification(s) and equal turn two actor stats."
   IO.println s!"Both observers found effect 4 pending at {host} and dispatched it once."
 
 def main (args : List String) : IO Unit := do
@@ -199,8 +258,8 @@ def main (args : List String) : IO Unit := do
   let mut keys := []
   let mut host := []
   let mut guest := []
-  let mut observedHost := false
-  let mut observedGuest := false
+  let mut observedHost := ""
+  let mut observedGuest := ""
   let mut matched := false
   let mut live := false
   for line in (← IO.FS.readFile path).splitOn "\n" do
@@ -208,7 +267,7 @@ def main (args : List String) : IO Unit := do
     if !flags.isEmpty && (words.contains "conflict" || words.contains "scriptError") then
       throw (IO.userError "Campaign conflict during trial")
     if effect && (words.drop 1).take 7 == ["Matched","choice",tower,"encounter","1","turn","2"] then
-      matched := observedHost && observedGuest
+      matched := !observedHost.isEmpty && observedHost == observedGuest
     if effect && matched && words[1]? == some "campaignhost" then
       live := (words.drop 2).take 4 == ["live","/","campaignjoin","live"]
     let _ :: who :: fields := words | continue
@@ -217,10 +276,13 @@ def main (args : List String) : IO Unit := do
         (fields[3]? != some "0" || fields[9]? != some "0") then
       let graded := head.serial == 5 &&
         (if who == "Host" then head.host else head.guest) == some .verified
-      unless graded && fields[3]? == some "1" && fields[9]? == some "2" &&
+      let count := fields[9]?.getD ""
+      let prior := if who == "Host" then observedHost else observedGuest
+      unless graded && fields[3]? == some "1" && ["1","2"].contains count &&
+          (prior.isEmpty || prior == count) &&
           fields[5]? == some "a" && fields[6]? == some ((head.key.splitOn ".").getLast?.getD "") do
         throw (IO.userError "Early or mismatched Follow Up effect")
-      if who == "Host" then observedHost := true else observedGuest := true
+      if who == "Host" then observedHost := count else observedGuest := count
     let "script" :: rest := fields.dropWhile (· != "script") | do
       if head.complete && (head.key == s!"towerexit.{tower}.1.0.25.1" ||
           (inventory && head.key.startsWith (menuKey "back.row."))) then
@@ -247,7 +309,7 @@ def main (args : List String) : IO Unit := do
     IO.println "Both bridges verified both enabled highlights and returned to the overview."
   else if effect then
     unless matched && live do throw (IO.userError "Missing approved hits or live second turn")
-    checkEffects path keys.reverse
+    checkEffects path keys.reverse observedHost observedGuest
   else if !flags.isEmpty then
     unless returned keys.reverse host guest do
       throw (IO.userError "Missing first trial victory or matching return to exploration")
