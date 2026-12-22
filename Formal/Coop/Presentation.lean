@@ -141,6 +141,29 @@ theorem within_window {normal atMs} (pos : 0 < normal) (inside : atMs ≤ normal
   rw [last] at h
   exact Nat.le_trans h (Nat.min_le_right _ _)
 
+/-- Missing callbacks do not become successful just because recovery ended.
+For a silent cue, the adapter can acknowledge sound on dispatch. -/
+structure PlayedCue where
+  serial : Nat
+  issued : Nat
+  picture : Option Nat
+  sound : Option Nat
+  deriving DecidableEq, Repr
+
+def PlayedCue.done (c : PlayedCue) (elapsed : Nat) : Bool :=
+  match c.picture, c.sound with
+  | some p, some s => decide (c.issued ≤ p ∧ p ≤ elapsed ∧ c.issued ≤ s ∧ s ≤ elapsed)
+  | _, _ => false
+
+theorem callbacks_required {c : PlayedCue} {t : Nat} (ok : c.done t = true) :
+    ∃ p s, c.picture = some p ∧ c.sound = some s ∧
+      c.issued ≤ p ∧ p ≤ t ∧ c.issued ≤ s ∧ s ≤ t := by
+  unfold PlayedCue.done at ok
+  split at ok
+  · rename_i p s hp hs
+    exact ⟨p,s,hp,hs,of_decide_eq_true ok⟩
+  · contradiction
+
 /-- Distinct from accepting the plan. Each PC now confirms its local track
 is ready for the release tick of the same committed batch. -/
 structure Finished where
@@ -148,6 +171,7 @@ structure Finished where
   id : Key
   answers : List Report
   elapsed : Nat
+  played : List PlayedCue
   deriving DecidableEq, Repr
 
 structure Tail where
@@ -156,6 +180,7 @@ structure Tail where
   lastReceipt : Nat
   original : Nat
   speed : Speed
+  cues : List Nat
   deriving Repr
 
 def Tail.releaseAt (t : Tail) :=
@@ -168,7 +193,8 @@ def release (s : State) (log : Log) (batch : Batch) (sender elapsed : Nat)
   if tail.releaseAt ≤ now ∧
       (tail.original = 0 ∨ 0 < duration tail.original tail.speed) ∧
       ∀ pc ∈ s.clients, ∃ f ∈ ready, f.pc = pc ∧ f.id = batch.id ∧
-        f.answers = batch.answers s ∧ f.elapsed ≤ now then
+        f.answers = batch.answers s ∧ f.elapsed ≤ now ∧
+        f.played.map PlayedCue.serial = tail.cues ∧ ∀ c ∈ f.played, c.done f.elapsed = true then
     commit s log batch sender elapsed
   else none
 
@@ -177,7 +203,8 @@ theorem release_safe {s log batch sender elapsed tail now ready next}
     commit s log batch sender elapsed = some next ∧
     tail.lastReceipt + duration tail.original tail.speed ≤ now ∧
     ∀ pc ∈ s.clients, ∃ f ∈ ready, f.pc = pc ∧ f.id = batch.id ∧
-        f.answers = batch.answers s ∧ f.elapsed ≤ now := by
+        f.answers = batch.answers s ∧ f.elapsed ≤ now ∧
+        f.played.map PlayedCue.serial = tail.cues ∧ ∀ c ∈ f.played, c.done f.elapsed = true := by
   unfold release at ok
   split at ok
   · rename_i h

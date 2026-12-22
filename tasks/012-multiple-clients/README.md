@@ -6,13 +6,13 @@ Scale the host from one guest connection to multiple authenticated clients. The 
 
 ## Acceptance checks
 
-- [ ] Define capacity, optional password behavior, admission and departure. Bind grants, checkpoints and readiness to the current membership revision.
+- [x] Define capacity, optional password behavior, admission and departure. Bind grants, checkpoints and readiness to the current membership revision.
 - [ ] Replace two-party acknowledgments with per-peer evidence for each event. A duplicate from one peer cannot satisfy another peer's obligation. Define recovery for a stalled or departing peer.
-- [ ] Simulate two, three and six PCs with more controllers than PCs. Include direct host responses, guest-owned reactions seen by another guest, and a roster change while a cue is pending.
+- [x] Simulate two, three and six PCs with more controllers than PCs. Include direct host responses, guest-owned reactions seen by another guest, and a roster change while a cue is pending.
 
 ## Verification
 
-[RoomDecisionExchange](../../NativeCoop/RoomDecisionExchange.cs) requires the game adapter on every peer to confirm each phase. Local verification leaves the old controller map intact. The host publishes a separate release with the complete decision identity after all receipts. During every roster edit, opening and result in the 2, 3 and 6 endpoint checks, the final guest paused before its verification reply. All other controllers stayed blocked. The release of an opening enables the corresponding defense only. An unrelated event cannot replace the pending response. The additional room transport uses `room-3` and does not change the two-PC launcher.
+[RoomDecisionExchange](../../NativeCoop/RoomDecisionExchange.cs) requires the game adapter on every peer to confirm each phase. Local verification leaves the old controller map intact. The host publishes a separate release with the complete decision identity after all receipts. During every roster edit, opening and result in the 2, 3 and 6 endpoint checks, the final guest paused before its verification reply. All other controllers stayed blocked. The release of an opening enables the corresponding defense only. An unrelated event cannot replace the pending response. The additional room transport uses `room-4` and does not change the two-PC launcher. [The playback barrier](../../NativeCoop/RoomCounter.cs) also carries a separate completion from every TLS stream for the same resolved defense. An unfinished sound on the final guest holds all participants past recovery. Duplicate releases, different track contents and unearned counters cannot produce a second action. The two-, three- and six-endpoint checks used simulated game adapters. Applying this to the rest of the actual gameplay stream remains open.
 
 The enrolled session ID also scopes the guest decision receiver. A stale session, old load, skipped serial or repeated phase cannot advance it. Room tests compare every guest's resulting ownership and latency display with the host at each verified roster change. The controls remain unavailable while the edit is pending. To recover from a failed transfer, close the affected room and start a new one with the intended membership. Never shrink the set of required receipts mid-decision.
 

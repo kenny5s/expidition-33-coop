@@ -123,12 +123,16 @@ def exercise (s : State) (l : Log) (p : Prompt) (r : Role) (i : Input) : IO Log 
   ensure (commit s l (ko.complete [.revive 2]) host 500).isNone "revival outstanding"
   let changed ← act s 1 .disconnect
   ensure (commit changed l complete host 500).isNone "disconnect invalidates cue"
-  let tail : Tail := ⟨480,800,960,2880,.fit 1440⟩
-  let done : List Finished := s.clients.map fun pc => ⟨pc,b.id,complete.answers s,2400⟩
+  let tail : Tail := ⟨480,800,960,2880,.fit 1440,[1,2]⟩
+  let cues : List PlayedCue := [⟨1,960,some 1000,some 960⟩,⟨2,2000,some 2400,some 2360⟩]
+  let done : List Finished := s.clients.map fun pc => ⟨pc,b.id,complete.answers s,2400,cues⟩
   let releaseAt := release s l complete host 500 tail
   ensure (releaseAt 2399 done).isNone "reaction display unfinished"
   ensure (releaseAt 2400 (done.drop 1)).isNone "missing screen acknowledgment"
   ensure (releaseAt 2400 (done.map fun f => {f with answers := []})).isNone "different decisions"
+  let missing := done.map fun f => {f with played := cues.map fun c => {c with sound := none}}
+  ensure (releaseAt 9000 missing).isNone "a pending sound still blocks after the deadline"
+  ensure (releaseAt 9000 (done.map fun f => {f with played := cues.drop 1})).isNone "missing cue"
   let next ← expect (releaseAt 2400 done) "synchronized release"
   ensure (commit s next complete host 500).isNone "no double commit"
   let entry ← expect next.history.head? "accepted receipt"

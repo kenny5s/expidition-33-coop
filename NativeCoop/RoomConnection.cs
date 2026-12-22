@@ -11,7 +11,7 @@ internal sealed partial class RoomConnection
     readonly CampaignLink? guest;
     ICampaignEndpoint? admission;
     readonly Guid session;
-    RoomDecision? proposed;
+    RoomDecision? proposed,published,countered;
     CharacterGrants? nextRoster;
     long serial;
     RoomPhase next;
@@ -73,6 +73,7 @@ internal sealed partial class RoomConnection
         if (nextRoster!=null) Roster=nextRoster;
         nextRoster=null;
         PendingDefense=id.Key.StartsWith("defend/",StringComparison.Ordinal) ? id : null;
+        published=id;
         serial=id.Serial;
         next=RoomPhase.Proposed;
         proposed=null;

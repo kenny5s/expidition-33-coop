@@ -6,11 +6,15 @@ Keep parry and dodge timing predictable for the responding player. Allow spectat
 
 ## Acceptance checks
 
-- [ ] Measure recent latency and jitter before a sequence. Pick an on-time or delayed presentation for each remote track. Test a sudden spike after a prompt opens.
+- [x] Measure recent latency and jitter before a sequence. Pick an on-time or delayed presentation for each remote track. Test a sudden spike after a prompt opens.
 - [ ] Replay late parries, dodges, jumps and impacts in beat order. Align reactions to the same hit across characters. Compare original speed with fitting to a configurable playback duration.
 - [ ] Test recovery slowdown only outside active input windows. Release a synchronized counter after outcomes settle and required presentation completes. Verify a death or revive appears once.
 
 ## Verification
+
+Over `4694d94`, [RoomCounter](../../NativeCoop/RoomCounter.cs) tested a real TLS exchange between two, three and six endpoints on one PC. [RoomTests](../../NativeCoop.Tests/RoomTests.cs) used simulated game adapters. Two jump cues share one time on each screen. With 780 ms sampled RTT, a 500 ms window and 125 ms base recovery, the spectator plan waits 120 ms before playback and extends recovery to 250 ms. At normal speed both delayed jumps appear at 1,120 ms. With playback fitted to 250 ms they appear at 995 ms. On the defending computer both appear at 250 ms. The final simulated sound completed 100 ms beyond the scheduled counter time. Every peer waited. Only a host-earned counter released, exactly once.
+
+[PlaybackCursor](../../NativeCoop/CounterGate.cs) dispatches each cue once. The game adapter must confirm the visual and sound independently. A silent cue may confirm sound immediately. The host checks that every track covers the same serials, actors, owners, event kinds and original beat times. The Lean model checks each cue was issued and both callbacks completed by that viewer's report. A missing sound still blocks at 9,000 ms in [LobbyDemo](../../Formal/LobbyDemo.lean). The 1,220 checks include a missing jump, old clocks, duplicate callbacks and a skipped native counter. The larger room protocol is separate from the shipping pair. Connecting non-gameplay feedback to actual native animation and sound callbacks remains open.
 
 [PresentationTests](../../NativeCoop.Tests/PresentationTests.cs) checks 32 RTT samples, frozen p90, a mid-window spike and three viewing directions. A spectator with p90 of 780 ms gets a 120 ms lead and 300 ms of recovery after a 600 ms sequence. Six characters share four presentation times at 1020, 1170, 1320 and 1470 ms, or 1020, 1095, 1170 and 1245 ms fitted to 300 ms. Each cue is consumed once, including death and revival. The counter gate requires an earned result and every viewer’s completion after its own plan.
 

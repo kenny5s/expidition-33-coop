@@ -39,9 +39,17 @@ internal static class PresentationTests
             var compact=fit.Finish(24,600,150,300,false)!;
             var original=normal.Finish(24,600,150,null,false)!;
             var cursor=new PlaybackCursor(compact);
-            check(cursor.Due(1019).Length==0 && cursor.Due(1020).Length==6 && cursor.Due(1020).Length==0 &&
-                cursor.Due(1319).Length==18 && !cursor.Finished(1319) && cursor.Finished(1320) && cursor.Due(1400).Length==0,
-                "late playback emits each visual and sound once despite repeated frame polling");
+            var start=cursor.Due(1019);
+            var firstBeat=cursor.Due(1020);
+            check(start.Length==0 && firstBeat.Length==6 && cursor.Due(1020).Length==0 &&
+                !cursor.Confirm(7,PresentationPart.Both,1020) && !cursor.Confirm(1,(PresentationPart)8,1020) &&
+                cursor.Confirm(1,PresentationPart.Picture,1020) && !cursor.Confirm(1,PresentationPart.Picture,1020) &&
+                !cursor.Confirm(1,PresentationPart.Sound,1019) && cursor.Due(1319).Length==18 && !cursor.Finished(1319) &&
+                cursor.Due(1400).Length==0,"issued cues cannot play twice or accept unissued, duplicate or backdated completions");
+            check(Enumerable.Range(2,23).All(i=>cursor.Confirm(i,PresentationPart.Both,1400)) &&
+                !cursor.Finished(1400) && cursor.Confirm(1,PresentationPart.Sound,1440) && !cursor.Finished(1439) &&
+                cursor.Finished(1440) && !cursor.Confirm(1,PresentationPart.Sound,1441),
+                "a single late sound blocks the counter past the nominal deadline until actual completion");
             check(compact.LeadMs==120 && compact.RecoveryMs==300 && compact.CounterMs==1320 &&
                 original.CounterMs==1620 && compact.Cues.All(c=>c.Deferred) &&
                 compact.Cues.Select(c=>c.AtMs).Distinct().SequenceEqual([1020,1095,1170,1245]) &&

@@ -240,6 +240,56 @@ internal static class RoomTests
                 await Agree(team.Outcome!.Value);
                 check(team.Commit(1)==null && team.Commit(0)!.SequenceEqual([jump]) && team.Commit(0)==null &&
                     room.Ready,"only the host releases the Party outcome once");
+                async Task PlayParty(DefenseBeat beat,int owner,bool earned)
+                {
+                    var id=beat.Outcome!.Value;
+                    PlaybackPlan ForViewer(int pc)
+                    {
+                        var timing=new ReactionTrack();
+                        timing.Observe(780);
+                        var track=new Presentation(pc,pc==owner,timing);
+                        int when=pc==owner ? 250 : 640;
+                        track.Record(new(1,1,verso,Feedback.Jump,owner,250,when));
+                        track.Record(new(2,1,lune,Feedback.Jump,owner,250,when));
+                        return track.Finish(2,500,125,pc==0 ? null : 250,false)!;
+                    }
+                    var plans=roster.Clients.ToDictionary(pc=>pc,ForViewer);
+                    var missing=plans.ToDictionary();
+                    missing[1]=plans[1] with {Cues=[plans[1].Cues[0]]};
+                    bool refused=false;
+                    try { _=new CounterGate(roster,barrier,beat,missing); }
+                    catch (InvalidDataException) { refused=true; }
+                    check(refused,"a viewer missing a jump cannot claim the native counter");
+                    var release=new CounterGate(roster,barrier,beat,plans);
+                    var reached=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    int count=0;
+                    Task<bool> Play(int pc,RoomConnection link) => link.PresentCounter(id,plans[pc],async (cursor,token)=>{
+                        int end=plans[pc].CounterMs;
+                        var cues=cursor.Due(end);
+                        if (link.Ready || cues.Length!=2 || cues[0].AtMs!=cues[1].AtMs ||
+                            !cursor.Confirm(1,PresentationPart.Both,end) ||
+                            !cursor.Confirm(2,PresentationPart.Picture,end) || cursor.Finished(end))
+                            throw new InvalidDataException("Missing synchronized jump cue");
+                        if (Interlocked.Increment(ref count)==size) reached.TrySetResult();
+                        if (pc==size-1) await resume.Task.WaitAsync(token);
+                        if (!cursor.Confirm(2,PresentationPart.Sound,end+100)) throw new InvalidDataException("Missing sound");
+                        return end+100;
+                    },pc==0 ? release : null,pc==0 && earned,ct);
+                    var playing=clients.Select(pc=>Play(pc,links[pc])).Append(Play(0,endpoint)).ToArray();
+                    await reached.Task.WaitAsync(ct);
+                    check(!endpoint.Ready && links.Values.All(link=>!link.Ready) && playing.All(t=>!t.IsCompleted),
+                        $"{size} peers wait beyond recovery for one remaining native sound");
+                    resume.SetResult();
+                    var fire=await Task.WhenAll(playing);
+                    bool repeated=false;
+                    try { await Play(1,links[1]); }
+                    catch (InvalidOperationException) { repeated=true; }
+                    check(fire.All(go=>go==earned) && repeated && !release.Release(0,true,2000) &&
+                        endpoint.Ready && links.Values.All(link=>link.Ready),
+                        $"{size} authenticated viewers receive the host counter verdict {earned} only once");
+                }
+                await PlayParty(team,0,true);
                 roster.Assign(0,roster.Revision,party,g1,g0);
                 await Rebind();
                 int n=0;
@@ -258,6 +308,7 @@ internal static class RoomTests
                         $"{size} peers see guest Party {input} from the final valid millisecond or an explicit miss");
                     await Agree(window.Outcome!.Value);
                     check(window.Commit(0)!.SequenceEqual([reply]) && room.Ready,"one accepted guest outcome in host order");
+                    if (input==DefenseInput.Jump) await PlayParty(window,1,false);
                 }
                 roster.SetDefense(0,true,roster.Revision);
                 await Rebind();
