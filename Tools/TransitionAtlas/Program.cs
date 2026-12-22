@@ -34,6 +34,7 @@ if (focus)
     list = list.Where(p => p.StartsWith("/Game/LevelTools/BP_jRPG_MapTeleportPoint",StringComparison.Ordinal)
         || p.StartsWith("/Game/UI/Widgets/InGame_Menu/Items/",StringComparison.Ordinal)
         || p.Split('/')[^1] is "BP_LevelExit" or "BP_FL_ManorDoorHelpers" or "BP_GPE_ManorPortal"
+            or "BP_EventRoutingSystemComponent" or "BP_EnemyBattle_Luster"
             or "BP_jRPG_SavePointDialog" or "BP_CampManager" or "WBP_SavePointMenu" or "WBP_PauseMenu"
             or "WBP_GameMenu_v3" or "WBP_GM_MainMenuContainer" or "WBP_GM_TeamOverview3D_Page"
             or "BP_GameMenuScene" or "WBP_CommonActionBarContainer" or "FL_UIHelpers"

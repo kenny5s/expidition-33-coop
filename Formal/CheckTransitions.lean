@@ -298,7 +298,7 @@ private structure Opening where
   deriving BEq
 
 private def defenseTrace (rows : List String) (orders : List String) (seat : String)
-    (count : Nat) : Option (List Opening) := do
+    (count : Nat) (move : String) : Option (List Opening) := do
   guard (skipEvidence orders rows)
   let mut opened := none
   let mut waiting := none
@@ -331,8 +331,11 @@ private def defenseTrace (rows : List String) (orders : List String) (seat : Str
     | some prior =>
       guard ((key,target) == prior)
       let before := if history == "-" then "-#" else history
-      reactions := (if reactions.isEmpty then "" else reactions ++ ",") ++ "h" ++ target
-      guard (cue == s!":s{seat}:{reactions}" && [before ++ "010",before ++ "011"].contains events)
+      let defended := confirmed.isEmpty && !move.isEmpty
+      reactions := (if reactions.isEmpty then "" else reactions ++ ",") ++
+        (if defended then move else "h") ++ target
+      guard (cue == s!":s{seat}:{reactions}")
+      guard (if defended then events == history else [before ++ "010",before ++ "011"].contains events)
       confirmed := ⟨turn,action,seat,target,reactions,events⟩ :: confirmed
       history := events
       if confirmed.length == count then return confirmed.reverse
@@ -439,7 +442,25 @@ private def impactFixture (guestRelease : String) : List String :=
 #guard !validateImpact (impactFixture "12/41") [exampleImpact,exampleImpact]
 #guard !validateImpact ((impactFixture "12/41").drop 1) [exampleImpact]
 
-private def checkDefense (combo : Bool) (path : String) (keys : List String) (rows : List String) : IO Unit := do
+private def firstMove (a b : Opening) : Option Nat := do
+  guard (a.turn == b.turn && a.damage == "-" && b.damage.startsWith "-#")
+  let luster := "act:BP_EnemyBattle_Luster_C.0.GO_Luster:Seq.SEQ_"
+  let close := luster ++ "EnemyAttack5_CloseSide_Luster_"
+  if a.action == close ++ "1:0" then
+    guard (b.action == close ++ "2:0" && a.target != b.target)
+    return 1420
+  guard ([luster ++ "LusterMeleeCombo:0",luster ++ "LusterMeleeCombo_Simple:0"].contains a.action &&
+    b.action == a.action && b.target == a.target && b.reaction == a.reaction ++ ",h" ++ a.target)
+  return 2033
+
+private def validPress (line : String) (a : Opening) (due : Nat) : Bool := Id.run do
+  let [code,seat,target,ms] := line.trim.splitOn " " | return false
+  let [integer,frac] := ms.splitOn "." | return false
+  let some t := (integer ++ frac).toNat? | return false
+  return code ++ target == a.reaction && seat == a.seat && target == a.target &&
+    frac.length == 3 && t < due*1000 && (due-115)*1000 ≤ t
+
+private def checkDefense (combo : Bool) (move path : String) (keys : List String) (rows : List String) : IO Unit := do
   unless path.endsWith ".log" && keys == (victoryRoute "1").take 3 &&
       rows.contains "PASS Automatic guest download matched both private host files." do
     throw (IO.userError "Missing first trial or host checkpoint")
@@ -453,7 +474,7 @@ private def checkDefense (combo : Bool) (path : String) (keys : List String) (ro
   let base := path.take (path.length - 4)
   let read := fun (side : String) => do
     let text ← IO.FS.readFile (base ++ "/" ++ side ++ "-mail/defense.txt")
-    let some event := defenseTrace (text.splitOn "\n") orders seat count
+    let some event := defenseTrace (text.splitOn "\n") orders seat (count + (if move.isEmpty then 0 else 1)) move
       | throw (IO.userError s!"Incomplete skip or enemy observations on {side}")
     return event
   let host ← read "host"
@@ -461,15 +482,27 @@ private def checkDefense (combo : Bool) (path : String) (keys : List String) (ro
   unless host.head?.any (fun x => x.turn == toString (orders.length+1)) &&
       (!combo || fullCombo (orders.length+1) host) do
     throw (IO.userError "Incomplete or unexpected move sequence")
-  unless host == guest && validateImpact rows host do
+  let mut contacts := host
+  if !move.isEmpty then
+    let [a,b] := host | throw (IO.userError "Missing defense and follow-up contact")
+    let some due := firstMove a b | throw (IO.userError "Unexpected defense sequence")
+    let input := fun side => System.FilePath.mk (base ++ "/" ++ side ++ "-mail/defense-input.txt")
+    let (owner,viewer) := if seat == "1" then ("host","join") else ("join","host")
+    let press ← IO.FS.readFile (input owner)
+    if (← (input viewer).pathExists) || !validPress press a due then
+      throw (IO.userError "Expected one owner-only timed press")
+    contacts := [b]
+    IO.println s!"Verified timed input on {owner} for {a.reaction} before contact on {b.target}."
+  unless host == guest && validateImpact rows contacts do
     throw (IO.userError "Different openings or incomplete reciprocal hit evidence")
-  IO.println s!"Both games skipped {orders.length} agreed choices, P{seat} assigned, reciprocal releases for {host.length} enemy hit(s)."
+  IO.println s!"Both games skipped {orders.length} agreed choices, P{seat} assigned, reciprocal releases for {contacts.length} enemy hit(s)."
 
 def main (args : List String) : IO Unit := do
   let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
   let inventory := flags == ["--inventory"]
   let effect := flags == ["--effect"]
-  let defense := flags == ["--defense"] || flags == ["--combo"]
+  let move := if flags == ["--parry"] then "p" else if flags == ["--dodge"] then "d" else ""
+  let defense := flags == ["--defense"] || flags == ["--combo"] || !move.isEmpty
   unless flags == [] || flags == ["--tower-victory"] || inventory || effect || defense do throw (IO.userError "Unknown option")
   let mut head : Head := {}
   let mut keys := []
@@ -529,7 +562,7 @@ def main (args : List String) : IO Unit := do
     unless matched && live do throw (IO.userError "Missing approved hits or live second turn")
     checkEffects path keys.reverse observedHost observedGuest
   else if defense then
-    checkDefense (flags == ["--combo"]) path keys.reverse rows
+    checkDefense (flags == ["--combo"]) move path keys.reverse rows
   else if !flags.isEmpty then
     unless returned keys.reverse host guest do
       throw (IO.userError "Missing first trial victory or matching return to exploration")

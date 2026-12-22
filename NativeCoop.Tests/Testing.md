@@ -71,6 +71,7 @@ dotnet build NativeCoop.Tests -c Release
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Trial -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Attack -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Defense -PrivateCampaign $prior -GuestOwner -Latency 40/80 -Jitter 15 -Seed 42
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Defense -PrivateCampaign $prior -GuestOwner -Response Parry -Latency 40/80 -Jitter 15 -Seed 42
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Recovery -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Recovery -PrivateCampaign $prior -GuestOwner -Press p -Latency 40/80 -Jitter 15 -Seed 42
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action FollowUpSkill -PrivateCampaign $prior -GuestOwner -Press p -Latency 40/80 -Jitter 15 -Seed 42
@@ -93,6 +94,8 @@ The checker links each damage notification to a completed contact and its shared
 Defense gives P1 every party position by default. Add `-GuestOwner` to put them on P2. Each bridge must see the assigned hero ready to act before the test host authorizes that exact turn. Each game calls its native Skip Turn once. The driver stops skipping on an approved enemy opening and refuses to skip beyond turn 32. The test leaves the first attack undefended. It needs a real, acknowledged single-target impact and reciprocal releases before the deadline. A group opening or an enemy skill with no qualifying hit is inconclusive. Inspect each mailbox's `defense.txt` alongside the session log. Keep both windows free of manual input.
 
 Add `-FullCombo` to check the whole first Luster attack. This accepts either one melee sequence with repeated hits on the same character or three successive CloseSide cameras aimed at three different heroes. It checks the next Ramasseur combo separately if both of its hits were captured. Use `lake env lean --run CheckTransitions.lean <session.log> --combo` from Formal to rerun the check. Use `--defense` for a single impact. Keep both mailbox folders beside the log. The diagnostic `defense-clock.txt` records the sequence asset, playhead and rate at each sampled tick. A sequence playhead alone cannot establish the deadline of a Blueprint delay.
+
+For a timed input use `-Response Parry` or `-Response Dodge` without `-FullCombo`. The test driver attempts one native input on the assigned side within 115 ms of the first expected contact. Keep both input devices idle. The second contact is left undefended. The checker requires both native reactions, the following damage confirmation and exactly one `defense-input.txt` on the assigned side. Rerun with `--parry` or `--dodge` in place of `--combo`.
 
 To exercise the priority branches add `-FollowUp Queue` or `-FollowUp Auto` to Recovery. Both call the native queue method for the current skill. Auto also enables the forced attack on this disposable actor. Require one matching execution per game on turn two. Auto must retain the same queued object, agree on the target and reach the next matched choice. Queue must consume the same queued object. Keep the private copies disposable even after a successful run.
 

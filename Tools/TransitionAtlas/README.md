@@ -10,7 +10,7 @@ dotnet run --project Tools/TransitionAtlas -c Release --no-restore -- "$Game\San
 python -I -X utf8 Tools/TransitionAtlas/review.py .local/atlas dist/transition-audit-23765773
 ```
 
-For the focused travel and inventory scan use the same game path. It writes to a separate private `paths-focus` directory. The checker pins the reviewed operands and walks the actual teleport graph, including both stack returns, every combination of five branch answers and a mutation that would execute the failure action during a hold.
+For the focused travel, inventory and skill routing scan use the same game path. It writes to a separate private `paths-focus` directory. The checker pins the reviewed operands and walks the teleport graph, including both stack returns, every combination of five branch answers and a mutation that would execute the failure action during a hold. It checks that both skill lookups still use the complete event handle. Rerun the focused scan if the local cache predates the routing check.
 
 ```powershell
 dotnet run --project Tools/TransitionAtlas -c Release --no-restore -- "$Game\Sandfall\Content\Paks" Mappings.usmap .local/atlas --focus

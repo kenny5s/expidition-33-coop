@@ -8,6 +8,7 @@ param(
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
     [switch]$FullCombo,
+    [ValidateSet('None','Parry','Dodge')][string]$Response='None',
     [ValidateSet('None','Queue','Auto')][string]$FollowUp='None',
     [string]$Latency='0',
     [int]$Jitter=0,
@@ -15,6 +16,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if ($FullCombo -and $Action -ne 'Defense') {throw 'FullCombo requires Defense.'}
+if ($Response -ne 'None' -and ($FullCombo -or $Action -ne 'Defense')) {throw 'Choose Defense without FullCombo for a timed response.'}
 if ($PSVersionTable.PSVersion -lt [version]'7.4' -or !$IsWindows) {throw 'Use PowerShell 7.4 or newer on Windows.'}
 $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {throw 'Use an ordinary Steam user session.'}
@@ -105,6 +107,7 @@ if ($PrivateCampaign) {
     $options.FirstTrial=$Action -in 'Trial','Attack','Recovery','FollowUpSkill','Defense'
     $options.DefenseTest=$Action -eq 'Defense'
     $options.FullCombo=$FullCombo
+    $options.Response=$Response
     if ($options.DefenseTest) { $options.TimeoutSeconds=135 }
     $options.AttackTest=$Action -in 'Attack','Recovery','FollowUpSkill'
     $options.RecoveryTest=$Action -eq 'Recovery'
@@ -141,6 +144,7 @@ if ($sessionLog -and $Action -ne 'Solo') {
     if ($Action -eq 'FollowUpSkill') { $extra+='--effect' }
     if ($Action -eq 'Inventory') { $extra+='--inventory' }
     if ($FullCombo) { $extra+='--combo' }
+    elseif ($Response -ne 'None') { $extra+='--'+$Response.ToLowerInvariant() }
     elseif ($Action -eq 'Defense') { $extra+='--defense' }
     if (Test-Path -LiteralPath "$toolchain\lake.exe") {
         $oldPath=$env:PATH

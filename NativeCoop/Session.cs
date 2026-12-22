@@ -330,8 +330,12 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             {
                 readyForScript = true;
                 bool waitingHit = local.State.Battle?.Hit?.Waiting == true || remote.State.Battle?.Hit?.Waiting == true;
-                if (!compare) signal = waitingHit ? HitReceipt.Signal(local.State,remote.State,layout.Host) :
-                    local.State.WindupSignal(remote.State);
+                if (!compare)
+                {
+                    if (campaign!=null) signal=DefensePlayback.Signal(local.State,remote.State,layout);
+                    signal ??= waitingHit ? HitReceipt.Signal(local.State,remote.State,layout.Host) :
+                        local.State.WindupSignal(remote.State);
+                }
                 sampling = !compare && !waitingHit && !local.State.Paused && !remote.State.Paused;
                 if (sampling)
                 {

@@ -1,7 +1,7 @@
 -- Only staged in a fresh local two-process test at tower trial one.
 -- The driver publishes the exact matching choice to both mailboxes.
 -- No file supplies an actor, an engine function or a defense result.
-local function defenseTrial(config,entry,battle)
+local function defenseTrial(config,entry,battle,move)
     local step,controls=entry.step,battle.controls
     local stopped,skipped,enemy,last,proposed,ready
     local function yes(v) return v==true or v==1 end
@@ -50,6 +50,27 @@ local function defenseTrial(config,entry,battle)
         log("skip "..key)
         manager:OnSelectSkip()
     end
+    local pressed
+    local function attempt(f,settings,seq,ms)
+        if pressed or not move or not settings or not settings.campaign or
+            not seq then return end
+        local due=({SEQ_EnemyAttack5_CloseSide_Luster_1=1420,
+            SEQ_LusterMeleeCombo=2033,SEQ_LusterMeleeCombo_Simple=2033})[seq]
+        if not due then return end
+        local c=f.combat
+        if not c.opening or c.opening.phase~="a" or ms<due-115 then return end
+        local seat=tonumber((c.cue or ""):match("^:s([123]):%-$"))
+        if not seat or settings.host~=(seat<=settings.hosts) then return end
+        local index=tonumber(c.single)
+        assert(index and c.life[index]=="a" and c.kinds[index]=="p" and
+            c.single==c.targets and c.single==c.heroes,"no single living defender")
+        assert(ms<due and (move=="p" or move=="d"),"missed test press")
+        local hero=f.actors[c.ids[index]].object
+        pressed=true
+        write("defense-input.txt",string.format("%s %d %s %.3f\n",move,seat,c.single,ms),"wb")
+        if move=="p" then hero:TryStartParry({}) else hero:TryStartDodge({}) end
+        assert(yes(move=="p" and hero.IsParrying or move=="d" and hero.IsDodging),"test press refused")
+    end
     local function clock(actor,tick)
         local combo=actor.CurrentComboSequence
         if not combo or not combo:IsValid() then return end
@@ -63,17 +84,23 @@ local function defenseTrial(config,entry,battle)
         local t=now.Time
         local ms=(t.FrameNumber.Value+t.SubFrame)*1000*rate.Denominator/rate.Numerator
         write("defense-clock.txt",string.format("%d %s %.3f %.4f\n",tick,seq,ms,player:GetPlayRate()),"a")
+        return seq,ms
     end
-    local noClock
-    local function observe(f,tick)
+    local noClock,firstEnemy
+    local function observe(f,tick,settings)
         if not f or f.mode~="B" or not f.combat then return end
         local c=f.combat
         if not c.source or not yes(c.source.object["Enemy?"]) then return end
+        firstEnemy=firstEnemy or tick
+        assert(enemy or tick-firstEnemy<160,"enemy did not start an agreed attack")
         if not noClock and c.opening and c.source.object.CurrentComboSequence then
-            local ok,err=pcall(clock,c.source.object,tick)
+            local ok,seq,ms=pcall(clock,c.source.object,tick)
             if not ok then
                 noClock=true
-                write("defense-clock.txt","unavailable "..tostring(err).."\n","a")
+                write("defense-clock.txt","unavailable "..tostring(seq).."\n","a")
+                assert(not move,"missing input clock")
+            else
+                attempt(f,settings,seq,ms)
             end
         end
         local key=table.concat({f.round,f.action,c.targets,c.heroes,c.single,c.cue or "-",
@@ -91,7 +118,7 @@ local function defenseTrial(config,entry,battle)
     end
     battle.controls=function(frame,settings,controller,tick,instance)
         local result=controls(frame,settings,controller,tick,instance)
-        if result~=false then guard(observe,frame,tick) end
+        if result~=false then guard(observe,frame,tick,settings) end
         return result
     end
 end

@@ -80,4 +80,36 @@ theorem identical_draw_is_insufficient (seed history key) :
   simp only [critical, decide_eq_true_eq, decide_eq_false_iff_not, Nat.mul_one]
   omega
 
+/- The two local Luster routing handles can contain different GUIDs on
+   different machines. Only the move and the shared event are semantic.
+   Keep the original pair outside the synchronous dispatch operation. -/
+namespace Luster
+
+inductive Move | melee | fury deriving DecidableEq
+
+def choose (seed : Nat) (map actor : String) (encounter turn : Nat) : Move :=
+  let key : Event := ⟨map,encounter,turn,"ai",actor,actor,0,"luster"⟩
+  if word seed key.text 0 < 2147483648 then .melee else .fury
+
+abbrev Handle := Nat × String
+
+def dispatch (localHandles : Move → Handle) (selected : Move) (coin : Bool) :
+    Handle × (Move → Handle) :=
+  let routed := match selected with
+    | .melee => (localHandles .melee, localHandles .melee)
+    | .fury => (localHandles .fury, localHandles .fury)
+  (if coin then routed.1 else routed.2, localHandles)
+
+theorem independent_of_local_draw (handles : Move → Handle) (chosen : Move) (coin : Bool) :
+    dispatch handles chosen coin = (handles chosen, handles) := by
+  cases chosen <;> cases coin <;> rfl
+
+theorem same_move (seed : Nat) (map actor : String) (encounter turn : Nat)
+    (h g : Move → Handle) (x y : Bool) :
+    let selected := choose seed map actor encounter turn
+    (dispatch h selected x).1 = h selected ∧ (dispatch g selected y).1 = g selected := by
+  simp [independent_of_local_draw]
+
+end Luster
+
 end Coop.Rolls

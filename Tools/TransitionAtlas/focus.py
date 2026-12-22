@@ -10,6 +10,8 @@ POINT = "BP_jRPG_MapTeleportPoint"
 HEART = "BP_EnemyBattle_SireneHeart"
 KILL = "BP_LU_Foretell_PropagationOnKill"
 PINS = {
+    ("BP_EventRoutingSystemComponent", "ExecuteEventFromHandle"):
+        "e298ffa2042a67f6eee43d0e434d04151de3da380e5637d8fc9f67ebacfacb28",
     (HEART, "GetNotCharmedHero"): "790d1397cd60a66294de9d2c8484a4228a819677161307f8290684f7d408d8a3",
     (HEART, "AcquireTargetNotCharmed"): "e89d2a91dd1a5e90cacf473154e702a511e26b37b4f92942a5fb1ad8acb25dba",
     (KILL, "ExecuteUbergraph_" + KILL): "9791df71ebd71294c47a34562aedb8fb5cd7d54d0b1e3cafc623e09a10e14b3e",
@@ -62,6 +64,15 @@ def walk(code, pc, answers):
 
 
 def check(data):
+    route_nodes = data["BP_EventRoutingSystemComponent", "ExecuteEventFromHandle"]
+    by_pc = {n["StatementIndex"]: n for n in route_nodes}
+    for offset in (755, 838):
+        call = by_pc[offset]["Expression"]["ContextExpression"]
+        key = call["Parameters"][1]
+        if (call["Function"]["ObjectName"] != "Class'BlueprintMapLibrary:Map_Find'" or
+                key["Variable"]["Property"]["Name"] != "EventHandle" or
+                key["Variable"]["Property"]["Type"] != "StructProperty"):
+            raise ValueError("Skill lookup no longer uses the complete event handle")
     # Retain the query order and check the native fallbacks. A changed
     # operand also fails the full-body pins above, even at the same offset.
     query = data[HEART, "GetNotCharmedHero"]
@@ -107,4 +118,4 @@ def check(data):
 
 if __name__ == "__main__":
     check(read(Path(sys.argv[1])))
-    print("Verified player overlap, 32 teleport branch assignments, fallback counterexample, Sirene and Foretell target queries.")
+    print("Verified skill handle lookups, player overlap, 32 teleport branch assignments, fallback counterexample, Sirene and Foretell target queries.")

@@ -95,6 +95,7 @@ internal static class CampaignControls
         // A bound campaign combo has a grade channel. Never deliver a
         // second physical edge to the follower while it awaits that grade.
         if (state.Battle is { Cue:'q', Opening.Phase:'a' }) return default;
+        if (DefensePlayback.Eligible(state)) return default;
         if (state.Battle is { Cue:'g' or 'q' or 's' } reaction)
             return layout.Route(senderHost,reaction.Seat,pads.WithoutStart());
         if (state.Battle is { Cue:'i' } group)

@@ -30,7 +30,13 @@ The bridge now holds the world during an enemy opening and when a hit has finish
 
 On two private game instances with 40/80 ms simulated delay and 15 ms jitter, the guest initially targeted Sciel. It followed the host to Verso before release. With P1 assigned, both games confirmed Luster's two hits on Verso and Ramasseur's next two hits on Sciel. With P2 assigned, the games confirmed Luster's two hits on Sciel. Lean checked the corresponding proposals and releases for all six hits. These attacks were deliberately left undefended. The earlier P2 first-hit test on CloseSide verified one impact on Monoco. Its three-target sequence still needs a complete recording.
 
-Compare local decisions with the prompt model under asymmetric delay and jitter. Demonstrate that a conflicting or missing report cannot release damage or a counter. Check actual input timing in a private fight.
+### Assigned native reactions
+
+The two copies originally chose different Luster skills on the same turn. [TestLuster](../../Formal/TestLuster.py) checks the AI caller, its random branch, both skill handles and all three latent delays. During that synchronous dispatch only, the local bridge directs either branch to the move selected by the host's shared seed. Both the GUID and the debug name are necessary for the local lookup. The bridge restores both fields on return. [Rolls](../../Formal/Coop/Rolls.lean) proves this selection and restoration in the model.
+
+[DefensePlayback](../../NativeCoop/DefensePlayback.cs) binds the assigned seat, both opening revisions, target, action and preceding reactions. For the reviewed Luster sequences the observer holds before contact and replays one approved native parry or dodge. Each game must observe the matching result before continuing. A hit needs a fresh damage proposal and both ordinary receipts. A lost pause, missed opening, expired reaction or abandoned replay stops synchronization. The [Lean model](../../Formal/Coop/Resolution.lean) covers assigned reports, expiration and one press per ticket.
+
+On Steam 23765773 over `ac8da44`, two private games used 40/80 ms simulated delay, ±15 ms jitter, seed 42. Each run installed the private host checkpoint on an empty guest and matched twelve skipped turns. The only scripted parry came from P2 on Monoco in the first Fury camera. Both games reported the parry and the second camera took Sciel from 6,121 to 5,279 HP on both sides. In another run only P1 issued a dodge on Verso during Simple melee. Both reported the dodge and the next hit took Verso from 8,102 to 6,863 HP. Lean accepted both logs and rejected the parry log in dodge mode. The fixture also checks all three Party assignments and individual mode. These runs used native methods on one PC without physical controller input. The third Fury camera, jump counter and cases where the defense itself triggers additional damage still need live coverage.
 
 ## Relevant files
 

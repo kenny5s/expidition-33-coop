@@ -164,4 +164,76 @@ theorem consume_once {expected cursor sender entry next}
   obtain ⟨⟨_,_,eq⟩, rfl⟩ := ok
   simp [consume,eq]
 
+/- The two-copy bridge additionally binds each playback order to the
+   two local opening revisions and the one target of the current strike.
+   This projection starts after transport authentication and cue approval.
+   A report comes from the assigned game. It cannot attest to native engine
+   correctness or prove the underlying button was pressed by a human. -/
+namespace NativePlayback
+
+structure Ticket where
+  prompt : Key
+  hostStart : Nat
+  guestStart : Nat
+  target : Nat
+  seat : Nat
+  owner : PC
+  deriving DecidableEq
+
+inductive Result where
+  | parry | dodge | hit
+  deriving DecidableEq
+
+structure Evidence where
+  ticket : Ticket
+  sender : PC
+  result : Result
+  damageProposal : Bool
+
+structure Viewer where
+  expected : Ticket
+  pc : PC
+  due : Nat
+  pressed : Option Result
+  deriving DecidableEq
+
+def eligibleReport (v : Viewer) (e : Evidence) (now : Nat) : Prop :=
+  e.ticket = v.expected ∧ e.sender = v.expected.owner ∧ v.pc ≠ e.sender ∧
+  now < v.due ∧ v.pressed = none ∧ (e.result = .hit ↔ e.damageProposal = true)
+
+instance (v : Viewer) (e : Evidence) (now : Nat) : Decidable (eligibleReport v e now) := by
+  unfold eligibleReport
+  infer_instance
+
+def accept (v : Viewer) (e : Evidence) (now : Nat) : Option Viewer :=
+  if eligibleReport v e now then some {v with pressed := some e.result} else none
+
+theorem owner_and_beat {v e t w} (ok : accept v e t = some w) :
+    e.sender = v.expected.owner ∧ e.ticket = v.expected ∧ v.pc ≠ e.sender ∧
+    t < v.due ∧ w.pressed = some e.result := by
+  simp [accept, eligibleReport] at ok
+  obtain ⟨⟨id,src,pc,early,_⟩,rfl⟩ := ok
+  exact ⟨src,id,pc,early,rfl⟩
+
+theorem no_second_press {v e t w} (ok : accept v e t = some w) (next : Evidence) (later : Nat) :
+    accept w next later = none := by
+  have pressed := (owner_and_beat ok).2.2.2.2
+  simp [accept, eligibleReport, pressed]
+
+theorem expiry_cannot_decide (v : Viewer) (e : Evidence) (t : Nat) (late : v.due ≤ t) :
+    accept v e t = none := by
+  simp [accept, eligibleReport, Nat.not_lt.mpr late]
+
+def release (v : Viewer) (native : Result) (peer : Evidence) : Bool :=
+  decide (v.pressed = some native ∧ peer.ticket = v.expected ∧
+    peer.sender = v.expected.owner ∧ peer.result = native)
+
+theorem no_silent_substitution {v localResult peer}
+    (ok : release v localResult peer = true) :
+    v.pressed = some localResult ∧ peer.result = localResult := by
+  simp only [release,decide_eq_true_eq] at ok
+  exact ⟨ok.1,ok.2.2.2⟩
+
+end NativePlayback
+
 end Coop.Prompts

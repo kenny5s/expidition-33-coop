@@ -6,7 +6,7 @@ local history,byActor,known = {},{},{}
 local damage,targetsByAddress,finalTurn,result={},{},0,nil
 local listening,failed=false,false
 local rolls,stream,criticalHooks
-local hold
+local hold,reaction
 local deaths,revivals=false,false
 local group,slow,solo,roster
 local assignments={"Character1Assignment","Character2Assignment","Character3Assignment"}
@@ -85,7 +85,7 @@ local function ownsWorld(ticket,world)
 end
 
 function Battle.worldHeld(world)
-    return ownsWorld(hold,world) or ownsWorld(slow,world)
+    return ownsWorld(hold,world) or ownsWorld(slow,world) or ownsWorld(reaction,world)
 end
 
 -- Luster's latent Delay can expire independently of the camera sequence.
@@ -130,7 +130,19 @@ local function endHold(h,abort)
     restoreClock(h)
 end
 
+local function endReaction(abort)
+    if not reaction then return end
+    local ticket=reaction
+    reaction=nil
+    if abort then failed=true end
+    restoreClock(ticket)
+end
+
 local function releaseCue()
+    -- Once a viewer accepted an order, losing the original camera before
+    -- its native callback cannot count as a completed defense.
+    if solo and solo.play and solo.play.grant then failed=true end
+    endReaction(true)
     resume(slow)
     restoreAssignments()
     group,solo=nil,nil
@@ -139,7 +151,7 @@ end
 
 function Battle.waiting()
     local run=group or solo
-    return hold or run and run.windup and run.windup.phase=="w"
+    return hold or reaction or run and run.windup and run.windup.phase=="w"
 end
 
 function Battle.release()
@@ -232,12 +244,13 @@ local function positions(settings,instance)
     return table.concat(result)
 end
 
-local function assignRoster(settings,controller,choosing,instance)
+local function assignRoster(settings,controller,choosing,instance,party)
     local config=coopConfig(controller)
     if not config then return false end
     local ok,slots=pcall(positions,settings,instance)
     if not ok or not slots then return false end
     if choosing and settings.campaign then slots="111" end
+    if party then slots=string.rep(tostring(party),3) end
     if roster and (not valid(roster.config) or roster.config:GetAddress()~=config:GetAddress()
         or roster.slots~=slots) then
         local enabled=stream and stream.enabled
@@ -365,6 +378,119 @@ local function oneHero(c)
     return target
 end
 
+-- Luster uses independent 1.42s world delays on the three short cameras.
+-- The melee sequence drives its own hit keys. Never infer a defense from
+-- silence. Only the observer stops before contact, outside local input.
+local strikes={
+    SEQ_EnemyAttack5_CloseSide_Luster_1={1420},
+    SEQ_EnemyAttack5_CloseSide_Luster_2={1420},
+    SEQ_EnemyAttack5_CloseSide_Luster_3={1420},
+    SEQ_LusterMeleeCombo_Simple={2033,3667},
+    SEQ_LusterMeleeCombo={2033,2550,4133}
+}
+
+local function clockMs(player)
+    assert(valid(player) and player:IsPlaying(),"missing defense clock")
+    local now=player:GetCurrentTime()
+    local t,r=now.Time,now.Rate
+    local ms=(t.FrameNumber.Value+t.SubFrame)*1000*r.Denominator/r.Numerator
+    assert(ms>=0 and ms<10000,"invalid defense clock")
+    return ms
+end
+
+local function guardContact(run,world)
+    if not reaction then
+        assert(not hold and not slow,"another clock owns contact")
+        local ticket={run=run}
+        reaction=ticket
+        ExecuteWithDelay(1500,function()
+            ExecuteInGameThread(function()
+                if reaction==ticket then
+                    endReaction(true)
+                    print("[NativeCoop] defense response expired. Reload the shared checkpoint.\n")
+                end
+            end)
+        end)
+    end
+    assert(reaction.run==run)
+    holdWorld(reaction,world)
+end
+
+local function playback(run,frame,settings,localSeat,row,tick)
+    local c,w=frame.combat,run.windup
+    if not settings.campaign then return end
+    local name=frame.action:match("^act:BP_EnemyBattle_Luster_C%.[%w_.]+:Seq%.([%w_]+):0$")
+    local marks=name and strikes[name]
+    if not marks or c.single=="-" or c.single~=c.targets or c.single~=c.heroes then
+        assert(not run.play,"changed defense identity")
+        return
+    end
+    -- Never drop an expired campaign handshake back into pad mirroring.
+    -- A camera may need a poll to start playing before it can be bound.
+    assert(w or not run.started and #run.hits==0 and tick-run.first<=2,"defense opening unavailable")
+    if not w or w.phase=="w" then return end
+    assert(w.phase=="a","defense opening expired")
+    local player=w.ticket.player
+    local p=run.play
+    if reaction then
+        assert(reaction.run==run,"different defense hold")
+        holdWorld(reaction,frame.world)
+    end
+    if not p then
+        p={slot=c.single,beat=1,action=frame.action,localSeat=localSeat}
+        run.play=p
+    end
+    assert(p.slot==c.single and p.action==frame.action and p.localSeat==localSeat)
+    local beat=p.beat
+    local response=settings.response
+    local code
+    if response and response.start==w.start and response.peer==w.peer and response.target==p.slot and
+        response.seat==run.seat and response.beat==beat then code=response.code end
+    if #run.hits>=beat then
+        assert(#run.hits==beat and marks[beat],"unexpected contact")
+        local result=run.hits[beat]
+        local outcome=result:sub(1,1)
+        assert(result:sub(2)==p.slot and (localSeat or outcome==p.grant),"unapproved defense")
+        if outcome=="p" or outcome=="d" then
+            assert(localSeat or p.pressed,"unrequested defense")
+            if code~="a" then
+                guardContact(run,frame.world)
+                Battle.hint="Confirming defense with peer"
+                return
+            end
+            endReaction(false)
+        else
+            assert(outcome=="h" and hold and hold.hit.run==run,"missing damage receipt")
+        end
+        p.beat,p.grant,p.pressed=beat+1,nil,nil
+        return
+    end
+    if localSeat or not marks[beat] or hold or slow then return end
+    local remaining=marks[beat]-clockMs(player)
+    if remaining>275 then return end
+    if not p.grant then
+        assert(remaining>0,"missed contact gate")
+        if code~="p" and code~="d" and code~="h" then
+            guardContact(run,frame.world)
+            Battle.hint="Waiting for "..label(settings,run.seat).." to defend"
+            return
+        end
+        endReaction(false)
+        p.grant=code
+    end
+    if p.pressed or p.grant=="h" or remaining>120 then return end
+    assert(remaining>0,"defense replay missed contact")
+    p.pressed=true
+    local hero=row.object
+    if p.grant=="p" then
+        hero:TryStartParry({})
+        assert(truth(hero.IsParrying),"parry refused")
+    else
+        hero:TryStartDodge({})
+        assert(truth(hero.IsDodging),"dodge refused")
+    end
+end
+
 local function personal(frame,settings,controller,tick,instance,actor,skill,enemy)
     local c=frame.combat
     local index=enemy and oneHero(c) or nil
@@ -400,21 +526,138 @@ local function personal(frame,settings,controller,tick,instance,actor,skill,enem
         Battle.hint="Check combat controller assignments"
         return false
     end
-    Battle.hint=hero.."  /  "..label(settings,seat)..(enemy and " defends" or " attacks")
+    Battle.hint=(c.partySeat and "Party  /  " or "")..hero.."  /  "..label(settings,seat)..(enemy and " defends" or " attacks")
     c.cue=":"..kind..seat..":"..(#solo.hits==0 and "-" or table.concat(solo.hits,","))
     c.header=c.header..c.cue
     local localSeat=(seat<=settings.hosts)==settings.host
     timing(solo,actor,localSeat and 0 or settings.lead,tick,frame,settings)
+    if enemy then
+        local ok,err=pcall(playback,solo,frame,settings,localSeat,row,tick)
+        if not ok then
+            failed=true
+            endReaction(true)
+            print("[NativeCoop] defense playback stopped "..tostring(err).."\n")
+            return false
+        end
+    end
     if not enemy and settings.campaign then
         solo.localSeat=localSeat
         c.attack=solo
     end
 end
 
+-- PerformActionByAI_Internal clears the action at 5, then calls the
+-- enemy at 244. Only the base Luster routes both RandomBool branches
+-- directly to ExecuteSkillEvent (28093/28117). Keep its native draw,
+-- substituting one local event handle only during this synchronous call.
+-- Map_Find on SkillInstances compares the complete FRoutedEventHandle.
+local routing
+local aiHooks={}
+local guidName="GUID_2_DFA374874639D7D56F0B8E8613D03461"
+local debugName="DebugName_5_D63B100D4FC5622781141188F0888B8E"
+local function readHandle(actor,key)
+    local g=actor[key][guidName]
+    local label=actor[key][debugName]
+    if type(label)~="string" then label=label:ToString() end
+    assert(type(label)=="string" and #label<128,"unknown skill label")
+    local a={g.A,g.B,g.C,g.D,label}
+    for i=1,4 do assert(type(a[i])=="number" and a[i]%1==0,"missing skill GUID") end
+    assert(a[1]~=0 or a[2]~=0 or a[3]~=0 or a[4]~=0,"empty skill GUID")
+    return a
+end
+
+local function writeHandle(actor,key,value)
+    local original=readHandle(actor,key)
+    if original[5]~=value[5] then actor[key][debugName]=value[5] end
+    local g=actor[key][guidName]
+    g.A,g.B,g.C,g.D=value[1],value[2],value[3],value[4]
+    local ok=readHandle(actor,key)
+    for i=1,5 do assert(ok[i]==value[i],"could not write skill handle field "..i) end
+end
+
+local function undoRoute()
+    local r=routing
+    if not r then return end
+    if valid(r.actor) then writeHandle(r.actor,r.key,r.before) end
+    routing=nil
+end
+
+local function beforeAI(ctx,reason)
+    if not inside or failed or not stream or not stream.enabled or not stream.campaign then return end
+    local actor=ctx:get()
+    if not valid(actor) then return end
+    local id=byActor[actor:GetAddress()]
+    if not id or not id:match("^BP_EnemyBattle_Luster_C%.") then return end
+    local why=reason:get()
+    if type(why)~="string" then why=why:ToString() end
+    if why~="PerformActionByAIInternal" then return end
+    local mgr=actor.BattleManagerReference
+    assert(not routing and valid(mgr) and valid(mgr.CurrentCharacter) and
+        mgr.CurrentCharacter:GetAddress()==actor:GetAddress() and mgr.TurnCount>0,"wrong enemy turn")
+    local key=rolls.event(stream.map,encounter,mgr.TurnCount,"ai",id,id,0,"luster")
+    local melee=rolls.word(stream.seed,key,0)<2147483648
+    local a,b="Skill Handle_3HitCombo","Skill Handle_UnleashFury"
+    local wanted,other=melee and a or b,melee and b or a
+    local choice,before=readHandle(actor,wanted),readHandle(actor,other)
+    assert(table.concat(choice,".")~=table.concat(before,"."),"ambiguous enemy skills")
+    routing={actor=actor,key=other,before=before}
+    writeHandle(actor,other,choice)
+    print("[NativeCoop] approved Luster turn "..mgr.TurnCount.." "..(melee and "melee" or "fury").."\n")
+end
+
+local function bindAI()
+    local path="/Game/jRPGTemplate/Blueprints/Basics/BP_jRPG_Character_Battle_Base.BP_jRPG_Character_Battle_Base_C:"
+    local function bind(name,fn)
+        if aiHooks[name] then return end
+        local a,b=RegisterHook(path..name,function(...)
+            local ok,err=pcall(fn,...)
+            if not ok then
+                failed=true
+                pcall(undoRoute)
+                print("[NativeCoop] enemy routing stopped "..tostring(err).."\n")
+            end
+        end)
+        assert(type(a)=="number" or type(b)=="number","missing AI callback")
+        aiHooks[name]=true
+    end
+    bind("PerformActionByAI_Internal",function(ctx)
+        if routing and routing.actor:GetAddress()==ctx:get():GetAddress() then undoRoute() end
+    end)
+    bind("ClearActionEffectNumber",beforeAI)
+end
+
 function Battle.controls(frame,settings,controller,tick,instance)
+    if routing then
+        undoRoute()
+        failed=true
+        return false
+    end
+    if stream then
+        stream.campaign=settings and settings.campaign
+        if stream.campaign and not aiHooks.ClearActionEffectNumber then
+            for _,id in pairs(byActor) do
+                if id:match("^BP_EnemyBattle_Luster_C%.") then
+                    local ok,err=pcall(bindAI)
+                    if not ok then
+                        failed=true
+                        print("[NativeCoop] enemy hook unavailable "..tostring(err).."\n")
+                        return false
+                    end
+                    break
+                end
+            end
+        end
+    end
     local c=frame and frame.combat
     if not settings or not c then Battle.release() return end
-    if settings.slots and not assignRoster(settings,controller,frame.action:sub(1,7)=="choose:",instance) then
+    -- Unleash Fury uses a new camera for each hero, so no individual
+    -- frame declares multiple simultaneous targets. Grant Party control
+    -- throughout each of its three windows, keeping the real hit target.
+    if settings.campaign and (settings.seat or 0)>0 and
+        frame.action:match("^act:BP_EnemyBattle_Luster_C%.[%w_.]+:Seq%.SEQ_EnemyAttack5_CloseSide_Luster_[123]:0$") then
+        c.partySeat=settings.seat
+    end
+    if settings.slots and not assignRoster(settings,controller,frame.action:sub(1,7)=="choose:",instance,c.partySeat) then
         Battle.release()
         Battle.hint="Waiting for co-op assignments"
         return false
@@ -890,6 +1133,7 @@ function Battle.results(mgr,reportingVictory)
 end
 
 function Battle.leave()
+    undoRoute()
     Battle.release()
     if inside then
         if stream then

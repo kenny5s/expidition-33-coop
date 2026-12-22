@@ -290,6 +290,12 @@ local function update()
         return Helpers.GetGameplayStatics():GetPlayerController(controller:GetWorld(),1)
     end,tick,Helpers.GetGameInstance)
     if entryHint then Battle.hint=entryHint end
+    if Battle.failed() then
+        Battle.release()
+        lastApplied=tick
+        publish(mapKey().." M conflict")
+        return
+    end
     if defense==false then
         lastApplied=tick
         publish("idle waiting for valid combat observations")

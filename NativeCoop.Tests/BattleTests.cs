@@ -16,7 +16,7 @@ internal static class BattleTests
         vm.DoString(File.ReadAllText(Path.Combine(dir, "BridgeFixture.lua")));
         vm.DoString("""
             hooks={}
-            function RegisterHook(path,cb) hooks[path:match(":(%w+)$")]=cb return 1,2 end
+            function RegisterHook(path,cb) hooks[path:match(":([%w_]+)$")]=cb return 1,2 end
             function event(name,who) hooks[name]({get=function() return who end}) end
             function notify(target,reason,critical)
                 local obj=object(794,"damage")
@@ -61,7 +61,7 @@ internal static class BattleTests
                 obj.CriticalRoll=role=="host" and 1 or 99
                 obj.ValueState_CriticalHitRoll=2
                 obj.IsCriticalHit=false
-                boss.CurrentActionEffectNumber=boss.CurrentActionEffectNumber+1
+                if not cameraHit then boss.CurrentActionEffectNumber=boss.CurrentActionEffectNumber+1 end
                 threshold(obj,goal or 65)
                 obj.ValueState_CriticalHitRoll=3
                 obj.IsCriticalHit=obj.CriticalRoll<=(goal or 65)
@@ -287,6 +287,25 @@ internal static class BattleTests
             """);
         check(campaign.DoString("return config.Character2Assignment==2").Boolean,
             "campaign P1 chooses for a guest hero and the named guest receives the attack prompt");
+        var party=Named(true,false);
+        check(party.DoString("""
+            local settings={campaign=true,slots="132",total=3,hosts=1,host=true,seat=2,lead=0}
+            local gi=require("UEHelpers").GetGameInstance
+            local function pass(i)
+                local c={header="",ids={"Zed","Hero","Boss"},kinds={"p","p","e"},life={"a","a","a"},
+                    source={object=boss,index=0,stats=bs},targets="2",heroes="2",single="2"}
+                local f={round=13,combat=c,skill=object(501+i,"Level"),
+                    action="act:BP_EnemyBattle_Luster_C.0.GO_Luster:Seq.SEQ_EnemyAttack5_CloseSide_Luster_"..i..":0",
+                    actors={Hero={object=hero,index=1,stats=hs}}}
+                battle.controls(f,settings,getPad,40+i,gi)
+                return c.cue
+            end
+            for i=1,3 do assert(pass(i)==":s2:-" and assigned(1)) end
+            settings.seat=0
+            assert(pass(1)==":s3:-" and config.Character2Assignment==2)
+            battle.release()
+            return originalPads()
+            """).Boolean,"Party controls all three Luster cameras and individual mode restores the targeted hero's seat");
         campaign.DoString("""
             local m=pc.AC_jRPG_BattleManager
             function m:IsBattleEnding() return true end
@@ -722,6 +741,158 @@ internal static class BattleTests
             vm.DoString("enemyHit(kind) tick() tick()");
             return Read(vm);
         }
+        static (Script owner,Script viewer) Luster(bool host,bool admit=true)
+        {
+            Script Begin(bool local)
+            {
+                var vm=Named(local,false);
+                vm.Globals["seats"]=host ? "111" : "222";
+                vm.DoString("""
+                    campaign.poll=function() end
+                    function ticket(s)
+                        named(seats)
+                        lobby=lobby:gsub(" paired ",role=="host" and " campaignhost " or " campaignjoin ")
+                        lobby=lobby:gsub(" R"..seats," S12345678 "..s.."R"..seats)
+                    end
+                    clock=0 presses=0 cameraHit=true
+                    function boss:GetClass() return object(14,"BP_EnemyBattle_Luster_C") end
+                    aim(ally)
+                    ticket("W0.0.0 ") tick() tick()
+                    if role=="join" then tick() tick() end
+                    function boss.CurrentComboSequence.LevelSequenceActor:GetSequence()
+                        return object(500,"SEQ_LusterMeleeCombo_Simple")
+                    end
+                    function seq:GetCurrentTime()
+                        return {Time={FrameNumber={Value=clock},SubFrame=0},Rate={Numerator=1000,Denominator=1}}
+                    end
+                    function ally:TryStartParry() presses=presses+1 self.IsParrying=true end
+                    function ally:TryStartDodge() presses=presses+1 self.IsDodging=true end
+                    function exerciseAI()
+                        local mgr=boss.BattleManagerReference
+                        local previous=mgr.CurrentCharacter
+                        mgr.CurrentCharacter=boss
+                        local id="GUID_2_DFA374874639D7D56F0B8E8613D03461"
+                        local label="DebugName_5_D63B100D4FC5622781141188F0888B8E"
+                        local a,b="Skill Handle_3HitCombo","Skill Handle_UnleashFury"
+                        local left=role=="host" and 1 or 3
+                        boss[a]={[id]={A=left,B=1,C=2,D=4},[label]="3 hit combo"}
+                        boss[b]={[id]={A=left+1,B=6,C=7,D=8},[label]="Unleash fury"}
+                        local ctx={get=function() return boss end}
+                        local function clear(why)
+                            hooks.ClearActionEffectNumber(ctx,{get=function() return why end})
+                        end
+                        clear("ExecuteSkillEvent")
+                        assert(boss[a][id].D==4 and boss[b][id].D==8)
+                        clear("PerformActionByAIInternal")
+                        clear("ExecuteSkillEvent")
+                        assert(boss[a][id].A==boss[b][id].A and boss[a][id].D==boss[b][id].D)
+                        assert(boss[a][label]==boss[b][label])
+                        local chosen=boss[a][id].D
+                        hooks.PerformActionByAI_Internal(ctx)
+                        assert(boss[a][id].A==left and boss[b][id].A==left+1)
+                        assert(boss[a][id].D==4 and boss[b][id].D==8)
+                        assert(boss[a][label]=="3 hit combo" and boss[b][label]=="Unleash fury")
+                        mgr.CurrentCharacter=previous
+                        return chosen
+                    end
+                    tick()
+                    """);
+                return vm;
+            }
+            var h=Begin(true);
+            var g=Begin(false);
+            if (!admit) return host ? (h,g) : (g,h);
+            var a=Read(h);
+            var b=Read(g);
+            a=Signal(h,a.WindupSignal(b)!);
+            b=Signal(g,b.WindupSignal(a)!);
+            Signal(h,a.WindupSignal(b)!);
+            Signal(g,b.WindupSignal(a)!);
+            var view=host ? g : h;
+            view.DoString("timer() clock=1800 tick() assert(paused)");
+            return (host?h:g,view);
+        }
+        foreach (var host in new[]{false,true})
+        {
+            var (owner,viewer)=Luster(host);
+            var waitingViewer=Read(viewer);
+            var local=Read(owner);
+            check(owner.DoString("return exerciseAI()").Number==viewer.DoString("return exerciseAI()").Number,
+                "both local random branches use the same host-seeded move while each game restores its own handles");
+            check(DefensePlayback.Eligible(waitingViewer) && waitingViewer.Matches(local) &&
+                DefensePlayback.Signal(waitingViewer,local,PadLayout.Pair)==null,
+                "a pending defense has no inferred result");
+            owner.DoString("clock=2035 receive(as,false,false,true) tick() assert(paused)");
+            var parry=Read(owner);
+            var order=DefensePlayback.Signal(waitingViewer,parry,PadLayout.Pair)!;
+            check(order?.EndsWith(".1.p W0.0.0 ")==true &&
+                DefensePlayback.Signal(parry,waitingViewer,PadLayout.Pair)==null &&
+                DefensePlayback.Signal(waitingViewer,State.Parse(parry.Text.Replace("SEQ_LusterMeleeCombo_Simple","Other")),PadLayout.Pair)==null,
+                "only the owner can report a matching Luster contact");
+            Signal(viewer,order!.Replace(".1.p ", ".2.p "));
+            check(viewer.DoString("return paused and presses==0").Boolean,
+                "a later beat cannot release a held viewer");
+            Signal(viewer,order);
+            viewer.DoString("clock=1950 tick() tick() assert(presses==1 and ally.IsParrying) receive(as,false,false,true) tick()");
+            var matched=Read(viewer);
+            check(matched.Matches(parry) && viewer.DoString("return paused").Boolean,
+                "the observer waits for native parry confirmation after one press");
+            Signal(viewer,DefensePlayback.Signal(matched,parry,PadLayout.Pair)!);
+            Signal(owner,DefensePlayback.Signal(parry,matched,PadLayout.Pair)!);
+            check(owner.DoString("return not paused and presses==0").Boolean &&
+                viewer.DoString("return not paused and presses==1").Boolean,
+                "both defended copies resume only after the matched response");
+            viewer.DoString("clock=3450 tick() assert(paused)");
+            Signal(viewer,order);
+            check(viewer.DoString("return paused and presses==1").Boolean,
+                "a prior parry cannot be reused on the next strike");
+            owner.DoString("clock=3680 receive(as,false,true,false) tick()");
+            var dodge=Read(owner);
+            Signal(viewer,DefensePlayback.Signal(Read(viewer),dodge,PadLayout.Pair)!);
+            viewer.DoString("clock=3580 tick() tick() assert(presses==2 and ally.IsDodging) receive(as,false,true,false) tick()");
+            var dodged=Read(viewer);
+            Signal(viewer,DefensePlayback.Signal(dodged,dodge,PadLayout.Pair)!);
+            Signal(owner,DefensePlayback.Signal(dodge,dodged,PadLayout.Pair)!);
+            check(dodged.Matches(dodge) && viewer.DoString("return not paused and presses==2").Boolean,
+                "native dodge follows the agreed parry on the second Luster contact");
+            var (src,mirror)=Luster(host);
+            var impact=Contact(src,"hit");
+            var proceed=DefensePlayback.Signal(Read(mirror),impact,PadLayout.Pair);
+            check(proceed?.Contains(".1.h W")==true && impact.Battle?.Hit?.Phase=='p',
+                "an observed miss allows contact only with a fresh native damage proposal");
+            Signal(mirror,proceed!);
+            var mirrored=Contact(mirror,"hit");
+            var (left,right)=host ? (src,mirror) : (mirror,src);
+            var (l,r)=host ? (impact,mirrored) : (mirrored,impact);
+            r=Signal(right,HitReceipt.Signal(r,l)!);
+            l=Signal(left,HitReceipt.Signal(l,r)!);
+            r=Signal(right,HitReceipt.Signal(r,l)!);
+            check(l.Matches(r) && mirror.DoString("return presses==0 and not paused").Boolean,
+                "the observer still owes both releases after a recorded miss");
+        }
+        var (absent,expired)=Luster(true);
+        expired.DoString("hitWatchdog() tick()");
+        check(Read(expired).Conflict && expired.DoString("return not paused and presses==0").Boolean &&
+            !Read(absent).Conflict,"missing evidence stops playback without manufacturing a hit");
+        var (lateOwner,lateViewer)=Luster(false,false);
+        lateOwner.DoString("watchdog() tick() tick()");
+        lateViewer.DoString("paused=false tick() tick()");
+        check(Read(lateOwner).Conflict && Read(lateViewer).Conflict &&
+            lateOwner.DoString("return not paused and seq.rate==1 and presses==0").Boolean &&
+            lateViewer.DoString("return not paused and seq.rate==1 and presses==0").Boolean,
+            "neither a timed-out campaign opening nor a lost pause can fall back to pad mirroring");
+        var (orphan,abandoned)=Luster(false);
+        orphan.DoString("clock=2035 receive(as,false,false,true) tick()");
+        Signal(abandoned,DefensePlayback.Signal(Read(abandoned),Read(orphan),PadLayout.Pair)!);
+        abandoned.DoString("clock=1950 tick() assert(presses==1) seq.IsPlaying=function() return false end tick() tick()");
+        check(Read(abandoned).Conflict && abandoned.DoString("return presses==1 and not paused").Boolean,
+            "a camera change before the approved native response stops the campaign");
+        var (tooLate,lateHit)=Luster(true);
+        var missed=Contact(tooLate,"hit");
+        lateHit.DoString("clock=2040");
+        var refused=Signal(lateHit,DefensePlayback.Signal(Read(lateHit),missed,PadLayout.Pair)!);
+        check(refused.Conflict && lateHit.DoString("return not paused and presses==0").Boolean,
+            "a late damage proposal cannot release a viewer that already crossed contact");
         var (h,g)=Pair();
         var a=Contact(h,"hit");
         var b=Contact(g,"hit");

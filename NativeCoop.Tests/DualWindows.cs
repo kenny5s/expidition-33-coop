@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 
 // Loaded by the test launcher with Add-Type. Work in physical pixels even
 // when PowerShell and the two UE windows use different DPI contexts.
@@ -66,6 +67,33 @@ public static class DualWindows
     static extern bool ClipCursor(IntPtr rect);
     [DllImport("user32.dll")]
     static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string type, IntPtr title);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeoutW(IntPtr window,uint message,IntPtr capacity,
+        [Out] StringBuilder text,uint flags,uint timeout,out IntPtr result);
+
+    // A shipping build can exit without a log. Only classify static labels
+    // of the failed test process's own error dialog. Keep paths, dumps and
+    // account information out of diagnostic output.
+    public static string CrashCategory(IntPtr dialog,int pid)
+    {
+        Check(dialog,pid);
+        var child=IntPtr.Zero;
+        for (int i=0;i<8;i++)
+        {
+            child=FindWindowExW(dialog,child,"Static",IntPtr.Zero);
+            if (child==IntPtr.Zero) break;
+            Check(child,pid);
+            var label=new StringBuilder(4096);
+            if (SendMessageTimeoutW(child,0x000D,(IntPtr)label.Capacity,label,2,100,out _)==IntPtr.Zero) continue;
+            var text=label.ToString();
+            foreach (var category in new[]{"Out of video memory","Out of memory","DXGI_ERROR_DEVICE_REMOVED",
+                "GPU Crashed","D3D12","EXCEPTION_ACCESS_VIOLATION","Assertion failed","LowLevelFatalError"})
+                if (text.Contains(category,StringComparison.OrdinalIgnoreCase)) return category;
+        }
+        return "No recognized error label";
+    }
 
     static IntPtr PhysicalPixels()
     {

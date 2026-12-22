@@ -13,6 +13,7 @@ param(
     [switch]$AttackTest,
     [switch]$DefenseTest,
     [switch]$FullCombo,
+    [ValidateSet('None','Parry','Dodge')][string]$Response='None',
     [switch]$RecoveryTest,
     [switch]$FollowUpSkill,
     [ref]$SessionLog,
@@ -30,6 +31,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if ($FullCombo -and !$DefenseTest) {throw 'FullCombo requires a defense test.'}
+if ($Response -ne 'None' -and ($FullCombo -or !$DefenseTest)) {throw 'Use a timed response only on a dedicated defense test.'}
 $View=(Resolve-Path -LiteralPath $View).ProviderPath.TrimEnd('\')
 $meta=Get-Content -LiteralPath "$View\NativeCoop.view.json" -Raw | ConvertFrom-Json
 $privateTree=$meta.kind -ceq 'NativeCoop-Dual-1'
@@ -165,7 +167,8 @@ if ($FirstTrial -or $InventoryTest) {
     }
     if ($DefenseTest) {
         $code=[IO.File]::ReadAllText("$PSScriptRoot\DefenseTrial.lua")+"`n"+$code
-        $attach+=' defenseTrial(Config,Entry,Battle)'
+        $move=if ($Response -eq 'Parry') {'"p"'} elseif ($Response -eq 'Dodge') {'"d"'} else {'nil'}
+        $attach+=' defenseTrial(Config,Entry,Battle,'+$move+')'
     }
     $code=$code.Replace($point,'if not Entry then Entry=require("encounter") '+$attach+' end')
     if ($InventoryTest -or $AttackTest -or $DefenseTest) {
@@ -436,8 +439,11 @@ try {
             if ($pairProcesses.Count -ne 2 -or $crashed) {
                 foreach ($p in $profiles) {
                     if ($p.Pid -notin $pairProcesses.Id) {Write-Warning "$($p.Role) exited during the private test."}
-                    if (($pairProcesses | Where-Object Id -eq $p.Pid).MainWindowTitle -match 'Fatal Error!|UE-Sandfall Game has crashed') {
-                        Write-Warning "$($p.Role) reported a crash during the private test."
+                    $proc=$pairProcesses | Where-Object Id -eq $p.Pid
+                    if ($proc.MainWindowTitle -match 'Fatal Error!|UE-Sandfall Game has crashed') {
+                        try { $category=[DualWindows]::CrashCategory($proc.MainWindowHandle,$p.Pid) }
+                        catch { $category='Error window already closed' }
+                        Write-Warning "$($p.Role) reported a crash during the private test. $category."
                     }
                 }
                 if ($child.HasExited) {Write-Warning "Second launch exit code $($child.ExitCode)."}
@@ -496,7 +502,7 @@ try {
             }
             if ($DefenseTest) {
                 $log=Get-Content -LiteralPath "$session.log" -Tail 400
-                if ($log -match '\b(conflict|scriptError)\b') {throw 'Defense trial conflict.'}
+                if ($log -match '\b(conflict|scriptError)\b|campaign(host|join) missed') {throw 'Defense trial conflict or missed opening.'}
                 foreach ($p in $profiles) {
                     $path="$($p.Mail)\defense.txt"
                     if ((Test-Path -LiteralPath $path) -and (Get-Content -LiteralPath $path) -match '^FAIL') {
@@ -505,6 +511,13 @@ try {
                 }
                 $seat=if ($GuestOwner) {2} else {1}
                 $hit=' \d+ BP_EnemyBattle_\S+ \S+ \d+ s'+$seat+' a h\d+'
+                if ($Response -ne 'None') {
+                    $kind=if ($Response -eq 'Parry') {'p'} else {'d'}
+                    $hit=' \d+ BP_EnemyBattle_Luster_C\.\S+ Seq\.\S+ 0 s'+$seat+' a '+$kind+'\d+ \w+ hits 0 '
+                    if ($log -match ' receipt 1 p ' -and !($log -match " Host$hit" -and $log -match " Guest$hit")) {
+                        throw "The requested $Response was not observed in both games before damage."
+                    }
+                }
                 $count=1
                 if ($FullCombo) {
                     $first=$log -match ' Host \d+ BP_EnemyBattle_\S+ Seq\.\S+ 0 s\d a - \w+ hits 0 ' | Select-Object -First 1
@@ -517,6 +530,7 @@ try {
                     $log -match "Verified hit $count in Level_Side_CleasTower@1 encounter 1," -and
                     $lastPhase -match 'campaignhost live / campaignjoin live') {
                     $matched=$true
+                    if ($Response -ne 'None') {"PASS Both games observed the P$seat $Response before the next contact."}
                     "PASS Reciprocal enemy impacts through hit $count for P$seat."
                     break
                 }
