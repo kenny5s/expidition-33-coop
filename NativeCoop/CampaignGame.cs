@@ -9,7 +9,6 @@ namespace NativeCoop;
 internal sealed class CampaignGame : ICampaignGame
 {
     readonly string folder, id, saved, profile, role, account, root;
-    readonly bool verifyProfile;
     string? detectedProfile;
     readonly int hostSlot;
     int epoch;
@@ -103,7 +102,7 @@ internal sealed class CampaignGame : ICampaignGame
             if (mode!=priorMode) backup=CampaignArchive.Preserve(root,priorMode,account,snapshot);
         }
         ct.ThrowIfCancellationRequested();
-        var game = new CampaignGame(root, folder, id, account, role, slot, verifyProfile || solo)
+        var game = new CampaignGame(root, folder, id, account, role, slot)
             {Solo=solo,Backup=backup};
         if (Directory.Exists(game.UserDir)) throw new InvalidDataException("Campaign directory already exists.");
         Directory.CreateDirectory(game.profile);
@@ -119,12 +118,11 @@ internal sealed class CampaignGame : ICampaignGame
         return game;
     }
 
-    CampaignGame(string root, string folder, string id, string account, string role, int slot, bool verifyProfile)
+    CampaignGame(string root, string folder, string id, string account, string role, int slot)
     {
         this.root = root;
         this.folder = folder;
         this.account = account;
-        this.verifyProfile = verifyProfile;
         this.id = id;
         this.role = role;
         hostSlot = slot;
@@ -151,29 +149,27 @@ internal sealed class CampaignGame : ICampaignGame
         catch (IOException) { return ""; }
     }
 
-    public bool Isolated
+    public bool Isolated => ReadStatus() == "isolated 0" && ConfirmProfile();
+
+    // Steam can switch accounts between launcher setup and the title screen.
+    // Even a nonzero ActiveUser is only a hint. Check the directory Unreal
+    // actually initialized, and pin it for the lifetime of this session.
+    bool ConfirmProfile()
     {
-        get
+        try
         {
-            if (ReadStatus() != "isolated 0") return false;
-            if (!verifyProfile) return true;
-            try
-            {
-                var profiles = CampaignFiles.Ordinary(Path.Combine(saved,"SaveGames"));
-                var found = Directory.EnumerateDirectories(profiles)
-                    .Where(p => Account(Path.GetFileName(p))).Take(2).ToArray();
-                if (found.Length != 1 || Host && Path.GetFileName(found[0]) != account) return false;
-                var actual = CampaignFiles.Ordinary(found[0]);
-                // The import only creates a slot and index. This marker is
-                // produced by the game on the way to the title screen.
-                var marker = CampaignFiles.Ordinary(Path.Combine(actual,"EnhancedInputUserSettings.sav"));
-                if (new FileInfo(marker).Length == 0) return false;
-                var prior = Interlocked.CompareExchange(ref detectedProfile,actual,null);
-                return prior == null || prior == actual;
-            }
-            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
-            { return false; }
+            var profiles = CampaignFiles.Ordinary(Path.Combine(saved,"SaveGames"));
+            var found = Directory.EnumerateDirectories(profiles)
+                .Where(p => Account(Path.GetFileName(p))).Take(2).ToArray();
+            if (found.Length != 1 || account.Length!=0 && Path.GetFileName(found[0]) != account) return false;
+            var actual = CampaignFiles.Ordinary(found[0]);
+            var marker = CampaignFiles.Ordinary(Path.Combine(actual,"EnhancedInputUserSettings.sav"));
+            if (new FileInfo(marker).Length == 0) return false;
+            var prior = Interlocked.CompareExchange(ref detectedProfile,actual,null);
+            return prior == null || prior == actual;
         }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        { return false; }
     }
 
     // Called only after both the authenticated handshake and the roster
@@ -203,7 +199,8 @@ internal sealed class CampaignGame : ICampaignGame
 
     public Task<Checkpoint> Capture(CancellationToken ct)
     {
-        if (!Host) throw new InvalidOperationException();
+        if (!Host || Solo || !started || !ConfirmProfile())
+            throw new InvalidDataException("Host campaign not confirmed for sharing.");
         Interlocked.Exchange(ref request, 0);
         return CampaignFiles.Stable(profile, hostSlot, ct);
     }
@@ -232,13 +229,15 @@ internal sealed class CampaignGame : ICampaignGame
             if (status != $"ready {n}") return false;
             // The game thread confirmed the profile and an idle save manager.
             // Never issue the engine call until both private files are verified.
-            var destination = verifyProfile ? detectedProfile ?? throw new InvalidDataException("No verified private profile.") : profile;
-            CampaignFiles.Install(destination, pending);
+            if (!ConfirmProfile() || detectedProfile == null)
+                throw new InvalidDataException("Guest profile changed during download.");
+            CampaignFiles.Install(detectedProfile, pending);
             Order("load", n, pending.Slot);
             pending = null;
             return false;
         }
         if (status != $"loaded {n}") return false;
+        if (!ConfirmProfile()) throw new InvalidDataException("Profile changed during campaign load.");
         if (Host && n == 1)
             CampaignFiles.Publish(root, "last-" + account + ".txt", Encoding.ASCII.GetBytes($"{id} {hostSlot}"));
         return true;

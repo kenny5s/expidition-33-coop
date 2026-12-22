@@ -175,6 +175,9 @@ internal static class CampaignTests
         string local = Path.Combine(copy.UserDir, "Saved", "SaveGames", account);
         check(!copy.Isolated && !copy.Requested && !copy.Started, "import alone does not start a transfer");
         File.WriteAllText(Path.Combine(host,"campaign-status.txt"), hostId+" isolated 0\n");
+        Reject(copy.Connected,"the Steam account alone cannot confirm the profile used by the game");
+        File.WriteAllText(Path.Combine(local,"EnhancedInputUserSettings.sav"),"from game");
+        Reject(()=>copy.Capture(default),"an isolated host cannot capture a checkpoint before connecting");
         copy.Connected();
         Reject(copy.Connected,"a repeated handshake cannot cause a second initial transfer");
         check(copy.Requested && copy.Isolated && (await copy.Capture(default)).Encode().SequenceEqual(checkpoint.Encode()),
@@ -184,7 +187,7 @@ internal static class CampaignTests
         check(copy.Loaded(1), "host stores a continuation after confirmation");
         CampaignFiles.Install(local, Sample(17));
         var resumed = await CampaignGame.Prepare(root, host, Guid.NewGuid().ToString("N"), account, "host", null, default);
-        check((await resumed.Capture(default)).Encode().SequenceEqual(Sample(17).Encode()) &&
+        check(CampaignFiles.Read(Path.Combine(resumed.UserDir,"Saved","SaveGames",account),0).Encode().SequenceEqual(Sample(17).Encode()) &&
             CampaignFiles.Read(source,0).Encode().SequenceEqual(checkpoint.Encode()), "continue uses private host progress and preserves import");
         check(resumed.Backup==null && copy.Backup!=null &&
             CampaignArchive.Verify(copy.Backup,"solo",account,0).Encode().SequenceEqual(checkpoint.Encode()),
@@ -214,7 +217,7 @@ internal static class CampaignTests
         var back=await CampaignGame.Prepare(root,host,Guid.NewGuid().ToString("N"),account,"host",null,default);
         check(again.Backup==null && back.Backup!=null &&
             CampaignArchive.Verify(back.Backup,"solo",account,0).Encode().SequenceEqual(Sample(18).Encode()) &&
-            (await back.Capture(default)).Encode().SequenceEqual(Sample(18).Encode()) &&
+            CampaignFiles.Read(Path.Combine(back.UserDir,"Saved","SaveGames",account),0).Encode().SequenceEqual(Sample(18).Encode()) &&
             CampaignFiles.Read(source,0).Encode().SequenceEqual(checkpoint.Encode()) &&
             CampaignArchive.Verify(soloArchive,"multi",account,0).Encode().SequenceEqual(Sample(17).Encode()),
             "return to multiplayer archives private solo progress without overwriting Steam or earlier backups");
@@ -240,14 +243,30 @@ internal static class CampaignTests
         var reply = Path.Combine(guestBridge, "campaign-status.txt");
         Reject(() => fresh.Begin(1,checkpoint), "no private marker means no guest writes");
         File.WriteAllText(reply,guestId+" isolated 0\n");
+        Reject(fresh.Connected,"guest Steam ID without a game-created settings file fails closed");
+        File.WriteAllText(Path.Combine(guestProfile,"EnhancedInputUserSettings.sav"),"from game");
+        fresh.Connected();
         fresh.Begin(1,checkpoint);
-        check(!fresh.Loaded(1) && !Directory.EnumerateFiles(guestProfile).Any(),
+        check(!fresh.Loaded(1) && Directory.EnumerateFiles(guestProfile).Count()==1,
             "guest waits for game-side idle confirmation before staging files");
         File.WriteAllText(reply,guestId+" ready 1\n");
         await Task.Delay(75);
         check(!fresh.Loaded(1) && CampaignFiles.Read(guestProfile,0).Encode().SequenceEqual(checkpoint.Encode()) &&
             File.ReadAllText(Path.Combine(guestBridge, "campaign.txt")).EndsWith(" join load 1 0\n"),
             "verified guest files precede the load request");
+        File.WriteAllText(reply,guestId+" loaded 1\n");
+        await Task.Delay(75);
+        check(fresh.Loaded(1),"a confirmed game profile can finish the initial load");
+        fresh.Begin(2,Sample(99));
+        var unexpected=Path.Combine(fresh.UserDir,"Saved","SaveGames","76561000000000002");
+        Directory.CreateDirectory(unexpected);
+        File.WriteAllText(Path.Combine(unexpected,"EnhancedInputUserSettings.sav"),"wrong account");
+        File.WriteAllText(reply,guestId+" ready 2\n");
+        Reject(()=>fresh.Loaded(2),"guest account switch after download blocks the install");
+        check(CampaignFiles.Read(guestProfile,0).Encode().SequenceEqual(checkpoint.Encode()) &&
+            Directory.EnumerateFiles(unexpected).Count()==1 &&
+            File.ReadAllText(Path.Combine(guestBridge,"campaign.txt")).EndsWith(" join prepare 2 0\n"),
+            "an ambiguous guest profile leaves both folders untouched and issues no load");
         var data = checkpoint.Encode();
         check(Checkpoint.Decode(data).Encode().SequenceEqual(data), "checkpoint round trip");
         void Reject(Action op, string name)
@@ -428,6 +447,8 @@ internal static class CampaignTests
         var host = await CampaignGame.Prepare(Path.Combine(a, "Campaigns"), a, hid, account, "host",
             Path.Combine(source, "EXPEDITION_0.sav"), token);
         var guest = await CampaignGame.Prepare(Path.Combine(b, "Campaigns"), b, gid, account, "join", null, token);
+        foreach (var game in new[]{host,guest})
+            File.WriteAllText(Path.Combine(game.UserDir,"Saved","SaveGames",account,"EnhancedInputUserSettings.sav"),"from game");
         var hostEngine = new SimulatedEngine(a, hid, "host");
         var guestEngine = new SimulatedEngine(b, gid, "join");
         var pad = new PadState(1,0,0,0,0,0,0);

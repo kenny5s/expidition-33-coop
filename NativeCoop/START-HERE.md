@@ -45,7 +45,7 @@ On first import and each switch between private solo and hosting, the launcher b
 
 This mode is experimental. Only play with someone you trust. Both PCs need [the prerequisites](#before-you-start). Finish Steam updates, close the game, unmount older views and extract the same build into a fresh folder outside Steam and cloud-synced folders. Keep all the files together. Start Steam and Tailscale.
 
-If Steam does not report the active account, the launcher waits for the game to write its input settings in exactly one Steam profile in the new private folder. On the host, that profile must match the selected save. A missing or ambiguous profile blocks the connection and save sharing. If **Continue** cannot identify a single campaign, choose **2** and select the intended slot explicitly.
+The launcher waits for the game to write its input settings in exactly one Steam profile in the new private folder. The profile must match the active Steam account when known and the selected save on the host. A missing, changed or ambiguous profile blocks sharing. If you switch accounts, close the game and relaunch **Campaign.cmd**. If **Continue** cannot identify a single campaign, choose **2** and select the intended slot explicitly.
 
 1. On both PCs double-click **Campaign.cmd**. Choose your role before the game starts so Steam can open a private profile. Approve the overlay prompt. If Steam displays launch arguments, check that `-UserDir` points to the new folder under `Campaigns` beside the launcher. Keep the launcher running.
    - **Host, first session** — Choose **2** and select the active Steam account's main `EXPEDITION_N.sav` file. This creates a private copy of the selected slot and its `SavesContainer.sav` index. Start with a disposable checkpoint.

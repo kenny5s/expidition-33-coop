@@ -12,6 +12,8 @@ Start every private campaign with the host's current checkpoint. Disclose automa
 
 ## Verification
 
+The follow-up profile checks require Unreal's own input settings marker even when Steam reports the active account. The host cannot capture a slot before connection. The guest checks the active private folder again after download and both peers check it before acknowledging the world. Negative controls cover a missing marker and a second account appearing between download and installation. The latter leaves the first installed pair unchanged, writes no save to the new folder and issues no second load.
+
 Repeat on `d6ffaca` with Steam 23765773 and 40/80 ms simulated delay, ±15 ms jitter, seed 42. A fresh guest received byte-identical copies of both files. The host waited for the guest before both reported `Level_Side_CleasTower@1`. Both reached the second combat turn. Lean accepted the five transition records. The test restored the bridge and detached the temporary content junction.
 
 [CampaignRoom](../../NativeCoop/CampaignRoom.cs) now supplies the pair lobby and a test with up to five guest connections. [The Lean room proof](../../Formal/Coop/CampaignRoom.lean) extends the per-link theorem to a fixed roster. The host withholds every completion header until all guests have confirmed the current load. [RoomTests](../../NativeCoop.Tests/RoomTests.cs) checks the slow-guest condition on every individual connection, including during reload. This is a group transfer test. See [T012](../012-multiple-clients/README.md) for remaining multi-PC gameplay work.
