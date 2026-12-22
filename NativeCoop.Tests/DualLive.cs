@@ -141,7 +141,11 @@ internal static class DualLive
             await Pause();
         }
         // Each game must independently identify the newly created profile.
-        await Choose(h,"multi","host","pair","players","slots","slot2","back","back");
+        bool guestOwner=File.ReadAllText(file("play"))=="guest-owner";
+        await Choose(h,"multi","host","pair","players","slots");
+        if (guestOwner) await Choose(h,"slot1","slot3");
+        else await Choose(h,"slot2");
+        await Choose(h,"back","back");
         while (!hc.Isolated || !gc.Isolated)
         {
             var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();

@@ -10,6 +10,10 @@ param(
     [switch]$FirstTrial,
     [switch]$StopAtChoice,
     [switch]$InventoryTest,
+    [switch]$AttackTest,
+    [switch]$RecoveryTest,
+    [ValidateSet('m','p','s','f')][string]$Press='m',
+    [switch]$GuestOwner,
     [switch]$SoloLoad,
     [string]$PrivateCampaign,
     [ValidatePattern('\A[0-9]{1,4}(/[0-9]{1,4})?\z')][string]$Latency='0',
@@ -81,6 +85,9 @@ if ($Action -eq 'Restore') {Restore-TestScripts; return}
 if ($PrivateCampaign -and $MenuTestSeconds) {throw 'Choose a menu test or a private campaign.'}
 if ($FirstTrial -and (!$PrivateCampaign -or $Action -ne 'Run')) {throw 'FirstTrial requires a private campaign run.'}
 if ($StopAtChoice -and !$FirstTrial) {throw 'StopAtChoice needs FirstTrial.'}
+if ($AttackTest -and (!$privateTree -or !$FirstTrial -or $StopAtChoice)) {throw 'Attack test requires a private first trial.'}
+if ($RecoveryTest -and !$AttackTest) {throw 'Recovery requires a private attack test.'}
+if (!$RecoveryTest -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Press and GuestOwner require a private Recovery test.'}
 if ($InventoryTest -and (!$privateTree -or !$PrivateCampaign -or $FirstTrial -or $SoloLoad -or $Action -ne 'Run')) {
     throw 'Inventory test requires a separate private campaign run.'
 }
@@ -141,8 +148,13 @@ if ($FirstTrial -or $InventoryTest) {
     $code=$trial+"`n"+$code
     $point='Entry=Entry or require("encounter")'
     if (!$code.Contains($point)) {throw 'Review changed encounter entry point'}
-    $code=$code.Replace($point,'if not Entry then Entry=require("encounter") firstTrial(Config,Entry) end')
-    if ($InventoryTest) {
+    $attach='firstTrial(Config,Entry)'
+    if ($AttackTest) {
+        $code=[IO.File]::ReadAllText("$PSScriptRoot\AttackTrial.lua")+"`n"+$code
+        $attach+=' attackTrial(Config,Entry,'+$RecoveryTest.ToString().ToLowerInvariant()+',"'+$Press.ToLowerInvariant()+'",'+$GuestOwner.ToString().ToLowerInvariant()+')'
+    }
+    $code=$code.Replace($point,'if not Entry then Entry=require("encounter") '+$attach+' end')
+    if ($InventoryTest -or $AttackTest) {
         $anchor='local Campaign = require("campaign")'
         if (!$code.Contains($anchor)) {throw 'Review changed campaign entry point'}
         $code=$code.Replace($anchor,$anchor+"`n"+@'
@@ -328,7 +340,7 @@ try {
     }
     Publish-TestMenu
     $flags='-nosplash -nosound'
-    if ($InventoryTest) { $flags+=' -ini:Engine:[ConsoleVariables]:t.MaxFPS=30 -ini:Engine:[ConsoleVariables]:r.ScreenPercentage=65' }
+    if ($InventoryTest -or $AttackTest) { $flags+=' -ini:Engine:[ConsoleVariables]:t.MaxFPS=30 -ini:Engine:[ConsoleVariables]:r.ScreenPercentage=65' }
     if ($Multiprocess) { $flags += ' -multiprocess' }
     $args1='-UserDir="'+$profiles[0].Dir+'" '+[DualWindows]::Options($left,$leftPad)+' '+$flags
     if ($privateTree) {
@@ -356,7 +368,8 @@ try {
     if ($profiles[0].Pid -eq $profiles[1].Pid) {throw 'Reused process'}
     Set-TestLayout
     $both=[datetime]::UtcNow
-    1..6 | ForEach-Object { Publish-TestMenu; Start-Sleep -Milliseconds 500 }
+    $settle=if ($InventoryTest -or $AttackTest) {20} else {6}
+    1..$settle | ForEach-Object { Publish-TestMenu; Start-Sleep -Milliseconds 500 }
     foreach ($p in $profiles) {
         $proc=Get-TestProcess $p
         if (!$proc -or $proc.Id -ne $p.Pid -or [IO.File]::GetLastWriteTimeUtc("$($p.Mail)\title.txt") -le $both -or
@@ -379,7 +392,7 @@ try {
         }
     }
     if ($driver) {
-        [IO.File]::WriteAllText("$session\play","start")
+        [IO.File]::WriteAllText("$session\play",$(if ($GuestOwner) {'guest-owner'} else {'start'}))
         $repairs=@(0,0)
         $choiceLimit=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
         $matched=$false
@@ -393,6 +406,9 @@ try {
             if ($pairProcesses.Count -ne 2 -or $crashed) {
                 foreach ($p in $profiles) {
                     if ($p.Pid -notin $pairProcesses.Id) {Write-Warning "$($p.Role) exited during the private test."}
+                    if (($pairProcesses | Where-Object Id -eq $p.Pid).MainWindowTitle -match 'Fatal Error!|UE-Sandfall Game has crashed') {
+                        Write-Warning "$($p.Role) reported a crash during the private test."
+                    }
                 }
                 if ($child.HasExited) {Write-Warning "Second launch exit code $($child.ExitCode)."}
                 if ($privateTree -and $parent.HasExited) {Write-Warning "First launch exit code $($parent.ExitCode)."}
@@ -413,6 +429,29 @@ try {
                     break
                 }
                 if ([datetime]::UtcNow -gt $choiceLimit) {throw "Inventory test timed out. $reports"}
+            }
+            if ($AttackTest) {
+                $log=Get-Content -LiteralPath "$session.log" -Tail 400
+                if ($log -match '\b(conflict|scriptError)\b') {throw 'Private attack conflict.'}
+                foreach ($p in $profiles) {
+                    $path="$($p.Mail)\attack.txt"
+                    if ((Test-Path -LiteralPath $path) -and (Get-Content -LiteralPath $path -Tail 1) -match '^FAIL') {
+                        throw "Attack stopped on $($p.Role). See the private attack log."
+                    }
+                }
+                $attack=if ($RecoveryTest) {'5\.PerfectRecovery'} else {'1\.Attack'}
+                $commit='script 4 v pick\.Level_Side_CleasTower@1\.1\.1\.\d+\.'+$attack+'\.\d+'
+                $seat=if ($GuestOwner) {2} else {1}
+                $grade='script 5 v grade\.Level_Side_CleasTower@1\.1\.1\.\d+\.\d+\.'+$seat+'\.1\.'+$Press+'0\b'
+                if ($log -match "Host .* $commit" -and $log -match "Guest .* $commit" -and
+                    (!$RecoveryTest -or ($log -match "Host .* $grade" -and $log -match "Guest .* $grade")) -and
+                    $log -match 'Matched choice Level_Side_CleasTower@1 encounter 1 turn 2 ' -and
+                    ($log -match 'campaignhost \w+ / campaignjoin \w+' | Select-Object -Last 1) -match 'campaignhost live / campaignjoin live') {
+                    $matched=$true
+                    'PASS Both games verified the host attack and reached turn two.'
+                    break
+                }
+                if ([datetime]::UtcNow -gt $choiceLimit) {throw 'No agreed second choice before deadline.'}
             }
             if ($StopAtChoice) {
                 $log=Get-Content -LiteralPath "$session.log" -Tail 100
@@ -447,6 +486,7 @@ try {
         }
         if ($StopAtChoice -and !$matched) {throw 'Incomplete trial.'}
         if ($InventoryTest -and !$matched) {throw 'Incomplete inventory test.'}
+        if ($AttackTest -and !$matched) {throw 'Incomplete attack test.'}
     }
 } finally {
     "Released keyboard window cursor confinement $($navigation.Releases) times."

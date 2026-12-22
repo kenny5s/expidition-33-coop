@@ -35,6 +35,8 @@ The generated theorems use kernel reduction. `extractedSelection` and `extracted
 
 The ordinary verification run also compares the Lua selector and timeline clock to Lean for 192 draw and pool-size pairs and 98 clock boundaries. The clock model uses integer milliseconds. The bridge works in seconds and checks that the value read back is strictly below the deadline.
 
+On Steam 23765773, Perfect Recovery can leave the last sequence deadline visible while the separate, undilated QTE timer advances. `TickBattleSequenceTimeline` calls `TickCustomTimers` before it reads sequence time. The bridge holds that second clock below a due unclassified key while the custom timer can still enter validity or expiry. The verified result must still come from the actual owner. `timer_independent` and `timer_cannot_spend_key` cover the two-clock abstraction. They assume the engine advances the first clock as observed. They make no claim that every timer finishes or that another callback cannot dispatch a key.
+
 ## Trust boundary
 
 The decoder, projection, interpretation of game flags, identity of the bound actor, pause behavior and the Lua hook contract remain assumptions. Native C++, concurrent callbacks, side effects inside opaque calls, changes of the selected timeline, time dilation and scheduling between game ticks are outside this model. The results do not certify the entire Unreal runtime, every attack path, identical RNG state or two-PC convergence.

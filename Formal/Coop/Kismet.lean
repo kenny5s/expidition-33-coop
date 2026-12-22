@@ -310,6 +310,25 @@ theorem held_keeps_key (p : List Op) (cover : List Point) (s : Point)
   have sub := h.1.subset
   refine ⟨?_,?_,?_⟩ <;> intro mem <;> have contra := sub mem <;> simp [expected] at contra
 
+-- A custom timer advances independently of the sequence time returned
+-- to TickBattleSequenceTimeline. Even an already due timer is not evidence
+-- that the owner reported a result. Keep the map gated across that tick.
+def promptClocks (now due time deadline : Int) (waiting : Bool) : Bool × Scene :=
+  (decide (0 ≤ due ∧ due ≤ now), .tick (decide (visibleTime waiting time deadline ≥ deadline)))
+
+theorem timer_independent (now due time deadline : Int) (waiting : Bool) :
+    (promptClocks now due time deadline waiting).1 = true ↔ 0 ≤ due ∧ due ≤ now := by
+  simp [promptClocks]
+
+theorem timer_cannot_spend_key (now due time deadline : Int)
+    (p : List Op) (cover : List Point) (s : Point)
+    (ok : closed p (.tick false) cover = true)
+    (run : Reach p (promptClocks now due time deadline true).2 s) :
+    dispatch ∉ s.trace ∧ removeKey ∉ s.trace ∧ queueNext ∉ s.trace := by
+  have blocked : ¬ visibleTime true time deadline ≥ deadline := by simp [visible_due]
+  simp only [promptClocks, decide_eq_false blocked] at run
+  exact held_keeps_key p cover s ok run
+
 -- For an effect key that depends on this window, the original timestamp
 -- becomes visible only after the grade continuation succeeds.
 def guardedTick (side fresh same applied : Bool) (a b : Transitions.Report)

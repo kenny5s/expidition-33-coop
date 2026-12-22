@@ -839,6 +839,32 @@ local function nextAction(t,deadline)
     return action
 end
 
+-- QueueNextBattleSequenceKeyframe reads the selected map entry and
+-- passes its action type, then LastBattleSequenceAction, to this pure
+-- check. Some UE4SS builds cannot iterate the reflected timeline map.
+-- Hold the observation only for this queue call on this exact window.
+local function verifyNext(r,ctx,key,prior)
+    local g=r.grade
+    if not g or g.applied then return end
+    local t=ctx:get()
+    if not valid(t) or t:GetAddress()~=g.addr then return end
+    g.candidate={deadline=t.NextBattleSequenceActionTime,action=key:get(),prior=prior:get(),track=t.TrackIndex}
+    g.queued=nil
+end
+
+local function queued(r,ctx)
+    local g=r.grade
+    if not g or g.applied then return end
+    local t=ctx:get()
+    if not valid(t) or t:GetAddress()~=g.addr then return end
+    local c=g.candidate
+    g.queued,g.candidate=nil,nil
+    if c and c.deadline==t.NextBattleSequenceActionTime and c.track==g.track and
+        c.prior==t.LastBattleSequenceAction then
+        g.queued=c
+    end
+end
+
 local function timelineClock(r,ctx,out)
     local g=r.grade
     if not g or g.applied then return end
@@ -849,16 +875,37 @@ local function timelineClock(r,ctx,out)
         math.abs(deadline)<1000000,"invalid sequence clock")
     if time<deadline then return end
     local waiting=g.waiting or r.failed
+    local timer=false
     if not waiting then
         -- Leave the owner's real expiry callback and non-effect keys
-        -- reachable. Never infer a miss from elapsed time. A malformed
-        -- timeline with an effect before expiry has no safe continuation.
-        local ok,action=pcall(nextAction,t,deadline)
-        if ok and (action==0 or action==2 or action==3) then return end
+        -- reachable. Never infer a miss from elapsed time.
+        local ok,value=pcall(nextAction,t,deadline)
+        local action=ok and value or nil
+        local c=g.queued
+        local verified=c and c.deadline==deadline and c.track==t.TrackIndex and c.prior==t.LastBattleSequenceAction
+        local mismatch=verified and action~=nil and action~=c.action
+        if verified and not mismatch then action=c.action end
+        if not mismatch and (action==0 or action==2 and not g.started or action==3 and g.started) then return end
+        -- Perfect Recovery can exhaust its sequenced keys at Pre. The
+        -- stale deadline is still queried, but TickCustomTimers runs first
+        -- on undilated time. Keep Map_Find unreachable while the real
+        -- timer can advance the prompt. This never synthesizes a grade.
+        local due=t.NextBattleKeyframeRealTime
+        local phase=t.LastBattleSequenceAction
+        timer=not mismatch and type(due)=="number" and due>=0 and due<math.huge and
+            (phase==1 and not g.started or phase==2 or phase==3 and g.started)
+        if timer then
+            if not g.timerHold then log("holding sequenced keys for the real-time QTE") end
+            g.timerHold=true
+        else
+            log("QTE deadline "..tostring(deadline).." observed "..tostring(value)..
+                " queued "..tostring(c and c.action).." validated "..tostring(verified)..
+                " previous "..tostring(phase).." timer "..tostring(due).." started "..tostring(g.started))
+        end
     end
     out:set(Tx.visibleTime(true,time,deadline))
     assert(out:get()<deadline,"timeline hold rejected")
-    assert(waiting,"effect or unknown key before QTE result")
+    assert(waiting or timer,"effect or unknown key before QTE result")
 end
 
 local function effectReached(r,ctx)
@@ -967,6 +1014,7 @@ local function startWindow(r,ctx)
     local g=assert(r.grade,"QTE window without anticipation")
     assert(g.addr==t:GetAddress() and not g.started,"different QTE timeline")
     g.started=true
+    g.candidate,g.queued=nil,nil
     if not g.attack.localSeat then holdGrade(r,g) end
 end
 
@@ -975,6 +1023,13 @@ local function perfect(r,ctx,out)
     if not g or not g.playing then return end
     assert(not g.checked and ctx:get():GetAddress()==g.addr and (g.code=="p" or g.code=="s"),
         "unrelated Perfect predicate")
+    -- UE4SS exposes a Blueprint ReturnValue through the Lua callback
+    -- return on builds that omit the out wrapper. playGrade still checks
+    -- the actual native success and Perfect flags after the full call.
+    if not out then
+        g.checked=true
+        return g.code=="p"
+    end
     out:set(g.code=="p")
     assert(yes(out:get())==(g.code=="p"),"Perfect override rejected")
     g.checked=true
@@ -1025,10 +1080,15 @@ trackCombat=function(r,f,choosing,waiting,tick)
     if r.grade and r.grade.held then
         checkWindow(r,r.grade)
         assert(tick-r.grade.first<=600 and paused(r.grade),"lost QTE hold")
+    elseif r.grade and r.grade.timerHold and not r.grade.applied then
+        checkWindow(r,r.grade)
+        assert(tick-r.grade.first<=600,"real-time QTE did not resolve")
     end
 end
 
 local hooks={
+    {timeline,"VerifyBattleSequenceActionChange",verifyNext},
+    {timeline,"QueueNextBattleSequenceKeyframe",queued},
     {timeline,"GetCurrentBattleSequenceTime",timelineClock},
     {timeline,"OnSkillEffectReached",effectReached},
     {statsClass,"TryProcessForcedSkill",checkedQueue},
@@ -1070,6 +1130,8 @@ local function install(spec)
         if not ok then
             stop(r,err)
             if callback==checkAuto then return false end
+        elseif callback==perfect then
+            return err
         end
     end)
     if type(a)=="number" or type(b)=="number" then
@@ -1111,7 +1173,7 @@ function Tx.begin(pc,frame,guest,tick)
         end
         r.hasParents=parents==2
         r.portalHooks=portals==3
-        r.comboHooks=combos==6
+        r.comboHooks=combos==8
         r.forcedHooks=forced==6
     end
     if frame.mode=="B" and not r.forcedHooks then stop(r,"missing forced turn hooks") end

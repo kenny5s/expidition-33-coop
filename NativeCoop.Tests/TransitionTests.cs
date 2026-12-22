@@ -701,7 +701,11 @@ internal static class TransitionTests
                     if not tl.IsInSkillComboWindow then observed("f") return end
                     tl.IsSkillComboSuccessful=true
                     local precise=arg(not wanted)
-                    hooks.IsInPerfectWindow(arg(tl),precise)
+                    if guest then
+                        local value=hooks.IsInPerfectWindow(arg(tl))
+                        assert(type(value)=="boolean")
+                        precise:set(value)
+                    else hooks.IsInPerfectWindow(arg(tl),precise) end
                     tl.IsSkillComboPerfect=precise:get()
                     observed(precise:get() and "p" or "s")
                 end
@@ -794,6 +798,45 @@ internal static class TransitionTests
             hooks.OnSkillEffectReached(arg(tl))
             return tx.failed() and paused
             ""","pending QTE holds the due key without swallowing owner expiry or affecting an unrelated timeline and detects direct dispatch");
+        Lua("""
+            local function queue(action)
+                beginGrade(false,true)
+                tl.LastBattleSequenceAction=2
+                tl.NextBattleSequenceActionTime=1
+                hooks.VerifyBattleSequenceActionChange(arg(tl),arg(action),arg(2))
+                hooks.QueueNextBattleSequenceKeyframe(arg(tl))
+            end
+            queue(3)
+            local clock=arg(1.2)
+            hooks.GetCurrentBattleSequenceTime(arg(tl),clock)
+            assert(clock:get()==1.2 and not tx.failed())
+            queue(3)
+            assert(sequenceTime(tl,1.2,1,4)<1 and tx.failed())
+            queue(4)
+            assert(sequenceTime(tl,1.2,1,3)<1 and tx.failed())
+            queue(3)
+            tl.LastBattleSequenceAction=1
+            assert(sequenceTime(tl,1.2,1,nil)<1 and tx.failed())
+            queue(3)
+            return sequenceTime(tl,2,2,nil)<2 and tx.failed()
+            ""","only a corresponding local queue check can recover the action when the reflected timeline map is absent");
+        Lua("""
+            beginGrade(false,true)
+            tl.NextBattleKeyframeRealTime=83.5
+            tl.LastBattleSequenceAction=2
+            assert(sequenceTime(tl,0.4,0.1,nil)<0.1 and not tx.failed() and not paused)
+            assert(sequenceTime(tl,1,0.1,4)<0.1 and not tx.failed() and not tx.pending())
+            tl.LastBattleSequenceAction=3
+            assert(sequenceTime(tl,1,0.1,nil)<0.1 and not tx.failed())
+            hooks.OnSkillComboWindowEndReached(arg(tl))
+            assert(tx.pending() and paused and tx.wire(16):match("%.m0$"))
+            step(3,16,"c")
+            step(3,17,"v")
+            assert(not tx.failed() and not paused and sequenceTime(tl,1,0.1,4)==1)
+            beginGrade(false,true)
+            tl.LastBattleSequenceAction=2 tl.NextBattleKeyframeRealTime=-1
+            return sequenceTime(tl,0.4,0.1,nil)<0.1 and tx.failed()
+            ""","real time combo expiry can advance while a stale sequenced deadline and early effects stay held");
         Lua("""
             for _,guest in ipairs({true,false}) do
                 beginChoice(guest)

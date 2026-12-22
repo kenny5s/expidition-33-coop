@@ -3,8 +3,10 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Game,
-    [ValidateSet('Prepare','Check','Menu','Trial','Solo','Inventory')][string]$Action='Check',
+    [ValidateSet('Prepare','Check','Menu','Trial','Solo','Inventory','Attack','Recovery')][string]$Action='Check',
     [string]$PrivateCampaign,
+    [ValidateSet('m','p','s','f')][string]$Press='m',
+    [switch]$GuestOwner,
     [string]$Latency='0',
     [int]$Jitter=0,
     [int]$Seed=33
@@ -89,11 +91,16 @@ if ($meta.kind -cne 'NativeCoop-Dual-1' -or $meta.game -ne $Game -or $meta.view 
 if (Test-Path -LiteralPath $link) {throw 'Unexpected content path. Inspect the previous test before running.'}
 "Verified $($files.Count) private runtime files. Installed mods present."
 if ($Action -in 'Prepare','Check') {return}
-if (($Action -in 'Trial','Solo','Inventory') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
+if ($Action -ne 'Recovery' -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Only Recovery supports timing and owner choices.'}
+if (($Action -in 'Trial','Solo','Inventory','Attack','Recovery') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
 $options=@{View=$view; Action='Run'; SecondLaunch='Game'; Multiprocess=$true; Compact=$true}
 if ($PrivateCampaign) {
     $options.PrivateCampaign=$PrivateCampaign
-    $options.FirstTrial=$Action -eq 'Trial'
+    $options.FirstTrial=$Action -in 'Trial','Attack','Recovery'
+    $options.AttackTest=$Action -in 'Attack','Recovery'
+    $options.RecoveryTest=$Action -eq 'Recovery'
+    $options.Press=$Press
+    $options.GuestOwner=$GuestOwner
     $options.StopAtChoice=$Action -eq 'Trial'
     $options.SoloLoad=$Action -eq 'Solo'
     $options.InventoryTest=$Action -eq 'Inventory'

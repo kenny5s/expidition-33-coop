@@ -120,6 +120,7 @@ internal static class EncounterTests
                 vm.Globals[key]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge",key+".lua")));
             vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"BridgeFixture.lua")));
             vm.Globals["firstTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"TowerTrial.lua"))+"\nreturn firstTrial");
+            vm.Globals["attackTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"AttackTrial.lua"))+"\nreturn attackTrial");
             vm.DoString("""
                 local function wrap(v) return {get=function() return v end} end
                 local callback
@@ -306,6 +307,40 @@ internal static class EncounterTests
             end
             return opened==1 and advanced==1 and clicks==1 and selected==0 and step(86,b,{},false) and b.trial=="^0.25"
             ""","opt-in dual driver only selects trial one once on the isolated known host checkpoint");
+        Lua("""
+            local log={}
+            io.open=function(_,mode)
+                assert(mode=="a")
+                return {write=function(_,msg) table.insert(log,msg) end,close=function() end}
+            end
+            local function simulate(guest)
+                local selects,confirms=0,0
+                local target=object(90,"target")
+                function target:ConfirmTarget() confirms=confirms+1 end
+                local m=pc.AC_jRPG_BattleManager
+                function m:GetTargetingManager() return target end
+                function m:SelectAction(n)
+                    assert(n==1)
+                    selects=selects+1
+                    self.SelectedAction=n
+                    self.SelectedSecondaryAction=fname("Attack")
+                    target["TargetingEnabled?"]=true
+                    target.TargetedCharacters={object(47,"enemy")}
+                end
+                local driver={step=function() return true,nil,false end}
+                local tx={pending=function() return false end,turnHeld=function() return false end}
+                attackTrial({folder=""},driver)
+                b.action="choose:BP_Verso_Battle2_C.2.Verso:-:0"
+                for t=1,120 do
+                    assert(driver.step(pc,b,{campaign=true,approved=t>50 and t-1 or nil},guest,t,tx))
+                    if t<=50 then assert(selects==0) end
+                end
+                assert(selects==1 and confirms==(guest and 0 or 1))
+            end
+            simulate(true)
+            simulate(false)
+            return #log==4 and log[2]=="guest waiting for target approval" and log[4]=="host confirming target"
+            ""","isolated attack test selects once after approval and never confirms on the guest");
         Lua("""
             assert(step(1) and not npc.CanBeInteractedWith and updated and opened==0)
             assert(step(2,w,offer(102)) and opened==1)

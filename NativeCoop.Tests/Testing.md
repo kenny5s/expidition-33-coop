@@ -63,6 +63,9 @@ dotnet build NativeCoop.Tests -c Release
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Check
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Menu
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Trial -PrivateCampaign $prior
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Attack -PrivateCampaign $prior
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Recovery -PrivateCampaign $prior
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Recovery -PrivateCampaign $prior -GuestOwner -Press p -Latency 40/80 -Jitter 15 -Seed 42
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Inventory -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Solo -PrivateCampaign $prior
 ```
@@ -72,6 +75,8 @@ Run Prepare once. Subsequent runs verify the private runtime against Steam. The 
 Menu checks both private titles. Trial creates two new profiles, connects them over loopback, enters the first tower trial and stops at a matched turn-one choice with live control on both sides. Append `-Latency 40/80 -Jitter 15 -Seed 42` to exercise delay. Neither mode requires controller input. The launcher requests a normal close, verifies script restoration and detaches only its own junction. If interrupted, keep the game closed and inspect the private test tree before retrying. Never delete anything inside the linked Content directory.
 
 Run `lake env lean --run CheckTransitions.lean <session.log>` from Formal on the new log in `.local\private-engine\DualRuns`. Expect three consecutive events. The same verified event may appear again while the other observer prepares the next one, provided that side has not yet advanced. Earlier keys, regressions and skipped phases still fail.
+
+Attack and Recovery use the same fixture with Verso acting first. A test-only driver selects the corresponding action in both copies. The host alone confirms the target. Recovery uses Perfect Recovery. Leave `-Press` at `m` to let the game expire the window, or choose `f` for anticipation, `s` for the ordinary interval and `p` for the final quarter. Only the owner calls the native combo input. The driver never supplies a grade. `-GuestOwner` assigns all three positions to P2. The check requires the requested owner and native outcome on both sides and live control after the skill. Check the ordered events with `lake env lean --run CheckTransitions.lean <session.log>` from Formal. An inconclusive **enemy** receipt on a player-only turn is expected.
 
 Inventory uses the same private Clea's Tower fixture. It caps rendering and staggers the two private map loads by nine seconds for a shared GPU. The download still happens at connection. Only the host test driver opens the menu, enters Items, moves to the second entry and requests Back. Each game records the focused native button, list fingerprint and enabled state under its own mailbox. A guest that needs separate navigation fails the test. The test simulates the host's Back edge and does not require a physical controller.
 
