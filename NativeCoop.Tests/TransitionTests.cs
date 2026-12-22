@@ -664,10 +664,23 @@ internal static class TransitionTests
                 hooks.GetCurrentBattleSequenceTime(arg(t),out)
                 return out:get()
             end
-            function beginGrade(guest,owner)
+            function beginGrade(guest,owner,early)
                 fight(guest)
                 plays=0
-                bm.TurnCount=4 actor.CurrentBattleSkill=object(55,"Recovery")
+                bm.CurrentCharacter=actor bm.TurnCount=4 actor.CurrentBattleSkill=object(55,"Recovery")
+                tl=object(56,"Timeline")
+                tl.TrackIndex=0 tl.BattleCharacter=actor tl.CanGetInput=true
+                if early then
+                    tl.NextBattleSequenceActionTime=0.05
+                    hooks.VerifyBattleSequenceActionChange(arg(tl),arg(1),arg(0))
+                    hooks.QueueNextBattleSequenceKeyframe(arg(tl))
+                    assert(sequenceTime(tl,0.04,0.05,1)==0.04 and sequenceTime(tl,0.05,0.05,1)<0.05,message)
+                    if early=="change" then
+                        actor.CurrentBattleSkill=object(130,"Other")
+                        assert(sequenceTime(tl,0.1,0.05,1)<0.05)
+                        return
+                    end
+                end
                 function bm:GetOwner() return pc end
                 battle.release()
                 local party={{CharacterHardcodedName_2_2A63D4C5433428900D69748563F50580=fname("Lune")}}
@@ -692,8 +705,12 @@ internal static class TransitionTests
                     hooks.OnSkillComboAction(arg(bm),arg(code~="f"),arg(0),arg(code=="p"))
                     assert(attack.hits[1]==code.."0" and not attack.invalid)
                 end
-                tl=object(56,"Timeline")
-                tl.TrackIndex=0 tl.BattleCharacter=actor tl.CanGetInput=true
+                if early then
+                    attack.windup.phase="w"
+                    assert(sequenceTime(tl,0.1,0.05,1)<0.05)
+                    attack.windup.phase="a"
+                    assert(sequenceTime(tl,0.1,0.05,1)==0.1)
+                end
                 function tl:StopAllowSkillCombo() self.IsInSkillComboWindow=false end
                 actor["Try Activate Skill Combo"]=function(self)
                     assert(self==actor and tl.CanGetInput)
@@ -781,6 +798,14 @@ internal static class TransitionTests
             stats.ForcedSkillOnNextTurn=nil bm.CurrentTurn_CanChooseAction=true
             return true
             ""","a forced turn cannot use stale evidence, take a second path, cross travel or consume a changed queue");
+        Lua("""
+            beginGrade(false,false,true)
+            assert(not tx.failed() and paused and not tl.CanGetInput,message)
+            beginGrade(true,true,true)
+            assert(not tx.failed() and not paused and tl.CanGetInput,message)
+            beginGrade(true,true,"change")
+            return tx.failed()
+            ""","a 50 ms anticipation key waits for the first attack observation and both receipts on the same skill");
         Lua("""
             beginGrade(false,false)
             local unrelated=object(800,"other")

@@ -206,7 +206,7 @@ internal static class BattleTests
             function seq:GetPlayRate() return self.rate end
             function seq:SetPlayRate(v) self.rate=v end
             function ExecuteWithDelay(ms,f)
-                if ms==700 then watchdog=f return end
+                if ms==2400 then watchdog=f return end
                 if ms==1500 then hitWatchdog=f return end
                 assert(ms>=16 and ms<=138)
                 timer=f
@@ -418,7 +418,7 @@ internal static class BattleTests
         State h=Read(host), g=Read(guest);
         int x=h.Battle!.Opening!.Start, y=g.Battle!.Opening!.Start;
         check(x!=y && !g.Matches(h) && !g.CanInstall(h) &&
-            host.DoString("return seq.rate==0.01").Boolean && guest.DoString("return seq.rate==0.01").Boolean,
+            host.DoString("return seq.rate==0.0025").Boolean && guest.DoString("return seq.rate==0.0025").Boolean,
             "both windups wait with different game clocks and no premature correction");
         var tag=$":w{x}.0";
         foreach (var invalid in new[] {":w0.0",":w01.0",":a1.0",":w999999.0",":w1.-1",":z1.0"})
@@ -478,6 +478,13 @@ internal static class BattleTests
         check(!mirror.Blocked(reloaded,agreement.Outgoing(next)) && mirror.Outgoing(reloaded)==reloaded &&
             !reloaded.Matches(agreement.Outgoing(next)) && !agreement.Blocked(reloaded,reloaded),
             "later local load clears its own block and still requires a matching peer");
+        var delayed=Begin(true);
+        delayed.DoString("for i=1,18 do tick() end");
+        check(Read(delayed).Battle?.Opening?.Phase=='w' && delayed.DoString("return seq.rate==0.0025").Boolean,
+            "a slow pair can still confirm the opening after 900 ms");
+        delayed.DoString("for i=1,30 do tick() end");
+        check(Read(delayed).Battle?.Opening?.Phase=='x' && delayed.DoString("return seq.rate==1").Boolean,
+            "the opening poll limit restores the rate if the timer never fires");
         var expired=Begin(true);
         expired.DoString("watchdog() tick()");
         check(Read(expired).Battle?.Opening?.Phase=='x' && expired.DoString("return seq.rate==1").Boolean &&

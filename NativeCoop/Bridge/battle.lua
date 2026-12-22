@@ -266,7 +266,10 @@ local function windup(run,actor,delay,tick,frame,signal)
     local w=run.windup
     local early=actor.CurrentActionEffectNumber==0 and #run.hits==0
     if not w and signal and not run.started and tick-run.first<=2 and early then
-        local ok,ticket=pcall(slowOpening,actor,700,tick,0.01,14)
+        -- Both approvals can take several round trips plus mailbox polls.
+        -- Resume on agreement, with at most 6 ms of sequence motion over
+        -- the full 2.4 s watchdog interval at the requested rate.
+        local ok,ticket=pcall(slowOpening,actor,2400,tick,0.0025,48)
         if not ok then resume(slow) run.started=true return end
         if ticket then
             w={start=tick,peer=0,phase="w",ticket=ticket}

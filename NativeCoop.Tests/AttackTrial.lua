@@ -1,6 +1,6 @@
 -- Private test only. Simulate the same menu choice in both games. The
 -- host alone confirms. Guest approval and execution use the live bridge.
-local function attackTrial(config,entry,recovery,press,guestOwner,followUp)
+local function attackTrial(config,entry,skillName,press,guestOwner,followUp)
     local step=entry.step
     local since,selected,secondary,done
     local watch,pressed
@@ -10,6 +10,62 @@ local function attackTrial(config,entry,recovery,press,guestOwner,followUp)
         local f=assert(io.open(config.folder.."attack.txt","a"))
         f:write(line,"\n")
         f:close()
+    end
+    -- Read-only probe. Watch the engine's actual queue checks and dispatch
+    -- calls, even on builds without reflected map iteration.
+    local effect,held
+    local function observeKeys(current,tx)
+        local path="/Game/Gameplay/Battle/SkillCombos/BP_BattleSequenceTimeline.BP_BattleSequenceTimeline_C:"
+        local function hook(name,fn)
+            local x,y=RegisterHook(path..name,function(ctx,...)
+                local ok,err=pcall(function(t,...)
+                    if t.TrackIndex~=0 or not t.BattleCharacter:IsValid() or
+                        t.BattleCharacter:GetAddress()~=current then return end
+                    fn(t,...)
+                end,ctx:get(),...)
+                if not ok then record("probe error "..tostring(err):sub(1,150)) end
+            end)
+            assert(type(x)=="number" or type(y)=="number","no key observer")
+        end
+        hook("AddBattleSequenceActionKeyframe",function(t,deadline,key)
+            record("add "..key:get().." "..deadline:get())
+        end)
+        hook("VerifyBattleSequenceActionChange",function(t,key,prior)
+            record("queue "..key:get().." "..t.NextBattleSequenceActionTime.." from "..prior:get())
+            if key:get()==4 then
+                effect={timeline=t,deadline=t.NextBattleSequenceActionTime,count=0}
+            end
+        end)
+        hook("OnBattleSequenceActionReached",function(t,key)
+            record("dispatch "..key:get().." "..t.NextBattleSequenceActionTime)
+        end)
+        hook("OnSkillEffectReached",function(t)
+            if effect and t:GetAddress()==effect.timeline:GetAddress() then
+                effect.count=effect.count+1
+                if tx.gradeHeld() or effect.count~=1 or effect.deadline~=t.NextBattleSequenceActionTime then
+                    error("early, duplicate or changed effect")
+                end
+            end
+            record("effect "..t.NextBattleSequenceActionTime)
+        end)
+    end
+    local function sampleKey(tx,tick)
+        if not effect or not tx.gradeHeld() then return end
+        local t=effect.timeline
+        assert(t:IsValid() and t.NextBattleSequenceActionTime==effect.deadline and effect.count==0,
+            "key changed during agreement")
+        if held then return end
+        held=tick
+        local present=false
+        local readable=pcall(function()
+            t.CurrentBattleSequenceTimeline:ForEach(function(k,v)
+                if k:get()==effect.deadline then
+                    present=v:get().ActionType_7_0B741BF041C3787D2F89AEB5282B2A8B==4
+                end
+            end)
+        end)
+        if readable then assert(present,"pending effect absent") end
+        record("pending 4 "..effect.deadline.." "..(readable and "map" or "queue").." tick "..tick)
     end
     -- Only the assigned game presses. The actual Blueprint classifies
     -- the timing. Neither the owner nor the test harness sends a grade.
@@ -77,9 +133,9 @@ local function attackTrial(config,entry,recovery,press,guestOwner,followUp)
             if tick-since<(guest and 16 or 24) then return end
             assert(not yes(target["TargetingEnabled?"]) or yes(target.IsPretargeting),"unexpected preselection")
             selected=tick
-            if recovery then
+            if skillName then
                 local verso=f.actors["BP_Verso_Battle2_C.2.Verso"]
-                assert(verso and verso.ap>=3,"insufficient AP")
+                assert(verso and verso.ap>=(skillName=="FollowUp" and 5 or 3),"insufficient AP")
                 record("select skill menu")
                 m:SelectAction(5)
             else
@@ -88,18 +144,19 @@ local function attackTrial(config,entry,recovery,press,guestOwner,followUp)
             end
             return
         end
-        if recovery and not secondary and tick-selected>=6 then
+        if skillName and not secondary and tick-selected>=6 then
             assert(m.SelectedAction==5,"skill menu unavailable")
             secondary=tick
-            record("select PerfectRecovery")
-            m:SelectSecondaryAction(FName("PerfectRecovery"))
+            record("select "..skillName)
+            m:SelectSecondaryAction(FName(skillName))
             return
         end
         if tick-selected>180 then error("native targeting unavailable") end
         if tick-selected<15 or not yes(target["TargetingEnabled?"]) or yes(target.IsPretargeting) or #target.TargetedCharacters==0 then return end
-        assert(m.SelectedAction==(recovery and 5 or 1) and
-            m.SelectedSecondaryAction:ToString()==(recovery and "PerfectRecovery" or "Attack"),"unexpected targeting skill")
-        if recovery and press and press~="m" and guest==guestOwner then
+        assert(m.SelectedAction==(skillName and 5 or 1) and
+            m.SelectedSecondaryAction:ToString()==(skillName or "Attack"),"unexpected targeting skill")
+        if skillName and followUp=="none" then observeKeys(m.CurrentCharacter:GetAddress(),tx) end
+        if skillName and press and press~="m" and guest==guestOwner then
             local path="/Game/Gameplay/Battle/SkillCombos/BP_BattleSequenceTimeline.BP_BattleSequenceTimeline_C:OnSkillComboWindowPreReached"
             local a,b=RegisterHook(path,function(ctx)
                 if not watch then watch=ctx:get() end
@@ -114,6 +171,10 @@ local function attackTrial(config,entry,recovery,press,guestOwner,followUp)
     end
     entry.step=function(pc,frame,settings,guest,tick,tx)
         local ok,hint,waiting=step(pc,frame,settings,guest,tick,tx)
+        if ok and effect then
+            local success,err=pcall(sampleKey,tx,tick)
+            if not success then record("FAIL "..tostring(err):sub(1,150)) end
+        end
         if ok and done and followUp and followUp~="none" and not queued then
             local success,err=pcall(stage,pc,frame)
             if not success then

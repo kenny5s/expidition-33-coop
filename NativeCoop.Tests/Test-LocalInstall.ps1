@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Game,
-    [ValidateSet('Prepare','Check','Menu','Trial','Solo','Inventory','Attack','Recovery')][string]$Action='Check',
+    [ValidateSet('Prepare','Check','Menu','Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill')][string]$Action='Check',
     [string]$PrivateCampaign,
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
@@ -93,14 +93,17 @@ if (Test-Path -LiteralPath $link) {throw 'Unexpected content path. Inspect the p
 "Verified $($files.Count) private runtime files. Installed mods present."
 if ($Action -in 'Prepare','Check') {return}
 if ($Action -ne 'Recovery' -and $FollowUp -ne 'None') {throw 'Only Recovery can stage a forced follow-up.'}
-if ($Action -ne 'Recovery' -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Only Recovery supports timing and owner choices.'}
-if (($Action -in 'Trial','Solo','Inventory','Attack','Recovery') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
+if ($Action -notin 'Recovery','FollowUpSkill' -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Choose a timed skill for timing and owner choices.'}
+if (($Action -in 'Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
 $options=@{View=$view; Action='Run'; SecondLaunch='Game'; Multiprocess=$true; Compact=$true}
+$sessionLog=$null
 if ($PrivateCampaign) {
+    $options.SessionLog=[ref]$sessionLog
     $options.PrivateCampaign=$PrivateCampaign
-    $options.FirstTrial=$Action -in 'Trial','Attack','Recovery'
-    $options.AttackTest=$Action -in 'Attack','Recovery'
+    $options.FirstTrial=$Action -in 'Trial','Attack','Recovery','FollowUpSkill'
+    $options.AttackTest=$Action -in 'Attack','Recovery','FollowUpSkill'
     $options.RecoveryTest=$Action -eq 'Recovery'
+    $options.FollowUpSkill=$Action -eq 'FollowUpSkill'
     $options.Press=$Press
     $options.GuestOwner=$GuestOwner
     $options.FollowUp=$FollowUp
@@ -122,4 +125,29 @@ try {
     # Nonrecursive deletion of the validated private junction only.
     [IO.Directory]::Delete($current.FullName,$false)
     'Detached private Content junction.'
+}
+
+# Run the trace checker after cleanup so a failed proof never leaves
+# either game or the private Content junction attached.
+if ($sessionLog -and $Action -ne 'Solo') {
+    $pin=(Get-Content -Raw -LiteralPath "$root\Formal\lean-toolchain").Trim().Split(':')[-1].TrimStart('v')
+    $toolchain="$root\.local\lean-toolchain\lean-$pin-windows\bin"
+    $extra=@()
+    if ($Action -eq 'FollowUpSkill') { $extra+='--effect' }
+    if ($Action -eq 'Inventory') { $extra+='--inventory' }
+    if (Test-Path -LiteralPath "$toolchain\lake.exe") {
+        $oldPath=$env:PATH
+        Push-Location -LiteralPath "$root\Formal"
+        try {
+            $env:PATH="$toolchain;$oldPath"
+            & lake env lean -DwarningAsError=true --run CheckTransitions.lean $sessionLog @extra
+            if ($LASTEXITCODE) { throw 'Lean rejected the private transition trace.' }
+        } finally {
+            $env:PATH=$oldPath
+            Pop-Location
+        }
+    } else {
+        Write-Warning "Missing private Lean toolchain. Run from Formal with Lean $pin to verify this session."
+        "lake env lean --run CheckTransitions.lean `"$sessionLog`" $extra"
+    }
 }

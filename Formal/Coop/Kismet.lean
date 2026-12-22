@@ -1,4 +1,5 @@
 import Coop.CombatChoice
+import Coop.Relay
 
 namespace Coop.Kismet
 open CombatChoice
@@ -328,6 +329,33 @@ theorem timer_cannot_spend_key (now due time deadline : Int)
   have blocked : ¬ visibleTime true time deadline ≥ deadline := by simp [visible_due]
   simp only [promptClocks, decide_eq_false blocked] at run
   exact held_keeps_key p cover s ok run
+
+-- An anticipation key can be due before the first player-action sample.
+-- The local active bit represents acceptance of decision 2 for this pair.
+-- Only after the original skill and track match can this tick start a QTE.
+open Relay.Windup in
+def firstPrompt (a b : Ticket) (same observed : Bool) (time deadline : Int) : Scene :=
+  let waiting := !(same && observed && decision a b == 2)
+  .tick (decide (visibleTime waiting time deadline ≥ deadline))
+
+open Relay.Windup in
+theorem first_prompt_requires_both (a b : Ticket) (same observed : Bool) (time deadline : Int)
+    (p : List Op) (cover : List Point) (s : Point)
+    (held : closed p (.tick false) cover = true)
+    (run : Reach p (firstPrompt a b same observed time deadline) s)
+    (event : dispatch ∈ s.trace ∨ removeKey ∈ s.trace ∨ queueNext ∈ s.trace) :
+    same = true ∧ observed = true ∧ time ≥ deadline ∧
+    a.phase = .waiting ∧ b.phase ≠ .missed ∧ a.peer = b.start ∧ b.peer = a.start := by
+  unfold firstPrompt at run
+  dsimp only at run
+  by_cases due : visibleTime (!(same && observed && decision a b == 2)) time deadline ≥ deadline
+  · have facts := (visible_due _ _ _).mp due
+    have ready : (same = true ∧ observed = true) ∧ decision a b = 2 := by
+      simpa using facts.1
+    exact ⟨ready.1.1, ready.1.2, facts.2, grant_requires_both a b ready.2⟩
+  · rw [decide_eq_false due] at run
+    obtain ⟨h₁,h₂,h₃⟩ := held_keeps_key p cover s held run
+    rcases event with h | h | h <;> contradiction
 
 -- For an effect key that depends on this window, the original timestamp
 -- becomes visible only after the grade continuation succeeds.

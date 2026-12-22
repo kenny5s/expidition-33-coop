@@ -71,7 +71,8 @@ end
 function Tx.leave()
     local r=run
     if not r then return end
-    if r.grade and r.grade.held or r.pick or r.forced then stop(r,"travel during combat decision") end
+    if r.grade and r.grade.held or r.pick or r.forced or r.early then stop(r,"travel during combat decision") end
+    r.early=nil
     clearForced(r)
     clearCombat(r)
     if r.victory and r.victory.held then
@@ -854,6 +855,24 @@ end
 -- Hold the observation only for this queue call on this exact window.
 local function verifyNext(r,ctx,key,prior)
     local g=r.grade
+    -- Follow Up queues anticipation at 50 ms. This may be before the
+    -- first battle poll can attach its owner. Bind to the queued local
+    -- key now, before TickCustomTimers has a prompt to advance.
+    if not g and r.battle and key:get()==1 and prior:get()==0 then
+        local t=ctx:get()
+        local hero=t.BattleCharacter
+        local m=r.pc.AC_jRPG_BattleManager
+        if not valid(hero) or yes(hero["Enemy?"]) or not sameObject(hero,m.CurrentCharacter)
+            or not sameObject(hero.BattleManagerReference,m) or not valid(hero.CurrentBattleSkill) then return end
+        local w=r.attack and r.attack.windup
+        if w and w.phase=="a" and r.attack.actor==hero:GetAddress() and
+            r.attack.skill==hero.CurrentBattleSkill:GetAddress() and r.attack.round==m.TurnCount then return end
+        assert(not r.early,"overlapping anticipation")
+        r.early={addr=t:GetAddress(),track=t.TrackIndex,actor=hero:GetAddress(),
+            skill=hero.CurrentBattleSkill:GetAddress(),round=m.TurnCount,first=r.tick,
+            deadline=t.NextBattleSequenceActionTime}
+        return
+    end
     if not g or g.applied then return end
     local t=ctx:get()
     if not valid(t) or t:GetAddress()~=g.addr then return end
@@ -875,6 +894,31 @@ local function queued(r,ctx)
 end
 
 local function timelineClock(r,ctx,out)
+    local e=r.early
+    if e then
+        local t=ctx:get()
+        if valid(t) and t:GetAddress()==e.addr then
+            local a=r.attack
+            local hero=t.BattleCharacter
+            local m=r.pc.AC_jRPG_BattleManager
+            local same=valid(hero) and hero:GetAddress()==e.actor and sameObject(m.CurrentCharacter,hero) and
+                valid(hero.CurrentBattleSkill) and hero.CurrentBattleSkill:GetAddress()==e.skill and
+                m:GetAddress()==r.manager and m.TurnCount==e.round and t.TrackIndex==e.track and
+                t.NextBattleSequenceActionTime==e.deadline and r.pc:GetWorld():GetAddress()==r.world
+            if same and not r.failed and a and a.actor==e.actor and a.skill==e.skill and a.round==e.round and
+                a.windup and a.windup.phase=="a" then
+                r.early=nil
+            else
+                if out:get()>=e.deadline then
+                    out:set(Tx.visibleTime(true,out:get(),e.deadline))
+                    assert(out:get()<e.deadline,"cannot hold anticipation")
+                    if not e.held then log("holding anticipation until combat opening") e.held=true end
+                end
+                assert(same,"changed anticipation context")
+                return
+            end
+        end
+    end
     local g=r.grade
     if not g or g.applied then return end
     local t=ctx:get()
@@ -996,6 +1040,7 @@ local function prompt(r,ctx)
 end
 
 local function preWindow(r,ctx)
+    assert(not r.early or ctx:get():GetAddress()~=r.early.addr,"anticipation before opening")
     local t=prompt(r,ctx)
     if not t or yes(t.IsQTEInterrupted) then return end
     local a=r.attack
@@ -1063,6 +1108,11 @@ end
 
 trackCombat=function(r,f,choosing,waiting,tick)
     r.tick=tick
+    if r.early then
+        local e=r.early
+        e.first=e.first or tick
+        assert(tick-e.first<=50 and f.round==e.round,"lost anticipation opening")
+    end
     if r.forced then
         assert(not choosing and not r.pick and not Tx.turnHeld() and not Tx.gradeHeld(),
             "forced turn overlaps another decision")

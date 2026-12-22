@@ -7,10 +7,14 @@ Check whether the reviewed output parameters and candidate arrays are writable a
 ## Acceptance checks
 
 - [x] Capture a forced auto-attack with multiple eligible targets and a queued skill. Check that the queue survives the wait, priority is preserved, both copies select the same target and only one action executes.
-- [ ] Exercise a player-owned skill with the owner on each side. Record Perfect, ordinary success, failed press and real expiry. Delay one grade across a due effect key.
-- [ ] Check matching serials and ordered outcomes on both sides. Confirm no early key removal or double effect, and no leaked pause after recovery. Record any unreachable scenario as untested.
+- [x] Exercise a player-owned skill with the owner on each side. Record Perfect, ordinary success, failed press and real expiry. Delay one grade across a due effect key.
+- [x] Check matching serials and ordered outcomes on both sides. Confirm no early key removal or double effect, and no leaked pause after recovery. Record any unreachable scenario as untested.
 
 ## Verification
+
+**Follow Up, Steam 23765773, changes over `9ba3295`.** The first delayed run found a 50 ms anticipation before the first ownership sample. On the retry the bridge held the first key on both games until each received the opening grant. P2 earned Perfect. At 40/80 ms simulated delay with ±15 ms jitter and seed 42, both verified it 725 ms after proposal. The delay spanned the nominal time of the next effect. Each observer read key 4 at 1.0166666507721 seconds directly from the live timeline map during the wait, then saw one effect callback and one dispatch at that same time. Both games reported two damage notifications for the single effect, matched turn two, resumed live control and closed normally.
+
+`CheckTransitions.lean --effect` verified all five serials, observed grade before both damage reports, checked the two maps and required live control after the turn change. The checker rejects a queue-only sample, a missing or repeated effect and a changed timestamp. The test uses two real processes on one PC and no physical controller input.
 
 Steam build 23765773 with the original co-op mod v0.9.6 and the private bridge based on `bfb7476`. The [unattended launcher](../../NativeCoop.Tests/Testing.md#automated-windows-test-without-a-mount) verified 39 runtime files, two separate title screens and separate profile handshakes. The first trial exposed a missing output argument on the real `HasForcedAutoAttack` hook. The bridge now re-reads the pure predicate under a reentry guard. The retry reached Verso on turn 1 on both sides. Lean checked map arrival, trial selection and battle entry in order. Both test processes closed, the bridge was restored and the junction detached.
 
@@ -27,7 +31,7 @@ Lean checked the consecutive traces (four events for Attack and five for each Re
 
 The test driver after `5f4481b` queues the current Perfect Recovery using the native stats method on disposable copies. The first attempt stopped at serial six. UE4SS returned a Lua table from `GetForcedSkillPreviousTargets` rather than a reflected array. The adapter now validates both representations and rejects missing or noncontiguous indices. The retry verified the skill at serial six and counted one `ExecuteSkillScript` per game. With forced auto-attack added, the real pool had multiple eligible heroes. Both games verified target 6, each called `ExecuteAttackAction` once with the same pending skill still present, and both reached Monoco on turn three. An earlier seed selected target 7 on both copies. Lean accepted the six serials of each successful follow-up recording.
 
-**Still untested in the live game.** Holding a known due effect in the middle of a delayed grade and observing that exact map key remain until release. The verified real-time expiry and a stale clock do not establish that a live key was present. The simulated test holds action 4 until verification. These runs cover player actions, not an incoming enemy hit.
+**Limits.** Perfect Recovery by itself only demonstrated the timer path. The Follow Up run above adds direct map evidence. An in-flight tick with sequence time already at the key is exercised in the Lua fixture and Kismet proof. The paused real games did not need to advance their sequence clocks while waiting. These runs cover player actions. An incoming enemy hit still needs live testing.
 
 ## Relevant files
 

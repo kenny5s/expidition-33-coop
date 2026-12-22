@@ -144,20 +144,83 @@ private def overview := [tower,"V","inventory.1"]
 #guard !inventoryReturned (sampleInventory.set 4 (menuKey "row.2.2.3.0123456789ABCDEF.0.B")) overview overview
 #guard !inventoryReturned (sampleInventory.set 5 (menuKey "back.row.1.1.3.0123456789ABCDEF.1.A")) overview overview
 
+-- Follow Up on the reviewed build has one actual effect on track zero.
+-- The sampling code runs in the private driver, never in the player package.
+private def effectTrace (lines : List String) : Option String := do
+  let mut events := []
+  for line in lines do
+    let row := (line.replace "\r" "").splitOn " "
+    match row with
+    | ["add","4",t] => events := ("add",t) :: events
+    | ["queue","4",t,"from","1"] => events := ("queue",t) :: events
+    | ["pending","4",t,"map","tick",tick] =>
+      guard (positive tick)
+      events := ("pending",t) :: events
+    | ["effect",t] => events := ("effect",t) :: events
+    | ["dispatch","4",t] => events := ("dispatch",t) :: events
+    | "FAIL" :: _ | "probe" :: _ | "effect" :: _ | "pending" :: _ | _ :: "4" :: _ => none
+    | _ => pure ()
+  let [("add",a),("queue",q),("pending",p),("effect",e),("dispatch",d)] := events.reverse | none
+  let ["1",fraction] := a.splitOn "." | none
+  guard (!fraction.isEmpty && fraction.toList.all Char.isDigit && a == q && a == p && a == e && a == d)
+  return a
+
+private def fixture := ["add 4 1.016", "queue 4 1.016 from 1","pending 4 1.016 map tick 42",
+  "effect 1.016", "dispatch 4 1.016"]
+#guard effectTrace fixture == some "1.016"
+#guard (effectTrace (fixture.eraseIdx 2)).isNone
+#guard (effectTrace (fixture ++ ["effect 1.016"])).isNone
+#guard (effectTrace (fixture.set 3 "effect 1.017")).isNone
+#guard (effectTrace (fixture.set 2 "effect 1.016")).isNone
+#guard (effectTrace (fixture.set 2 "pending 4 1.016 queue tick 42")).isNone
+
+private def checkEffects (path : String) (keys : List String) : IO Unit := do
+  let [_,_,_,pick,grade] := keys | throw (IO.userError "Expected pick and grade")
+  unless path.endsWith ".log" && keys.take 3 == (victoryRoute "2").take 3 &&
+      pick == s!"pick.{tower}.1.1.7.5.FollowUp.3" && grade.startsWith "grade." &&
+      decisions 1 [pick,grade] do throw (IO.userError "Different trial or skill")
+  let base := path.take (path.length - 4)
+  let trace : String → IO String := fun (side : String) => do
+    let lines ← IO.FS.readFile (base ++ "/" ++ side ++ "-mail/attack.txt")
+    let some key := effectTrace (lines.splitOn "\n")
+      | throw (IO.userError s!"Missing or out-of-order effect on {side}")
+    return key
+  let host ← trace "host"
+  let guest ← trace "join"
+  unless host == guest do throw (IO.userError "Different effect times")
+  IO.println s!"Both observers found effect 4 pending at {host} and dispatched it once."
+
 def main (args : List String) : IO Unit := do
   let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
   let inventory := flags == ["--inventory"]
-  unless flags == [] || flags == ["--tower-victory"] || inventory do throw (IO.userError "Unknown option")
+  let effect := flags == ["--effect"]
+  unless flags == [] || flags == ["--tower-victory"] || inventory || effect do throw (IO.userError "Unknown option")
   let mut head : Head := {}
   let mut keys := []
   let mut host := []
   let mut guest := []
+  let mut observedHost := false
+  let mut observedGuest := false
+  let mut matched := false
+  let mut live := false
   for line in (← IO.FS.readFile path).splitOn "\n" do
     let words := (line.replace "\r" "").splitOn " "
     if !flags.isEmpty && (words.contains "conflict" || words.contains "scriptError") then
       throw (IO.userError "Campaign conflict during trial")
+    if effect && (words.drop 1).take 7 == ["Matched","choice",tower,"encounter","1","turn","2"] then
+      matched := observedHost && observedGuest
+    if effect && matched && words[1]? == some "campaignhost" then
+      live := (words.drop 2).take 4 == ["live","/","campaignjoin","live"]
     let _ :: who :: fields := words | continue
     if who != "Host" && who != "Guest" then continue
+    if effect && fields[2]? == some "BP_Battle_SkillScript_Verso_Followup_C" &&
+        (fields[3]? != some "0" || fields[9]? != some "0") then
+      let graded := head.serial == 5 &&
+        (if who == "Host" then head.host else head.guest) == some .verified
+      unless graded && fields[3]? == some "1" && fields[9]? == some "2" &&
+          fields[5]? == some "a" && fields[6]? == some ((head.key.splitOn ".").getLast?.getD "") do
+        throw (IO.userError "Early or mismatched Follow Up effect")
+      if who == "Host" then observedHost := true else observedGuest := true
     let "script" :: rest := fields.dropWhile (· != "script") | do
       if head.complete && (head.key == s!"towerexit.{tower}.1.0.25.1" ||
           (inventory && head.key.startsWith (menuKey "back.row."))) then
@@ -182,6 +245,9 @@ def main (args : List String) : IO Unit := do
     unless inventoryReturned keys.reverse host guest do
       throw (IO.userError "Missing matching menu highlights or return to overview")
     IO.println "Both bridges verified both enabled highlights and returned to the overview."
+  else if effect then
+    unless matched && live do throw (IO.userError "Missing approved hits or live second turn")
+    checkEffects path keys.reverse
   else if !flags.isEmpty then
     unless returned keys.reverse host guest do
       throw (IO.userError "Missing first trial victory or matching return to exploration")

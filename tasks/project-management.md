@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next offline** — [T004](004-defense-windows/README.md) needs a safe gate before the native jump counter. **Next in Unreal** — [T002](002-live-combat-guards/README.md) needs a skill with an identifiable pending effect during QTE agreement.
+**Next offline** — [T004](004-defense-windows/README.md) needs a safe gate before the native jump counter. **Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers.
 
 ## Design declarations
 
@@ -47,7 +47,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | Task | Status | Requirement | Invariants | Builds on |
 | --- | --- | --- | --- | --- |
 | [T001 · Check forced actions and QTE deadlines offline](001-offline-combat-guards/README.md) | Done | R03 | I02, I03, I04, I05 | — |
-| [T002 · Verify the combat hooks in Unreal](002-live-combat-guards/README.md) | Active | R03 | I02, I03, I04, I05 | [T001](001-offline-combat-guards/README.md) |
+| [T002 · Verify the combat hooks in Unreal](002-live-combat-guards/README.md) | Done | R03 | I02, I03, I04, I05 | [T001](001-offline-combat-guards/README.md) |
 | [T003 · Commit one host-ordered combat event](003-host-combat-events/README.md) | Done | R03 | I01, I02, I03, I05 | — |
 | [T004 · Resolve defense on the assigned controller](004-defense-windows/README.md) | Active | R04 | I02, I03, I04, I05 | [T003](003-host-combat-events/README.md) |
 | [T005 · Resolve dependent effects before the next use](005-effect-order/README.md) | Done | R04 | I03, I04, I05, I06 | [T003](003-host-combat-events/README.md) |
@@ -59,7 +59,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | [T011 · Assign named controllers to characters and Party](011-controller-grants/README.md) | Active | R06 | I02, I04, I07 | — |
 | [T012 · Extend the session to six connected PCs](012-multiple-clients/README.md) | Active | R07 | I01, I02, I03, I04, I07 | [T003](003-host-combat-events/README.md), [T011](011-controller-grants/README.md) |
 | [T013 · Recover safely after a mismatch or disconnect](013-conflict-recovery/README.md) | Done | R08 | I01, I03, I05, I07 | [T003](003-host-combat-events/README.md) |
-| [T014 · Validate a complete private trial on two PCs](014-two-pc-trial/README.md) | Waiting | R08 | I01, I02, I03, I04, I05, I06, I07 | [T002](002-live-combat-guards/README.md) |
+| [T014 · Validate a complete private trial on two PCs](014-two-pc-trial/README.md) | Live check | R08 | I01, I02, I03, I04, I05, I06, I07 | [T002](002-live-combat-guards/README.md) |
 | [T015 · Close one combat-model coverage gap](015-mechanics-evidence/README.md) | Done | R04 | I05, I06 | — |
 | [T016 · Keep exploration smooth across a transition](016-exploration/README.md) | Done | R02 | I02, I03, I07 | — |
 | [T017 · Download the host checkpoint at session start](017-session-start/README.md) | Done | R01 | I01, I03, I07 | [T010](010-campaign-saves/README.md) |

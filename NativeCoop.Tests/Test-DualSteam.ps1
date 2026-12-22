@@ -12,6 +12,8 @@ param(
     [switch]$InventoryTest,
     [switch]$AttackTest,
     [switch]$RecoveryTest,
+    [switch]$FollowUpSkill,
+    [ref]$SessionLog,
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
     [ValidateSet('None','Queue','Auto')][string]$FollowUp='None',
@@ -87,9 +89,10 @@ if ($PrivateCampaign -and $MenuTestSeconds) {throw 'Choose a menu test or a priv
 if ($FirstTrial -and (!$PrivateCampaign -or $Action -ne 'Run')) {throw 'FirstTrial requires a private campaign run.'}
 if ($StopAtChoice -and !$FirstTrial) {throw 'StopAtChoice needs FirstTrial.'}
 if ($AttackTest -and (!$privateTree -or !$FirstTrial -or $StopAtChoice)) {throw 'Attack test requires a private first trial.'}
-if ($RecoveryTest -and !$AttackTest) {throw 'Recovery requires a private attack test.'}
+$timedSkill=$RecoveryTest -or $FollowUpSkill
+if ($timedSkill -and (!$AttackTest -or ($RecoveryTest -and $FollowUpSkill))) {throw 'Select one skill in a private attack test.'}
 if (!$RecoveryTest -and $FollowUp -ne 'None') {throw 'Forced follow-up requires a private Recovery test.'}
-if (!$RecoveryTest -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Press and GuestOwner require a private Recovery test.'}
+if (!$timedSkill -and ($Press -ne 'm' -or $GuestOwner)) {throw 'Press and GuestOwner require a timed skill.'}
 if ($InventoryTest -and (!$privateTree -or !$PrivateCampaign -or $FirstTrial -or $SoloLoad -or $Action -ne 'Run')) {
     throw 'Inventory test requires a separate private campaign run.'
 }
@@ -153,7 +156,8 @@ if ($FirstTrial -or $InventoryTest) {
     $attach='firstTrial(Config,Entry)'
     if ($AttackTest) {
         $code=[IO.File]::ReadAllText("$PSScriptRoot\AttackTrial.lua")+"`n"+$code
-        $attach+=' attackTrial(Config,Entry,'+$RecoveryTest.ToString().ToLowerInvariant()+',"'+$Press.ToLowerInvariant()+'",'+$GuestOwner.ToString().ToLowerInvariant()+',"'+$FollowUp.ToLowerInvariant()+'")'
+        $skill=if ($FollowUpSkill) {'"FollowUp"'} elseif ($RecoveryTest) {'"PerfectRecovery"'} else {'nil'}
+        $attach+=' attackTrial(Config,Entry,'+$skill+',"'+$Press.ToLowerInvariant()+'",'+$GuestOwner.ToString().ToLowerInvariant()+',"'+$FollowUp.ToLowerInvariant()+'")'
     }
     $code=$code.Replace($point,'if not Entry then Entry=require("encounter") '+$attach+' end')
     if ($InventoryTest -or $AttackTest) {
@@ -207,6 +211,7 @@ if ($PrivateCampaign -and $Action -eq 'Run') {
     $pair=[IO.File]::ReadAllText("$session\prepared")
     if ($pair -cnotmatch '^[a-f0-9]{32} [a-f0-9]{32}$') {throw 'Bad test IDs'}
     "Two private copies under $session"
+    if ($SessionLog) { $SessionLog.Value="$session.log" }
 }
 foreach ($role in 'host','join') {
     $key=[guid]::NewGuid().ToString('N')
@@ -437,11 +442,11 @@ try {
                 if ($log -match '\b(conflict|scriptError)\b') {throw 'Private attack conflict.'}
                 foreach ($p in $profiles) {
                     $path="$($p.Mail)\attack.txt"
-                    if ((Test-Path -LiteralPath $path) -and (Get-Content -LiteralPath $path -Tail 1) -match '^FAIL') {
+                    if ((Test-Path -LiteralPath $path) -and (Get-Content -LiteralPath $path) -match '^(FAIL|probe error)') {
                         throw "Attack stopped on $($p.Role). See the private attack log."
                     }
                 }
-                $attack=if ($RecoveryTest) {'5\.PerfectRecovery'} else {'1\.Attack'}
+                $attack=if ($FollowUpSkill) {'5\.FollowUp'} elseif ($RecoveryTest) {'5\.PerfectRecovery'} else {'1\.Attack'}
                 $commit='script 4 v pick\.Level_Side_CleasTower@1\.1\.1\.\d+\.'+$attack+'\.\d+'
                 $seat=if ($GuestOwner) {2} else {1}
                 $grade='script 5 v grade\.Level_Side_CleasTower@1\.1\.1\.\d+\.\d+\.'+$seat+'\.1\.'+$Press+'0\b'
@@ -457,7 +462,7 @@ try {
                     }
                 }
                 if ($log -match "Host .* $commit" -and $log -match "Guest .* $commit" -and
-                    (!$RecoveryTest -or ($log -match "Host .* $grade" -and $log -match "Guest .* $grade")) -and
+                    (!$timedSkill -or ($log -match "Host .* $grade" -and $log -match "Guest .* $grade")) -and
                     $turnTwo -and
                     ($log -match 'campaignhost \w+ / campaignjoin \w+' | Select-Object -Last 1) -match 'campaignhost live / campaignjoin live') {
                     $matched=$true
