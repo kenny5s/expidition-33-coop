@@ -249,6 +249,13 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
           for rolled in [true,false] do
             let ok := Victory.canRelease result pending same held rolled
             out.putStrLn s!"VR {result} {pending} {bit same} {bit held} {bit rolled} {bit ok}"
+  for word in [0,1,15,65535,2147483647,4294967295] do
+    for count in [1:33] do
+      out.putStrLn s!"FR {word} {count} {Kismet.forcedRank word count}"
+  for waiting in [true,false] do
+    for time in [0,1,999,1000,1001,12500,300000] do
+      for deadline in [0,1,999,1000,1001,12500,300000] do
+        out.putStrLn s!"QT {bit waiting} {time} {deadline} {Kismet.visibleTime waiting time deadline}"
   for prior in ["-", "p0", "s1,p10"] do
     for grade in [CombatChoice.Grade.perfect, .success, .failedPress, .expired] do
       for track in [0,1,10,255,256] do

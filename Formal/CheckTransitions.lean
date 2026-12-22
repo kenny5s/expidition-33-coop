@@ -50,6 +50,8 @@ private def victoryRoute (turn : String) : List String :=
 private def positive (s : String) : Bool :=
   s.toNat?.any fun n => n > 0 && toString n == s
 
+private def slot (s : String) : Bool := positive s && s.toNat?.any (· ≤ 32)
+
 private def decisions (lastTurn : Nat) (keys : List String) : Bool := Id.run do
   let mut prior := 0
   for key in keys do
@@ -61,6 +63,11 @@ private def decisions (lastTurn : Nat) (keys : List String) : Bool := Id.run do
     | "pick", actor :: action :: skill :: targets =>
       if !positive actor || !action.toNat?.any (· ≤ 255) || skill == "None" || skill.isEmpty ||
           targets.isEmpty || targets.length > 32 || !targets.all positive then return false
+    | "forced", [actor,team,target] =>
+      if !slot actor || !["p","e"].contains team || !slot target then return false
+    | "forced", actor :: "skill" :: label :: allow :: targets =>
+      if !slot actor || label.isEmpty || label.length > 160 || label == "None" ||
+          !["0","1"].contains allow || targets.length > 32 || !targets.all slot then return false
     | "grade", [h,g,seat,ordinal,result] =>
       if !positive h || !positive g || !["1","2","3"].contains seat || !positive ordinal ||
           !ordinal.toNat?.any (· ≤ 128) || !["p","s","f","m"].contains (result.take 1) ||
@@ -85,6 +92,10 @@ private def exampleWorld := [tower,"W","Hero","last","turn","8","hits","14"]
 private def inserted (k : String) :=
   (victoryRoute "8").take 3 ++ [k] ++ (victoryRoute "8").drop 3
 #guard returned (inserted s!"pick.{tower}.1.4.2.5.Recovery.1") exampleWorld exampleWorld
+#guard returned (inserted s!"forced.{tower}.1.4.2.e.1") exampleWorld exampleWorld
+#guard returned (inserted s!"forced.{tower}.1.4.2.skill.Recovery_C.1.1") exampleWorld exampleWorld
+#guard !returned (inserted s!"forced.{tower}.1.4.2.p.0") exampleWorld exampleWorld
+#guard !returned (inserted s!"forced.{tower}.1.4.2.skill.Recovery_C.2") exampleWorld exampleWorld
 #guard returned (inserted s!"grade.{tower}.1.4.11.12.2.1.p0") exampleWorld exampleWorld
 #guard !returned (inserted s!"grade.{tower}.1.9.11.12.2.1.p0") exampleWorld exampleWorld
 #guard !returned (inserted s!"grade.{tower}.1.4.11.12.2.1.p256") exampleWorld exampleWorld

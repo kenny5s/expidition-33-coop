@@ -32,6 +32,26 @@ local function release(v)
     v.held=false
 end
 
+-- Only hide a queued skill during the synchronous call to the empty
+-- TryProcessForcedSkill branch. Never replace a new game-owned queue.
+local function restoreSkill(p)
+    if p and p.hidden and valid(p.stats) then
+        if not valid(p.stats.ForcedSkillOnNextTurn) and valid(p.skill) then
+            p.stats.ForcedSkillOnNextTurn=p.skill
+        end
+        assert(valid(p.skill) and valid(p.stats.ForcedSkillOnNextTurn) and
+            p.skill:GetAddress()==p.stats.ForcedSkillOnNextTurn:GetAddress(),"forced queue not restored")
+        p.hidden=false
+    end
+end
+
+local function clearForced(r)
+    local ok,err=pcall(restoreSkill,r.forced)
+    release(r.forced)
+    r.forced=nil
+    if not ok then stop(r,err) end
+end
+
 local function clearCombat(r)
     local g=r.grade
     if g then
@@ -45,13 +65,14 @@ local function clearCombat(r)
 end
 
 function Tx.reset()
-    if run then release(run.victory) release(run.turn) release(run.freeze) clearCombat(run) end
+    if run then release(run.victory) release(run.turn) release(run.freeze) clearCombat(run) clearForced(run) end
     run=nil
 end
 function Tx.leave()
     local r=run
     if not r then return end
-    if r.grade and r.grade.held or r.pick then stop(r,"travel during combat decision") end
+    if r.grade and r.grade.held or r.pick or r.forced then stop(r,"travel during combat decision") end
+    clearForced(r)
     clearCombat(r)
     if r.victory and r.victory.held then
         stop(r,"travel during victory hold")
@@ -104,6 +125,10 @@ function Tx.gradeHeld()
     return run and run.grade and run.grade.held or false
 end
 
+function Tx.forcedHeld()
+    return run and run.forced and run.forced.held or false
+end
+
 local trackCombat
 
 -- A local pad can advance an early choice even when the relay is neutral.
@@ -114,6 +139,7 @@ local function turn(r,frame,waiting,tick)
     local c=frame.combat
     local choosing=c and c.cue==":t1:-" and frame.action:sub(1,7)=="choose:" and frame.round>0
     trackCombat(r,frame,choosing,waiting,tick)
+    if r.forced then return end
     local prior=r.turn
     local same=choosing and prior and prior.encounter==c.encounter and prior.round==frame.round
         and prior.action==frame.action
@@ -387,6 +413,219 @@ local targeting="/Game/jRPGTemplate/Blueprints/Components/AC_jRPG_TargetingManag
 local timeline="/Game/Gameplay/Battle/SkillCombos/BP_BattleSequenceTimeline"
 local function yes(v) return v==true or v==1 end
 
+-- The player-turn Blueprint checks auto attack before inspecting the queue.
+-- Both branches bypass ConfirmTarget. A neutral team falls through to the
+-- empty queue, whose output can defer StartPlayerTurnChoice as well.
+local statsClass="/Game/jRPGTemplate/Blueprints/Components/AC_jRPG_CharacterBattleStats"
+local targetsClass="/Game/Gameplay/Battle/Targeting/FL_TargetingHelpers"
+local function sameObject(x,y)
+    return valid(x) and valid(y) and x:GetAddress()==y:GetAddress()
+end
+
+local function hideSkill(p)
+    local s=p.stats
+    if valid(s.ForcedSkillOnNextTurn) then
+        assert(sameObject(p.skill,s.ForcedSkillOnNextTurn),"changed queue during hold")
+        p.hidden=true
+        s.ForcedSkillOnNextTurn=nil
+        assert(not valid(s.ForcedSkillOnNextTurn),"cannot defer forced skill")
+    end
+end
+
+local function checkAuto(r,ctx,out)
+    if not valid(r.pc) or not r.pc:IsInBattle() then return end
+    local m=r.pc.AC_jRPG_BattleManager
+    local a=valid(m) and m.CurrentCharacter
+    local s=ctx:get()
+    if not valid(a) or yes(a["Enemy?"]) or not sameObject(a.AC_jRPG_CharacterStats,s)
+        or r.pc:GetWorld():GetAddress()~=r.world then return end
+    local auto=yes(out:get())
+    local skill=s.ForcedSkillOnNextTurn
+    local p=r.forced
+    if not p and not auto and not valid(skill) then return end
+    if p and p.resuming and not p.used and not r.failed and sameObject(p.stats,s) and p.auto==auto then
+        p.used=true
+        return
+    end
+    local first=not p
+    if first then
+        p={stats=s,actor=a,manager=m,round=m.TurnCount,auto=auto,skill=valid(skill) and skill or nil}
+        r.forced=p
+    end
+    if not first or r.failed or not r.forcedHooks then out:set(false) end
+    assert(sameObject(p.stats,s),"overlapping forced players")
+    hideSkill(p)
+    assert(first and r.forcedHooks and not r.failed,"duplicate or unsupported forced turn")
+    p.awaitTeam=auto
+end
+
+local function getTeam(r,ctx,out)
+    local p=r.forced
+    if not p or not p.auto or not sameObject(p.stats,ctx:get()) then return end
+    if p.resuming and p.used and not p.teamPassed then
+        if not r.failed and out:get()==p.team then p.teamPassed=true return end
+        out:set(0)
+        hideSkill(p)
+        error("changed forced team")
+    end
+    if not p.awaitTeam then return end
+    p.awaitTeam=false
+    p.team=out:get()
+    out:set(0)
+    assert(out:get()==0 and (p.team==1 or p.team==2),"unsupported forced team")
+end
+
+local function checkedQueue(r,ctx,out)
+    local p=r.forced
+    if not p or not sameObject(p.stats,ctx:get()) then return end
+    if p.resuming and p.used and not p.auto and not p.consumed and not r.failed then
+        p.consumed=true
+        assert(not valid(p.stats.ForcedSkillOnNextTurn) and yes(out:get())~=p.allow,
+            "forced skill result changed")
+        return
+    end
+    local empty=not yes(out:get())
+    out:set(true)
+    restoreSkill(p)
+    assert(not p.deferred and empty and yes(out:get()) and not p.awaitTeam,"cannot defer forced choice")
+    p.deferred=true
+end
+
+local function playerTurn(r,ctx)
+    local p=r.forced
+    if not p or not sameObject(p.manager,ctx:get()) then return end
+    restoreSkill(p)
+    if p.resuming then
+        assert(not p.returned and p.used and (p.auto and p.targeted or not p.auto and p.consumed),
+            "forced action missing native evidence")
+        p.returned=true
+        return
+    end
+    assert(p.deferred and not p.world,"forced turn did not stop")
+    p.world,p.statics=r.pc:GetWorld(),require("UEHelpers").GetGameplayStatics()
+    assert(not paused(p),"forced turn already paused")
+    p.statics:SetGamePaused(p.world,true)
+    p.held=paused(p)
+    assert(p.held,"forced turn pause rejected")
+end
+
+-- Array_Random consumes a draw as usual. Its caller-local out array has
+-- identical entries, so the native random index cannot affect the target.
+-- No array or parameter wrapper survives this callback.
+local function pool(r,context,out,team)
+    local p=r.forced
+    if not p or not p.resuming or not p.teamPassed or p.targeted or
+        not sameObject(context:get(),p.manager) then return end
+    assert(p.team==team,"wrong forced pool")
+    local array=out:get()
+    local seen,chosen={},nil
+    assert(#array==p.count and #array>0,"changed forced pool size")
+    array:ForEach(function(_,param)
+        local obj=param:get()
+        local n=assert(p.pool[obj:GetAddress()],"unexpected forced candidate")
+        assert(valid(obj) and not seen[n],"invalid forced candidate")
+        seen[n]=true
+        if n==p.target then chosen=obj end
+    end)
+    assert(valid(chosen),"missing forced candidate")
+    array:ForEach(function(_,param)
+        param:set(chosen)
+        assert(sameObject(param:get(),chosen),"cannot bind forced target")
+    end)
+    p.targeted=true
+end
+local function heroes(r,_,context,out) pool(r,context,out,1) end
+local function enemies(r,_,context,out) pool(r,context,out,2) end
+
+function Tx.forcedRank(word,count)
+    return 1+word%count
+end
+
+local function forcedKey(r,p,f,seed)
+    local m,c=p.manager,f.combat
+    assert(c and c.encounter==r.battle and f.round==p.round and f.round>0 and
+        valid(m) and m:GetAddress()==r.manager and sameObject(m,r.pc.AC_jRPG_BattleManager)
+        and sameObject(p.actor,m.CurrentCharacter) and sameObject(p.actor,c.active.object)
+        and sameObject(p.stats,p.actor.AC_jRPG_CharacterStats) and m.TurnCount==p.round
+        and not valid(p.actor.CurrentBattleSkill) and not yes(m.CurrentTurn_CanChooseAction)
+        and r.pc:GetWorld():GetAddress()==r.world and r.pc:IsInBattle() and p.held and paused(p)
+        and not table.concat(c.life):find("q"),"changed forced actor, turn or world")
+    local slot=assert(c.byAddress[p.actor:GetAddress()])
+    assert(c.kinds[slot]=="p" and c.life[slot]=="a","inactive forced actor")
+    local q=p.stats.ForcedSkillOnNextTurn
+    assert(sameObject(p.skill,q) or p.skill==nil and not valid(q),"changed forced queue")
+    -- The same slot number can refer to a new summon, or to a new
+    -- instance with the same class and name. Addresses stay local.
+    local roster={}
+    for i,id in ipairs(c.ids) do
+        local obj=f.actors[id].object
+        assert(valid(obj) and c.byAddress[obj:GetAddress()]==i,"changed forced slot")
+        roster[i]=table.concat({id,c.kinds[i],c.life[i],obj:GetAddress()},":")
+    end
+    local identity=table.concat(roster,"|")
+    assert(not p.identity or p.identity==identity,"changed forced roster")
+    p.identity=identity
+    local ids={r.battle,p.round,slot}
+    if p.auto then
+        local kind=p.team==1 and "p" or "e"
+        local eligible={}
+        p.pool={}
+        for i,id in ipairs(c.ids) do
+            if c.kinds[i]==kind and c.life[i]=="a" then
+                local obj=f.actors[id].object
+                p.pool[obj:GetAddress()]=i
+                eligible[#eligible+1]=i
+            end
+        end
+        p.count=#eligible
+        assert(p.count>0 and seed,"missing forced candidates or host seed")
+        local event="auto|"..r.map.."|"..table.concat(ids,".").."|"..kind
+        p.target=eligible[Tx.forcedRank(require("rolls").word(seed,event,0),p.count)]
+        ids[4],ids[5]=kind,p.target
+    else
+        local label=name(q:GetClass())
+        assert(label~="None" and #label<=160 and label:match("^[%w_%-]+$"),"invalid forced skill")
+        local targets=q:GetForcedSkillPreviousTargets()
+        local allow=q:DoesForcedSkillAllowPlayerChoice()
+        assert((yes(allow) or allow==false or allow==0) and #targets<=32,"invalid queued action")
+        p.allow=yes(allow)
+        ids[4],ids[5],ids[6]="skill",label,p.allow and 1 or 0
+        targets:ForEach(function(i,v)
+            local n=assert(c.byAddress[v:get():GetAddress()],"unknown forced target")
+            assert(c.kinds[n]~="x" and i==#ids-5,"invalid forced target")
+            ids[#ids+1]=n
+        end)
+        assert(#ids==6+#targets,"incomplete forced targets")
+    end
+    return table.concat(ids,".")
+end
+
+local function prepareForced(r,settings,tick)
+    local p=r.forced
+    local seed=settings and settings.seed
+    p.first=p.first or tick
+    assert(tick-p.first<=600 and p.held and paused(p),"lost forced turn hold")
+    p.ready=nil
+    if not seed or not p.frame or tick~=r.tick then return end
+    p.ready=tick
+    local key=forcedKey(r,p,p.frame,seed)
+    if p.key then
+        assert(p.key==key and p.seed==seed,"changed forced decision")
+        return
+    end
+    p.key,p.seed=key,seed
+    Tx.request("forced",key,nil,function()
+        assert(r.forced==p and p.ready==r.tick and r.forcedHooks,"stale forced frame or missing hooks")
+        assert(forcedKey(r,p,p.frame,p.seed)==key,"changed forced decision at release")
+        p.resuming=true
+        local ok=pcall(function() p.manager:OnPlayerCharacterTurnStart() end)
+        p.resuming=false
+        restoreSkill(p)
+        assert(ok and p.returned and not r.failed,"forced turn replay refused")
+        clearForced(r)
+    end)
+end
+
 -- ConfirmTarget checks ValidateTargetCandidates before RequestActionExecution.
 -- Retain only positions in the ordered local roster. A peer cannot supply
 -- a skill name, change the highlighted target or grant a failed predicate.
@@ -475,11 +714,61 @@ end
 
 local function holdGrade(r,g)
     checkWindow(r,g)
+    g.waiting=true
     g.world,g.statics=r.pc:GetWorld(),require("UEHelpers").GetGameplayStatics()
     assert(not paused(g),"QTE pause already owned")
     g.statics:SetGamePaused(g.world,true)
     g.held=paused(g)
     assert(g.held,"QTE pause rejected")
+end
+
+-- TickBattleSequenceTimeline checks this out parameter before Map_Find,
+-- dispatch and Map_Remove. Pausing the world alone cannot stop a tick
+-- already in flight. Never write the sequence player or advance its map.
+function Tx.visibleTime(waiting,time,deadline)
+    if waiting and time>=deadline then return deadline-0.001 end
+    return time
+end
+
+local function nextAction(t,deadline)
+    local action
+    t.CurrentBattleSequenceTimeline:ForEach(function(k,v)
+        if k:get()==deadline then
+            action=v:get().ActionType_7_0B741BF041C3787D2F89AEB5282B2A8B
+            return true
+        end
+    end)
+    return action
+end
+
+local function timelineClock(r,ctx,out)
+    local g=r.grade
+    if not g or g.applied then return end
+    local t=ctx:get()
+    if not valid(t) or t:GetAddress()~=g.addr then return end
+    local time,deadline=out:get(),t.NextBattleSequenceActionTime
+    assert(type(time)=="number" and type(deadline)=="number" and math.abs(time)<1000000 and
+        math.abs(deadline)<1000000,"invalid sequence clock")
+    if time<deadline then return end
+    local waiting=g.waiting or r.failed
+    if not waiting then
+        -- Leave the owner's real expiry callback and non-effect keys
+        -- reachable. Never infer a miss from elapsed time. A malformed
+        -- timeline with an effect before expiry has no safe continuation.
+        local ok,action=pcall(nextAction,t,deadline)
+        if ok and (action==0 or action==2 or action==3) then return end
+    end
+    out:set(Tx.visibleTime(true,time,deadline))
+    assert(out:get()<deadline,"timeline hold rejected")
+    assert(waiting,"effect or unknown key before QTE result")
+end
+
+local function effectReached(r,ctx)
+    local g=r.grade
+    if g and not g.applied and ctx:get():GetAddress()==g.addr then
+        -- Observation only. The earlier clock check is the actual gate.
+        stop(r,"skill effect bypassed QTE agreement")
+    end
 end
 
 local function playGrade(r,g)
@@ -612,6 +901,11 @@ end
 
 trackCombat=function(r,f,choosing,waiting,tick)
     r.tick=tick
+    if r.forced then
+        assert(not choosing and not r.pick and not Tx.turnHeld() and not Tx.gradeHeld(),
+            "forced turn overlaps another decision")
+        r.forced.frame=f
+    end
     local c=f.combat
     local a=c and c.attack
     if r.attack~=a then
@@ -637,6 +931,14 @@ trackCombat=function(r,f,choosing,waiting,tick)
 end
 
 local hooks={
+    {timeline,"GetCurrentBattleSequenceTime",timelineClock},
+    {timeline,"OnSkillEffectReached",effectReached},
+    {statsClass,"TryProcessForcedSkill",checkedQueue},
+    {statsClass,"GetTeam",getTeam},
+    {targetsClass,"GetAllAliveHeroes",heroes},
+    {targetsClass,"GetAllAliveEnemies",enemies},
+    {manager,"OnPlayerCharacterTurnStart",playerTurn},
+    {statsClass,"HasForcedAutoAttack",checkAuto},
     {targeting,"ValidateTargetCandidates",validate},
     {timeline,"OnSkillComboWindowPreReached",preWindow},
     {timeline,"OnSkillComboWindowStartReached",startWindow},
@@ -661,7 +963,9 @@ local function install(spec)
     if bound[path]==fn:GetAddress() then return true end
     local a,b=RegisterHook(path,function(...)
         local r=run
-        if not r or not r.world or r.failed and callback~=overlap and callback~=interact and callback~=validate then return end
+        if not r or not r.world or r.failed and callback~=overlap and callback~=interact and callback~=validate
+            and callback~=checkAuto and callback~=checkedQueue and callback~=getTeam and callback~=playerTurn
+            and callback~=timelineClock then return end
         local ok,err=pcall(callback,r,...)
         if not ok then stop(r,err) end
     end)
@@ -688,19 +992,22 @@ function Tx.begin(pc,frame,guest,tick)
         r.battle,r.result,r.inventory=nil,nil,false
         Tx.request("map","arrive")
     end
-    if tick>=r.retry or frame.mode=="B" and (not r.pickHook or frame.skill and not r.comboHooks) then
+    if tick>=r.retry or frame.mode=="B" and (not r.pickHook or not r.forcedHooks or frame.skill and not r.comboHooks) then
         r.retry=tick+40
-        local parents,combos=0,0
+        local parents,combos,forced=0,0,0
         for _,spec in ipairs(hooks) do
             local ok,linked=pcall(install,spec)
             if not ok then stop(r,linked) break end
             if linked and (spec[3]==register or spec[3]==executed) then parents=parents+1 end
             if spec[1]==targeting then r.pickHook=linked end
             if linked and spec[1]==timeline then combos=combos+1 end
+            if linked and (spec[1]==statsClass or spec[1]==targetsClass or spec[3]==playerTurn) then forced=forced+1 end
         end
         r.hasParents=parents==2
-        r.comboHooks=combos==4
+        r.comboHooks=combos==6
+        r.forcedHooks=forced==6
     end
+    if frame.mode=="B" and not r.forcedHooks then stop(r,"missing forced turn hooks") end
 end
 
 -- Entry has resolved the local menu, row or enemy. Preserve the order of
@@ -751,6 +1058,11 @@ end
 
 function Tx.step(settings,tick)
     local r=run
+    if r and r.forced and not r.failed then
+        local ok,err=pcall(prepareForced,r,settings,tick)
+        if not ok then stop(r,err) end
+        if r.forced.ready~=tick then return end
+    end
     if r and not r.failed and settings and (settings.pick or settings.grade) then
         local ok,err=pcall(settings.pick and preparePick or prepareGrade,r,settings.pick or settings.grade,tick)
         if not ok then stop(r,err) end

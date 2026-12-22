@@ -17,6 +17,8 @@ inductive Scene where
   | attack (grade : Grade)
   | effect (windowOpen : Bool)
   | turn (kind : Turn)
+  | deferred (auto : Bool)
+  | tick (due : Bool)
   deriving DecidableEq, Repr
 
 inductive Event where
@@ -26,6 +28,7 @@ inductive Event where
   | remember | notify | interrupt
   | readTimeline | diagnostic | activate
   | checkAuto | randomHero | randomEnemy | autoAttack | checkForced | forceSkill | choose
+  | readTeam | consumeQueue | clock | dispatch | removeKey | queueNext
   deriving DecidableEq, Repr
 
 open Event
@@ -36,10 +39,14 @@ def expected : Scene → List Event
   | .effect false => [activate]
   | .effect true => [diagnostic, activate]
   | .turn .regular => [checkAuto, checkForced, choose]
-  | .turn .heroes => [checkAuto, randomHero, targets, autoAttack]
-  | .turn .enemies => [checkAuto, randomEnemy, targets, autoAttack]
-  | .turn .forcedOnly => [checkAuto, checkForced, targets, forceSkill]
-  | .turn .forcedThenChoose => [checkAuto, checkForced, targets, forceSkill, choose]
+  | .turn .heroes => [checkAuto, readTeam, randomHero, targets, autoAttack]
+  | .turn .enemies => [checkAuto, readTeam, randomEnemy, targets, autoAttack]
+  | .deferred true => [checkAuto, readTeam, checkForced]
+  | .deferred false => [checkAuto, checkForced]
+  | .tick false => [clock]
+  | .tick true => [clock, dispatch, removeKey, queueNext]
+  | .turn .forcedOnly => [checkAuto, checkForced, consumeQueue, targets, forceSkill]
+  | .turn .forcedThenChoose => [checkAuto, checkForced, consumeQueue, targets, forceSkill, choose]
   | .attack .expired => [readTimeline]
   | .attack .failedPress => [readTimeline, attempt, closeWindow, successFalse, perfectFalse,
                              remember, notify, interrupt]
@@ -50,6 +57,7 @@ def expected : Scene → List Event
 inductive Test where
   | either | rejected | input | fresh | successful | perfect | windowOpen
   | auto | otherThanTeamOne | otherThanTeamTwo | forced | allowChoice
+  | due | present
   deriving DecidableEq, Repr
 
 -- The selected follower timeline is fresh and uninterrupted. A failed
@@ -62,11 +70,13 @@ def test (scene : Scene) : Test → Option Bool
   | .successful => some (scene == .attack .success || scene == .attack .perfect)
   | .perfect => some (scene == .attack .perfect)
   | .windowOpen => some (scene == .effect true)
-  | .auto => some (scene == .turn .heroes || scene == .turn .enemies)
+  | .auto => some (scene == .turn .heroes || scene == .turn .enemies || scene == .deferred true)
   | .otherThanTeamOne => some (scene != .turn .heroes)
   | .otherThanTeamTwo => some (scene != .turn .enemies)
   | .forced => some (scene == .turn .forcedOnly || scene == .turn .forcedThenChoose)
-  | .allowChoice => some (scene != .turn .forcedOnly)
+  | .allowChoice => some (scene != .turn .forcedOnly && scene != .deferred true && scene != .deferred false)
+  | .due => some (scene == .tick true)
+  | .present => some true
 
 inductive Op where
   | jump (dst : Nat)
@@ -235,5 +245,98 @@ theorem returned_grade {p : List Op} {cover : List Point} {s : Point} {grade : G
   simp [valid, done, ne, early] at full
   have path : s.trace = expected (.attack grade) := full.2
   cases grade <;> simp [path, expected] at seen ⊢ <;> decide
+
+-- The first pass neutralizes Team, hides the queued skill only during
+-- the empty check, then forces PreventPlayerChoice. The second pass can
+-- expose the original branches only after verifying the same decision.
+def deferred : Turn → Scene
+  | .heroes | .enemies => .deferred true
+  | _ => .deferred false
+
+def guardedTurn (kind : Turn) (side fresh same : Bool) (a b : Transitions.Report)
+    (serial first now stamp : Nat) : Scene :=
+  if kind == .regular || fire side fresh same a b serial first now stamp then .turn kind
+  else deferred kind
+
+theorem forced_requires_verification (kind : Turn) (side fresh same : Bool)
+    (a b : Transitions.Report) (serial first now stamp : Nat) (p : List Op) (cover : List Point) (s : Point)
+    (ok : closed p (guardedTurn kind side fresh same a b serial first now stamp) cover = true)
+    (run : Reach p (guardedTurn kind side fresh same a b serial first now stamp) s)
+    (effect : randomHero ∈ s.trace ∨ randomEnemy ∈ s.trace ∨ targets ∈ s.trace ∨
+      autoAttack ∈ s.trace ∨ consumeQueue ∈ s.trace ∨ forceSkill ∈ s.trace ∨ (kind ≠ .regular ∧ choose ∈ s.trace)) :
+    same = true ∧ a.serial = serial ∧ Transitions.current first now stamp = true ∧ fresh = true ∧
+    a.serial = b.serial ∧ a.key = b.key ∧
+    ((side = true ∧ a.phase = .committed ∧ b.phase = .applied) ∨
+     (side = false ∧ a.phase = .applied ∧ b.phase = .verified)) := by
+  apply verified_only side fresh same a b serial first now stamp
+  have h := (invariant ok run).2.1
+  simp only [valid, Bool.and_eq_true, List.isPrefixOf_iff_prefix] at h
+  have sub := h.1.subset
+  cases denied : fire side fresh same a b serial first now stamp with
+  | true => rfl
+  | false =>
+    rcases effect with he|he|he|he|he|he|⟨hk,he⟩ <;> have contra := sub he <;>
+      cases kind <;> simp [guardedTurn, denied, deferred, expected] at contra <;> contradiction
+
+def forcedRank (word count : Nat) : Nat := 1 + word % count
+
+theorem rank_in_pool (word count : Nat) (populated : 0 < count) :
+    1 ≤ forcedRank word count ∧ forcedRank word count ≤ count := by
+  have h := Nat.mod_lt word populated
+  unfold forcedRank
+  omega
+
+-- The two native draws may choose different indices in local arrays.
+theorem constant_pool (target length i j : Nat) (a : i < length) (b : j < length) :
+    (List.replicate length target)[i]? = some target ∧
+    (List.replicate length target)[j]? = some target := by
+  simp [a, b]
+
+-- Integer milliseconds. The bridge also checks the floating-point
+-- read-back against the actual deadline, including time zero.
+def visibleTime (waiting : Bool) (time deadline : Int) : Int :=
+  if waiting && time ≥ deadline then deadline - 1 else time
+
+theorem visible_due (waiting : Bool) (time deadline : Int) :
+    visibleTime waiting time deadline ≥ deadline ↔ waiting = false ∧ time ≥ deadline := by
+  cases waiting <;> simp [visibleTime]
+  split <;> omega
+
+theorem held_keeps_key (p : List Op) (cover : List Point) (s : Point)
+    (ok : closed p (.tick false) cover = true) (run : Reach p (.tick false) s) :
+    dispatch ∉ s.trace ∧ removeKey ∉ s.trace ∧ queueNext ∉ s.trace := by
+  have h := (invariant ok run).2.1
+  simp only [valid, Bool.and_eq_true, List.isPrefixOf_iff_prefix] at h
+  have sub := h.1.subset
+  refine ⟨?_,?_,?_⟩ <;> intro mem <;> have contra := sub mem <;> simp [expected] at contra
+
+-- For an effect key that depends on this window, the original timestamp
+-- becomes visible only after the grade continuation succeeds.
+def guardedTick (side fresh same applied : Bool) (a b : Transitions.Report)
+    (serial first now stamp : Nat) (time deadline : Int) : Scene :=
+  let waiting := !(applied && fire side fresh same a b serial first now stamp)
+  .tick (decide (visibleTime waiting time deadline ≥ deadline))
+
+theorem dependent_key_requires_grade (side fresh same applied : Bool)
+    (a b : Transitions.Report) (serial first now stamp : Nat) (time deadline : Int)
+    (p : List Op) (cover : List Point) (s : Point)
+    (held : closed p (.tick false) cover = true)
+    (run : Reach p (guardedTick side fresh same applied a b serial first now stamp time deadline) s)
+    (event : dispatch ∈ s.trace ∨ removeKey ∈ s.trace ∨ queueNext ∈ s.trace) :
+    applied = true ∧ time ≥ deadline ∧ same = true ∧ a.serial = serial ∧
+    Transitions.current first now stamp = true ∧ fresh = true ∧ a.serial = b.serial ∧ a.key = b.key ∧
+    ((side = true ∧ a.phase = .committed ∧ b.phase = .applied) ∨
+     (side = false ∧ a.phase = .applied ∧ b.phase = .verified)) := by
+  unfold guardedTick at run
+  dsimp only at run
+  by_cases due : visibleTime (!(applied && fire side fresh same a b serial first now stamp))
+      time deadline ≥ deadline
+  · have facts := (visible_due _ _ _).mp due
+    have ready : applied = true ∧ fire side fresh same a b serial first now stamp = true := by
+      simpa using facts.1
+    exact ⟨ready.1, facts.2, verified_only side fresh same a b serial first now stamp ready.2⟩
+  · rw [decide_eq_false due] at run
+    obtain ⟨h₁,h₂,h₃⟩ := held_keeps_key p cover s held run
+    rcases event with h | h | h <;> contradiction
 
 end Coop.Kismet

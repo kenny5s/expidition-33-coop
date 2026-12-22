@@ -6,9 +6,9 @@ This project contains a Lean 4 model of those decisions, an executable compariso
 
 ## Can an attack start before agreement?
 
-The [cached Blueprint checks](Kismet.md) connect the combat release rule to the actual control flow of seven functions in Steam build 23765773. For an ordinary target confirmation, the extracted code reaches the attack request only on the accepted branch. This guarantee assumes the bridge can intercept the predicate and supply the intended output.
+The [cached Blueprint checks](Kismet.md) connect the combat release rule to the control flow of eight functions in Steam build 23765773. For an ordinary target confirmation, the extracted code reaches the attack request only on the accepted branch. This guarantee assumes the bridge can intercept the predicate and supply the intended output.
 
-There are concrete exceptions outside that path. A forced auto-attack can select a random living target without opening the menu. A queued skill can execute before a choice appears. An open QTE window can issue a diagnostic and still allow an effect to run when the diagnostic returns normally. The campaign needs separate handling for these cases.
+The original player-turn function can select a random target or consume a queued skill before the choice menu appears. The original effect function can also continue after diagnosing an open QTE. Separate checks now cover the deferred player turn and the earlier sequence clock comparison. The live hook behavior still needs confirmation.
 
 Run `.\Formal\Verify.ps1 -Kismet -ProofsOnly` with the two local atlas caches. The check runs offline and does not launch either game.
 
@@ -26,7 +26,7 @@ The interaction model distinguishes registering a prompt from dispatching its ac
 
 Run `lake env lean --run CheckTransitions.lean <private-log>` in this directory on a completed two-instance driver log. The checker reads the host and guest observations, rejects skipped, regressed or unauthorized phases, and requires consecutive serials and both verifications. An incomplete log cannot establish agreement. Keep these logs out of the repository.
 
-For a fresh `-FirstTrial` run with 25 unlocked rows, append `--tower-victory`. This stricter check rejects conflicts and requires the seven events from arrival through tower exit, followed by matching world, leader, final turn and hit count. Between battle entry and verdict it accepts verified `pick` and `grade` events with ordered turn numbers. The default mode can accept a verified prefix that ends before the return. The closing-line proof in [Victory.lean](Coop/Victory.lean) assumes the local dialogue observations are accurate and requires zero choices, the same widget, host exploration, a matching outcome and a fresh host commit.
+For a fresh `-FirstTrial` run with 25 unlocked rows, append `--tower-victory`. This stricter check rejects conflicts and requires the seven events from arrival through tower exit, followed by matching world, leader, final turn and hit count. Between battle entry and verdict it accepts verified `pick`, `forced` and `grade` events with ordered turn numbers. The default mode can accept a verified prefix that ends before the return. The closing-line proof in [Victory.lean](Coop/Victory.lean) assumes the local dialogue observations are accurate and requires zero choices, the same widget, host exploration, a matching outcome and a fresh host commit.
 
 [CombatChoice.lean](Coop/CombatChoice.lean) models matching attack windows, the non-owner receiving one grade, exact callback prefixes and the delayed release at verification. The host needs the guest's applied receipt. The guest needs a verified host. Arbitrary duplicate or reordered commands can produce at most one release per head. The oracle checks 360 grade histories against the C# implementation. Separate Lua fixtures exercise ordered target confirmation, pause ownership, the assigned controller, the Perfect predicate, failed inputs and silent expiry. These checks assume correct local observations and working Unreal hooks. They cannot prove that every game action visits these hooks or that a paused game preserves real-time deadlines.
 

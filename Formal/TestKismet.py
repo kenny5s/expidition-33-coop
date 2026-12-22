@@ -46,6 +46,10 @@ def check(cache):
         (combo, "perfect", k.PARENT, 726, 1348),          # skip feedback
         (turn, "regular", k.TURN, 5, 367),                # redirect normal turn
         (turn, "regular", k.TURN, 0, 687),                # attack after menu
+        (turn, "holdAuto", k.TURN, 5, 367),              # attack after team veto
+        (turn, "holdSkill", k.TURN, 0, 687),             # attack after queue veto
+        ((k.TICK,), "holdClock", k.TICK, 0, 4261),       # remove a held key
+        ((k.TICK,), "dueClock", k.TICK, 550, 4336),      # skip removal after dispatch
         ((k.EFFECT,), "openWindow", k.EFFECT, 10, 2095)  # hide effect after warning
     ]:
         def redirect(node):
@@ -61,6 +65,8 @@ def check(cache):
         (combo, "quiet", k.PARENT, 158, "BooleanExpression"),
         (combo, "perfect", k.ACTIVATE, 1030, "Expression"),
         (combo, "perfect", k.PARENT, 1136, "ContextExpression"),
+        ((k.TICK,), "holdClock", k.TICK, 381, "Expression"),
+        ((k.TICK,), "holdClock", k.TICK, 457, "BooleanExpression"),
     ]:
         reject(pair, case, fn, pc, lambda n: n.update({key: {"Token": "EX_True"}}), "Changed instruction")
 

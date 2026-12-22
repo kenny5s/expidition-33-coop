@@ -21,6 +21,22 @@ internal static class CombatChoice
         return targets.All(t=>Index(t,b.Kinds.Length,out int i) && i>0 && b.Kinds[i-1]!='x');
     }
 
+    static bool Forced(State host,string key)
+    {
+        if (host.Battle is not {Cue:'-',Hit:null,Opening:null} b ||
+            host.Action is not {Phase:"act",Skill:"-"} || host.ActingIndex<1 ||
+            b.Kinds[host.ActingIndex-1]!='p' || b.Life[host.ActingIndex-1]!='a') return false;
+        string prefix=$"forced.{host.MapKey}.{b.Encounter}.{host.Round}.{host.ActingIndex}.";
+        if (!key.StartsWith(prefix,StringComparison.Ordinal)) return false;
+        string[] parts=key[prefix.Length..].Split('.');
+        if (parts is ["p" or "e",var target])
+            return Index(target,b.Kinds.Length,out int i) && i>0 &&
+                b.Kinds[i-1]==parts[0][0] && b.Life[i-1]=='a';
+        return parts is ["skill",var label,"0" or "1",.. var targets] && State.Name(label) &&
+            label!="None" && targets.Length<=32 &&
+            targets.All(t=>Index(t,b.Kinds.Length,out int n) && n>0 && b.Kinds[n-1]!='x');
+    }
+
     // A missed prompt has no OnSkillComboAction callback. Only the owner's
     // real end-of-window hook can propose m. Never infer a miss from silence.
     internal static bool History(string prior,string observed,string token)
@@ -54,9 +70,9 @@ internal static class CombatChoice
         HitReceipt.Aligned(h.Hit,g.Hit);
 
     internal static bool Agree(PadLayout layout,State host,State guest,string key) =>
-        Same(host,guest) && (key.StartsWith("pick.",StringComparison.Ordinal)
-            ? Pick(host,key) && host.Battle!.SameCue(guest.Battle!)
-            : Grade(layout,host,guest,key,out _));
+        Same(host,guest) && (key.StartsWith("grade.",StringComparison.Ordinal)
+            ? Grade(layout,host,guest,key,out _)
+            : host.Battle!.SameCue(guest.Battle!) && (Pick(host,key) || Forced(host,key)));
 
     internal static string? Prepare(bool localHost,PadLayout layout,State local,State remote,Transition proposal)
     {

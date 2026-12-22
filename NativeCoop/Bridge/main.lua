@@ -175,7 +175,8 @@ local function capture()
         pcall(Trace.world,controller)
     end
     if not armed then return nil, "standby " .. label end
-    if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) and not Tx.holding() and not Tx.turnHeld() and not Tx.gradeHeld() then
+    if flag(Helpers.GetGameplayStatics():IsGamePaused(world)) and not Tx.holding() and not Tx.turnHeld()
+        and not Tx.gradeHeld() and not Tx.forcedHeld() then
         return {mode="M", map=map, reason="pause"}
     end
     if name(controller:GetClass()) ~= "BP_jRPG_Controller_World_C" then
@@ -307,6 +308,7 @@ local function update()
         Tx.turn(frame,entryWaiting,tick)
         Tx.step(settings,tick)
         if Tx.gradeHeld() then Battle.hint="Synchronizing attack QTE" end
+        if Tx.forcedHeld() then Battle.hint="Synchronizing forced action" end
         packet=packet..Tx.wire(tick)
     end
     if #packet>4096 then

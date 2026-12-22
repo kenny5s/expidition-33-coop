@@ -107,6 +107,7 @@ internal static class TransitionTests
             "a fresh host intent invites one local check without sending a zone name or Lua target");
 
         var lua=new Script();
+        lua.Globals["rolls"]=lua.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge","rolls.lua")));
         lua.Globals["tx"]=lua.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge","transitions.lua")));
         lua.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"BridgeFixture.lua")));
         lua.DoString("""
@@ -397,6 +398,19 @@ internal static class TransitionTests
             check(Decide(true,Choice(true,key),Choice(false,key))==null,"reject invalid selection "+wrong);
         }
         var denied=new Transitions();
+        State Forced(bool host,string key,char phase='p',string life="aa") =>
+            State.Parse($"Forest@1 B 4 act:Verso:-:0 !{(host?'H':'G')}:1:14:ep:{life}:00:-:-:-:- Boss:{(life[0]=='d'?0:30)}:1:0:1 Verso:70:3:1:1|1:{phase}:14:forced.Forest@1.1.4."+key);
+        foreach (string body in new[]{"2.e.1","2.p.2","2.skill.Recovery_C.0","2.skill.Heal_C.1.2.1"})
+            check(Decide(true,Forced(true,body),Forced(false,body))=="X1.14.c " &&
+                Decide(false,Forced(false,body),Forced(true,body,'c'))=="X1.14.d " &&
+                Decide(true,Forced(true,body),Forced(false,body+".1"))==null,
+                "forced decision binds both roles, actor, team and ordered targets "+body);
+        foreach (string body in new[]{"1.e.1","2.p.1","2.e.2","2.e.01","2.e.3","2.e.1.1","2.skill.None.0",
+            "2.skill.Heal.2.2","2.skill.Heal.0.0","2.skill.Heal.0.3","2.skill.Heal.0"+new string('1',100)})
+            check(Decide(true,Forced(true,body),Forced(false,body))==null,"reject invalid forced decision "+body);
+        check(Decide(true,Forced(true,"2.e.1",life:"da"),Forced(false,"2.e.1",life:"da"))==null &&
+            Decide(true,Choice(true,"forced.Forest@1.1.4.2.e.1"),Choice(false,"forced.Forest@1.1.4.2.e.1"))==null,
+            "no auto-targeting a KO or authorizing a forced action from a normal menu");
         check(denied.Step(true,Choice(true,pick),Choice(false,pick+".2"),0,PadLayout.Pair)==null && denied.Failed,
             "an extra selected target cannot execute on either machine");
         foreach (bool ownerHost in new[]{true,false})
@@ -452,6 +466,76 @@ internal static class TransitionTests
                     " D1.1.2.0 S12345678 "..s.." W0.0.0 R121/Room/Host/Guest|Live\n"
                 return menu.read("").defense
             end
+            function beginForced(guest,team,allow)
+                fight(guest)
+                pc.fight=true bm.CurrentCharacter=actor bm.TurnCount=4
+                bm.CurrentTurn_CanChooseAction=false
+                actor.CurrentBattleSkill=nil
+                local boss,other=object(201,"Boss"),object(202,"Other")
+                local function array(...)
+                    local list={...}
+                    function list:ForEach(cb)
+                        for i=1,#self do
+                            local val=arg(self[i])
+                            cb(i,val)
+                            self[i]=val:get()
+                        end
+                    end
+                    return list
+                end
+                forcedFrame={round=4,action="act:Verso:-:0",actors={Boss={object=boss},Other={object=other},Verso={object=actor}},
+                    combat={encounter=1,active={object=actor},ids={"Boss","Other","Verso"},byAddress={[201]=1,[202]=2,[8]=3},
+                        kinds={"e","e","p"},life={"a","a","a"}}}
+                queued=object(305,"Recovery_7")
+                function queued:GetClass() return object(306,"Recovery_C") end
+                function queued:GetForcedSkillPreviousTargets() return self.previous end
+                function queued:DoesForcedSkillAllowPlayerChoice() return self.allow end
+                queued.previous,queued.allow=array(other,boss),allow
+                stats.ForcedSkillOnNextTurn=allow~=nil and queued or nil
+                attacks,skills,choices=0,0,0
+                teamNow=team
+                function bm:OnPlayerCharacterTurnStart()
+                    local auto=arg(teamNow~=nil)
+                    hooks.HasForcedAutoAttack(arg(stats),auto)
+                    local side=arg(teamNow)
+                    if auto:get() then hooks.GetTeam(arg(stats),side) end
+                    if auto:get() and (side:get()==1 or side:get()==2) then
+                        local heroes=side:get()==1
+                        local list=heroes and array(actor) or guest and array(other,boss) or array(boss,other)
+                        local fn=heroes and hooks.GetAllAliveHeroes or hooks.GetAllAliveEnemies
+                        fn(nil,arg(self),arg(list))
+                        -- The native index is arbitrary, even with a different local order.
+                        chosen=list[guest and #list or 1]:GetAddress()
+                        for i=1,#list do assert(list[i]:GetAddress()==chosen) end
+                        attacks=attacks+1
+                    else
+                        local q=stats.ForcedSkillOnNextTurn
+                        if q then
+                            stats.ForcedSkillOnNextTurn=nil
+                            skills=skills+1
+                        end
+                        local prevent=arg(q~=nil and not q.allow)
+                        hooks.TryProcessForcedSkill(arg(stats),prevent)
+                        if not prevent:get() then choices=choices+1 end
+                    end
+                    hooks.OnPlayerCharacterTurnStart(arg(self))
+                end
+                bm:OnPlayerCharacterTurnStart()
+                function advanceForced(n,op,seed)
+                    tx.turn(forcedFrame,true,n)
+                    tx.step({seed=seed or 701,command={serial=3,tick=n-1,op=op}},n)
+                    return tx.wire(n)
+                end
+            end
+            function sequenceTime(t,time,deadline,action)
+                t.NextBattleSequenceActionTime=deadline
+                t.CurrentBattleSequenceTimeline={ForEach=function(_,cb)
+                    cb(arg(deadline),arg({ActionType_7_0B741BF041C3787D2F89AEB5282B2A8B=action}))
+                end}
+                local out=arg(time)
+                hooks.GetCurrentBattleSequenceTime(arg(t),out)
+                return out:get()
+            end
             function beginGrade(guest,owner)
                 fight(guest)
                 plays=0
@@ -503,6 +587,85 @@ internal static class TransitionTests
             try { check(lua.DoString(code).Boolean,name); }
             catch (ScriptRuntimeException e) { throw new InvalidOperationException($"{name} - {e.DecoratedMessage}",e); }
         }
+        Lua("""
+            local agreed
+            for _,guest in ipairs({false,true}) do
+                for _,team in ipairs({1,2}) do
+                    beginForced(guest,team,true)
+                    assert(attacks==0 and choices==0 and skills==0 and tx.forcedHeld() and stats.ForcedSkillOnNextTurn==queued,message)
+                    local key=advanceForced(10)
+                    assert(key:find("|3:p:10:forced.Forest@1.1.4.3."..(team==1 and "p.3" or "e."),1,true),message)
+                    advanceForced(11,guest and "d" or "c")
+                    assert(attacks==0 and paused)
+                    advanceForced(12,"v") advanceForced(13,"v")
+                    assert(attacks==1 and skills==0 and choices==0 and not paused and not tx.failed(),message)
+                    assert(stats.ForcedSkillOnNextTurn==queued)
+                    if team==1 then assert(chosen==8)
+                    elseif not guest then agreed=chosen else assert(chosen==agreed) end
+                end
+                for _,allow in ipairs({false,true}) do
+                    beginForced(guest,nil,allow)
+                    assert(stats.ForcedSkillOnNextTurn==queued and skills==0 and choices==0 and paused,message)
+                    assert(advanceForced(10)=="|3:p:10:forced.Forest@1.1.4.3.skill.Recovery_C."..(allow and "1" or "0")..".2.1",message)
+                    advanceForced(11,guest and "d" or "c")
+                    assert(skills==0 and choices==0 and paused)
+                    advanceForced(12,"v") advanceForced(13,"v")
+                    assert(skills==1 and attacks==0 and choices==(allow and 1 or 0) and not paused and not tx.failed(),message)
+                end
+            end
+            beginForced(false,nil,nil)
+            return not tx.pending() and not paused and choices==1
+            ""","forced turns use the same target with independent draw orders, retain auto priority and resume the skill or menu once");
+        Lua("""
+            for _,change in ipairs({"targets","skill","turn","roster","replace","team","seed","travel","timeout","duplicate"}) do
+                local auto=change=="team" or change=="roster"
+                beginForced(false,auto and 2 or nil,false)
+                advanceForced(10) advanceForced(11,"c")
+                if change=="targets" then queued.previous[1]=queued.previous[2]
+                elseif change=="skill" then stats.ForcedSkillOnNextTurn=nil
+                elseif change=="turn" then bm.TurnCount=5
+                elseif change=="roster" then forcedFrame.combat.life[1]="d" forcedFrame.combat.life[2]="d"
+                elseif change=="replace" then
+                    forcedFrame.actors.Other.object=object(203,"Other")
+                    forcedFrame.combat.byAddress[203]=2
+                    queued.previous[1]=forcedFrame.actors.Other.object
+                elseif change=="team" then teamNow=1
+                elseif change=="duplicate" then bm:OnPlayerCharacterTurnStart()
+                elseif change=="travel" then tx.leave() end
+                advanceForced(change=="timeout" and 620 or 12,"v",change=="seed" and 702 or nil)
+                assert(tx.failed() and skills==0 and attacks==0 and choices==0,change)
+                tx.reset() assert(not paused)
+            end
+            beginForced(true,2,false)
+            advanceForced(10) advanceForced(11,"d")
+            tx.step({seed=701,command={serial=3,tick=11,op="v"}},12)
+            assert(paused and attacks==0 and not tx.failed())
+            advanceForced(13,"v") assert(attacks==1 and not paused)
+            stats.ForcedSkillOnNextTurn=nil bm.CurrentTurn_CanChooseAction=true
+            return true
+            ""","a forced turn cannot use stale evidence, take a second path, cross travel or consume a changed queue");
+        Lua("""
+            beginGrade(false,false)
+            local unrelated=object(800,"other")
+            assert(sequenceTime(unrelated,2,1,4)==2 and sequenceTime(tl,0.5,1,4)==0.5)
+            assert(sequenceTime(tl,1,1,4)<1 and sequenceTime(tl,1,0,4)<0 and not tx.failed())
+            wanted=true
+            tx.step(proposal("Q1.3.15.11.12.1.p0",false),16) tx.wire(16)
+            step(3,16,"c")
+            assert(sequenceTime(tl,10,1,4)<1 and plays==0)
+            step(3,17,"v")
+            assert(sequenceTime(tl,10,1,4)==10 and plays==1 and not tx.failed(),message)
+            beginGrade(true,true)
+            assert(sequenceTime(tl,2,2,3)==2)
+            hooks.OnSkillComboWindowEndReached(arg(tl))
+            assert(sequenceTime(tl,2,2,4)<2 and not tx.failed())
+            beginGrade(false,true)
+            assert(sequenceTime(tl,2,1,4)<1 and tx.failed())
+            assert(sequenceTime(tl,2,1,4)<1)
+            beginGrade(false,false)
+            hooks.OnSkillEffectReached(arg(tl))
+            return tx.failed() and paused
+            ""","pending QTE holds the due key without swallowing owner expiry or affecting an unrelated timeline and detects direct dispatch");
         Lua("""
             for _,guest in ipairs({true,false}) do
                 beginChoice(guest)
