@@ -7,6 +7,7 @@ internal static class RoomTests
     sealed class Game(bool host) : ICampaignEndpoint
     {
         public bool Host { get; } = host;
+        public bool Isolated { get; set; } = true;
         public bool Requested { get; set; }
         public int ConnectedCount { get; private set; }
         public void Connected()
@@ -70,6 +71,25 @@ internal static class RoomTests
                         RoomAdmission.Join(guest[i],password,ct));
                     if (!admit.All(ok=>ok)) throw new InvalidDataException("Connection refused");
                 }
+                // Exercise the isolated admission codec over the test
+                // streams before handing them to the room coordinator.
+                async Task<bool> Refused(int pc,bool otherRoster)
+                {
+                    try
+                    {
+                        await CampaignAdmission.Confirm(games[pc],pc==0 ? host.Values : [guest[pc]],
+                            otherRoster && pc==size-1 ? "changed" : "expected",ct);
+                        return false;
+                    }
+                    catch (InvalidDataException) { return true; }
+                }
+                foreach(bool changed in new[]{false,true})
+                {
+                    games[^1].Isolated=changed;
+                    var refusal=await Task.WhenAll(Enumerable.Range(0,size).Select(pc=>Refused(pc,changed)));
+                    check(refusal.All(x=>x) && games.All(g=>g.ConnectedCount==0 && g.Captures==0),
+                        $"{size} endpoints reject one guest's {(changed ? "different roster" : "missing private profile")} before capture");
+                }
                 var enrollment=RoomEnrollment.Host(host,"Test",size+1,["Alex"],ct);
                 var joins=clients.SkipLast(1).ToDictionary(pc=>pc,Join);
                 Task<RoomEnrollment> Join(int pc) => RoomEnrollment.Join(guest[pc],
@@ -84,8 +104,8 @@ internal static class RoomTests
                 bool duplicateStart=false;
                 try { enrolled.Start(games[0],true,unlocked); }
                 catch (InvalidOperationException) { duplicateStart=true; }
-                check(duplicateStart && games[0].ConnectedCount==1 && games[0].Requested,
-                    "the final roster starts exactly one host capture request");
+                check(duplicateStart && games[0].ConnectedCount==0 && !games[0].Requested,
+                    "consuming the enrollment once still waits for each private profile");
                 foreach(int pc in clients)
                 {
                     var member=await joins[pc];
@@ -95,7 +115,7 @@ internal static class RoomTests
                         roster.Clients.All(i=>member.Names(i).SequenceEqual(enrolled.Names(i))),
                         $"PC{pc+1} confirms every ordered controller in the {size}-PC room before sharing");
                 }
-                check(!roster.PressY(0,1) && roster.Playing && games.All(game=>game.ConnectedCount==1) &&
+                check(!roster.PressY(0,1) && roster.Playing && games.All(game=>game.ConnectedCount==0) &&
                     roster.SeatCount==size+1,$"{size} TLS peers, separate controller capacity");
                 var room=endpoint.Room!;
                 async Task Pump(int[] active)
@@ -110,7 +130,7 @@ internal static class RoomTests
                     if (load>1) games[0].Requested=true;
                     games[0].Source=new(TaskCreationOptions.RunContinuationsAsynchronously);
                     await Pump(clients);
-                    check(!room.Ready && games[0].Captures==load && games.All(g=>g.Begun==load-1),
+                    check(!room.Ready && games[0].Captures==load && games.All(g=>g.Begun==load-1 && g.ConnectedCount==1),
                         $"{size} peers wait for a single stable capture of load {load}");
                     var random=new Random(100+load);
                     var image=new Checkpoint(0,new byte[CampaignLink.Chunk*3+7],new byte[8191]);

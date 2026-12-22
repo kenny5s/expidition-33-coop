@@ -334,7 +334,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 case "open":
                     server = new Server(devices.Bind(), player.Layout, Defender);
                     stop = new();
-                    handshake = roster!.Exchange(server.Accept(build, stop.Token), stop.Token);
+                    handshake = roster!.Exchange(server.Accept(build, stop.Token), stop.Token, campaign);
                     Page = "listen";
                     break;
                 case "copy":
@@ -344,7 +344,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 case "connect":
                     if (pendingInvite == null) { Show("Paste an invite first"); break; }
                     stop = new();
-                    handshake = roster!.Exchange(Server.Join(pendingInvite, build, stop.Token, simulation: simulation), stop.Token);
+                    handshake = roster!.Exchange(Server.Join(pendingInvite, build, stop.Token, simulation: simulation), stop.Token, campaign);
                     Page = "dial";
                     break;
             }
@@ -386,6 +386,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             Show(e switch
             {
                 InvalidDataException when campaignLink != null => "Checkpoint rejected. Check private profile and restart",
+                InvalidDataException when campaign != null => "Check private profiles, players and campaign builds",
                 InvalidDataException => "Check both game and co-op builds",
                 AuthenticationException => "Invitation rejected",
                 TimeoutException => "Timed out. Check Tailscale and host",
@@ -394,7 +395,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             if (server != null && handshake != null)
             {
                 // An incomplete TCP probe must not invalidate the host invitation.
-                handshake = roster!.Exchange(server.Accept(build, stop!.Token), stop.Token);
+                handshake = roster!.Exchange(server.Accept(build, stop!.Token), stop.Token, campaign);
                 return;
             }
         }

@@ -14,6 +14,8 @@ The test requires the same host room, three named pads, a custom party order, th
 
 ## Simulate a remote connection
 
+The default regression command `dotnet run --project NativeCoop.Tests -c Release` also tests campaign admission. It removes the test guest’s private profile marker during a delayed TLS handshake, checks that the host does not start sharing, restores the marker and retries on the same listener. The test checks both files before load and blocks input while one game is still loading. The 2, 3 and 6 endpoint room tests use real loopback TLS with simulated games. Each guest confirms its roster and private profile on its own channel. One mismatched roster or missing profile blocks sharing for the entire room.
+
 Run the following from the repository root. All commands stay on loopback. For a baseline, run the original command above first.
 
 ```powershell

@@ -187,7 +187,7 @@ flowchart LR
 | Proof | What the model guarantees |
 | --- | --- |
 | [Campaign](Coop/Campaign.lean) · `run_sound`, `ready_agreement`, `host_provenance` | For any finite event trace from initialization, readiness implies two world confirmations and the verified host snapshot in guest storage. A changed ticket comes from an isolated host request. |
-| [Room startup](Coop/CampaignRoom.lean) · `every_guest_installed`, `slow_guest_blocks` | One host and up to five guests use one ticket. Before the host can release any channel, every listed guest must have verified and installed that slot and index and confirmed its load under the same membership revision. |
+| [Room startup](Coop/CampaignRoom.lean) · `admission_requires_every_profile`, `every_guest_installed`, `slow_guest_blocks` | The host and one to five guest connections must confirm their profiles and roster before capture. One ticket identifies the files. Before the host can release any channel, every guest must have verified and installed that slot and index and confirmed its load under the same membership revision. |
 | `epoch_monotone`, `slot_fixed`, `no_second_install`, `stopped` | Loads never go backward, the selected slot stays fixed, a duplicate install has no effect, and a disconnected session cannot resume. |
 | `progress` | A specific sequence of successful delivery, idle storage, confirmations and acknowledgments reaches readiness. Indefinite stalls and permanent packet loss remain possible. |
 | [Admission](Coop/Admission.lean) · `preserves_old`, `exactly_new_cases`, `never_skips` | The receiver retains every previously valid admission on well-formed counters. It can use a new header's completion report for the previous load. It cannot skip a load or waive local completion. |
@@ -232,7 +232,9 @@ The rest of that module proposes a host decision log. A player sends a skill ID 
 
 ## Evidence and limits
 
-The current cross-check has 19,860 generated cases. It compares 6,912 shadow cases, 1,944 combat snapshots, 3,276 counter combinations, 12 pad assignments, 192 party rosters, 48 input routes, 576 windup pairs, 98 damage history pairs, 360 shared rolls, 400 scene pairs in both C# and Lua, 3,480 session decisions, 60 combat timings and 2,502 whole-centimetre movement gaps. A disagreement fails the command with its input row. [BattleTests.cs](../NativeCoop.Tests/BattleTests.cs) also exercises separate Lua VMs and simulated target arrays, attacks, queued deaths, passives and revivals.
+The cross-check has 23,086 generated cases. The 254 profile checks cover both host isolation states and every combination of guest confirmations for zero through six guest streams, including the two unsupported room sizes. The model assumes one truthful report per authenticated channel. The launcher checks the game’s local private directory and roster. A remote report alone cannot prove the other machine’s filesystem state.
+
+[LeanDecisions.cs](../NativeCoop.Tests/LeanDecisions.cs) prints the case counts by category. A disagreement fails the command with its input row. [BattleTests.cs](../NativeCoop.Tests/BattleTests.cs) also exercises separate Lua VMs and simulated target arrays, attacks, queued deaths, passives and revivals.
 
 [Chance](Coop/Combat/Chance.lean) evaluates supplied random reports. It assumes a shared draw and cannot establish its origin. [Rolls](Coop/Rolls.lean) models the new producer for eligible critical hits. It proves that unrelated keys do not advance the occurrence, that draws lie strictly inside the percentage range, and that equal seeds, event keys, occurrences and thresholds imply equal decisions. A counterexample shows why sharing the draw alone is insufficient. These theorems assume correctly identified events, exact integer arithmetic and a nonnegative rational threshold. They make no claim of collision freedom, statistical independence or complete hook coverage.
 

@@ -12,6 +12,14 @@ Start every private campaign with the host's current checkpoint. Disclose automa
 
 ## Verification
 
+On the campaign-5 changes over `8d41f2b`, the two real Steam games confirmed their profiles and the same roles. The guest began with an empty slot and installed a byte-identical slot and index before either game reached Live. The dual driver staggered the loads by 15 seconds. Both reached Clea’s Tower and matched turn two after guest P2 performed Follow Up. Both closed and the harness removed its private content link. The initial trace check expected two damage notifications. [The corrected check](../002-live-combat-guards/README.md) verifies the observed noncritical branch as well.
+
+Both versions of the Windows overlay ZIP passed the disposable installation checks. Both PCs must update together. The automated local test uses a private runtime directory and requires no system mount. The player ZIP still uses the normal Windows overlay prompts.
+
+[CampaignAdmission](../../NativeCoop/CampaignAdmission.cs) checks both private profiles again after exchanging players. In campaign protocol 5 the guest confirms the ordered roster on its authenticated connection. The host waits for every confirmation before capturing a checkpoint for transfer. A guest whose marker disappeared during the delayed handshake prevented capture and could connect to the same listener after recovery. The launcher still checks the local profile again before installation and world acknowledgment.
+
+[CampaignRoom](../../Formal/Coop/CampaignRoom.lean) proves `admission_requires_every_profile` for one to five guests. The Lean and C# checks compare all 254 combinations of host status and guest confirmations from zero to six guest streams. Profile checks rely on each local game reporting honestly.
+
 The isolated two-game test on `aa5bbef` repeated the empty guest installation and verified the byte comparison. The assigned guest earned a Perfect on Follow Up with 40/80 ms simulated delay and ±15 ms jitter. Both games reached turn two. After normal exit and private cleanup, Lean checked all five transitions and a single dispatch of the pending skill effect on both instances’ logs.
 
 The room test uses the real enrollment and transfer code across all TLS connections. There is no manual startup trigger in the test. Every confirmed roster requests the first capture exactly once, even with duplicate names. A guest cannot start a second transfer with the same enrollment. The release check also requires all clients to have processed the last host acknowledgment before changing the type of the next network frame.

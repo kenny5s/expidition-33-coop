@@ -9,6 +9,7 @@ internal sealed partial class RoomConnection
 {
     readonly Dictionary<int,SslStream> streams;
     readonly CampaignLink? guest;
+    ICampaignEndpoint? admission;
     readonly Guid session;
     RoomDecision? proposed;
     CharacterGrants? nextRoster;
@@ -38,7 +39,7 @@ internal sealed partial class RoomConnection
             if (streams.Count!=1 || !streams.ContainsKey(0)) throw new InvalidDataException("Missing host");
             guest=new(game);
         }
-        game.Connected();
+        admission=game;
     }
 
     // The caller compares gameplay evidence with the local game first.
@@ -100,6 +101,14 @@ internal sealed partial class RoomConnection
             var token=timeout.Token;
             token.ThrowIfCancellationRequested();
             released=false;
+            if (admission is {} game)
+            {
+                // Enrollment already matched all ordered names. Include
+                // the starting grants and unlocked party in this receipt.
+                await CampaignAdmission.Confirm(game,streams.Values,Roster.Snapshot(),token);
+                game.Connected();
+                admission=null;
+            }
             var final=new byte[1];
             if (Room is {} room)
             {

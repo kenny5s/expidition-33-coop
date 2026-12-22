@@ -161,6 +161,12 @@ end ShadowCases
 def vectors (out : IO.FS.Handle) : IO Unit := do
   ShadowCases.casesFor out
   combatCases out
+  for count in [0:7] do
+    for mask in [0:2^count] do
+      for isolated in [false,true] do
+        let reports := (List.range count).map fun pc => mask.testBit pc
+        let ok := Campaign.approved isolated reports
+        out.putStrLn s!"CA {bit isolated} {count} {mask} {bit ok}"
   for seed in [0,1,0x13198a2e,0x80000000,0xffffffff] do
     for turn in [1,21,2147483647] do
       for target in ["Hero_C.1.Hero","Hero_C.2.Hero"] do

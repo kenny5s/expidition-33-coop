@@ -1,6 +1,12 @@
 # NativeCoop host
 
-**Have `Overlay.ps1`?** Use the [in-game menu](START-HERE.md#in-game-menu) and choose Multiplayer → Host. The manual steps below install the loader in Steam.
+## Host a shared save
+
+Use the [private campaign guide](START-HERE.md#host-owned-campaign) with the same overlay ZIP on both PCs. Open **Campaign.cmd**, then choose **2** to import a slot or **1** to resume from this folder. Select **Multiplayer → Host**, choose your controllers and players, then **Open Lobby → Copy Invite**. Send it privately to a trusted guest. Connecting automatically shares your selected private checkpoint and matching index. The index can include metadata about other slots. Wait for **Live** before moving.
+
+## Manual installation with separate saves
+
+The remaining steps install the loader in Steam. For separate saves with the overlay ZIP, use the [in-game menu guide](START-HERE.md#in-game-menu).
 
 You run the server and supply the reference state for one guest. Each PC runs the game and the original local co-op mod. **Use matching disposable saves.** Both games can autosave.
 

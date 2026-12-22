@@ -15,6 +15,7 @@ internal interface ICampaignGame
 
 internal interface ICampaignEndpoint : ICampaignGame
 {
+    bool Isolated { get; }
     void Connected();
 }
 

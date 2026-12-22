@@ -4,7 +4,7 @@ To farm while recording battles on your usual Steam profile, use [Singleplayer.c
 
 **Does your ZIP contain `Overlay.ps1`?** Follow the [in-game menu guide](START-HERE.md#in-game-menu) to launch Steam with **Singleplayer** and **Multiplayer**. Use the same build on both PCs. Menu sessions arm automatically. The manual CLI instructions below use F8 and the manual installation changes the Steam game folder.
 
-**Experimental. Use disposable checkpoints.** Each PC runs its own copy of Expedition 33. Both games can autosave and their progress can diverge. Only the overlay's [host-owned campaign mode](START-HERE.md#host-owned-campaign) transfers a save. The host selects a private copy and explicitly shares one checkpoint and its save index. The guest loads it in a separate profile. Manual setup and ordinary menu sessions still use independent saves.
+**Experimental. Use disposable checkpoints.** Each PC runs its own copy of Expedition 33. Both games can autosave and their progress can diverge. In [host-owned campaign mode](START-HERE.md#host-owned-campaign), open **Campaign.cmd** on both PCs. The guest automatically receives one checkpoint and its save index in a fresh private profile after joining. Share invitations only with trusted guests. Manual setup and ordinary menu sessions still use independent saves.
 
 | Your role | What you do | Manual installation |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ The original local co-op mod handles character assignments, parries and **START*
 
 ## Private campaign authority
 
-Use [Campaign.cmd and the private campaign guide](START-HERE.md#who-controls-a-private-campaign) on both PCs. Campaign protocol 3 requires a matching update. The host's first controller navigates for everyone. Both sides filter remote input. A guest can send attack QTEs and defenses for assigned seats. Individual group defense uses the living party's assignment mask. The original local controller assignments return on exit.
+Use [Campaign.cmd and the private campaign guide](START-HERE.md#who-controls-a-private-campaign) on both PCs. Campaign protocol 5 requires a matching update. The host's first controller navigates for everyone. Both sides filter remote input. A guest can send attack QTEs and defenses for assigned seats. Individual group defense uses the living party's assignment mask. The original local controller assignments return on exit.
 
 The [transition protocol](TRANSITIONS.md) is the common authority path for private campaigns. All new scripted actions must identify the point where the game can still wait, bind a local continuation there, and verify the resulting state. When that point is unknown, record the observation and suspend further synchronized actions until both games agree.
 

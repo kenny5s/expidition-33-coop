@@ -106,6 +106,10 @@ internal static class LeanDecisions
                 case ("A", 7):
                     Expect(CampaignLink.CanAdvance(N(1), N(2), N(3), N(4), N(5)), 6);
                     break;
+                case ("CA", 5):
+                    var reports=Enumerable.Range(0,N(2)).Select(pc=>(N(3)&(1<<pc))!=0).ToArray();
+                    Expect(CampaignAdmission.Approved(B(1),reports),4);
+                    break;
                 case ("P", 5):
                     var layout = PadLayout.Parse(p[1]);
                     Expect((layout.Mask(true) & (1 << N(2))) != 0, 3);
@@ -241,11 +245,11 @@ internal static class LeanDecisions
             counts.GetValueOrDefault("VA") != 96 || counts.GetValueOrDefault("VR") != 96 ||
             counts.GetValueOrDefault("J") != 360 || counts.GetValueOrDefault("QH") != 360 ||
             counts.GetValueOrDefault("U") != 1200 || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
-            counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("D") < 2502 ||
+            counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("CA") != 254 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
             counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
             throw new InvalidDataException("Incomplete Lean decision set");
-        Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["P"]} layouts, " +
+        Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["CA"]} profile checks, {counts["P"]} layouts, " +
             $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["J"]} zone checks, {counts["QH"]} QTE histories, {counts["VA"]+counts["VR"]} victory checks, {counts["U"]} control grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
             $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes, {counts["W"]} windup pairs, {counts["H"]} damage pairs, {counts["G"]} shared rolls, " +
             $"{counts["FR"]} forced ranks, {counts["QT"]} timeline deadlines, {counts["HI"]} host impacts).");

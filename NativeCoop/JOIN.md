@@ -1,6 +1,12 @@
 # NativeCoop guest
 
-**Have `Overlay.ps1`?** Use the [in-game menu](START-HERE.md#in-game-menu) and choose Multiplayer → Join. The manual steps below install the loader in Steam.
+## Join a shared save
+
+Use the [private campaign guide](START-HERE.md#host-owned-campaign) with the same overlay ZIP as your host. Unplug your controllers and open **Campaign.cmd → 3**. Choose **Multiplayer → Join → Paste Invite**. Connect your controllers when prompted, finish the player setup and choose **Connect**. Your game downloads the host’s checkpoint and index into a new private folder, then loads automatically. Wait for **Live**. Leave your normal Steam saves alone. You do not need F8.
+
+## Manual installation with separate saves
+
+The remaining steps install the loader in Steam. For separate saves with the overlay ZIP, use the [in-game menu guide](START-HERE.md#in-game-menu).
 
 Use this guide for a manual installation with an `e33-v2/…` or `e33-v3/…` invitation. Paste it into the companion's PowerShell prompt. You run your own copy of the game with the original local co-op mod. **Use a disposable save.** Your game can autosave independently.
 

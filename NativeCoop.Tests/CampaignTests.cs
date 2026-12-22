@@ -474,6 +474,10 @@ internal static class CampaignTests
         await g.Choose("paste");
         guestEngine.Poll(g);
         await g.Choose("connect");
+        // The launcher accepted the guest at the menu. Its actual private
+        // profile disappears while TLS is negotiating on a delayed link.
+        string marker=Path.Combine(guest.UserDir,"Saved","SaveGames",account,"EnhancedInputUserSettings.sav");
+        File.WriteAllText(marker,"");
         async Task SpinUntil(Func<bool> ready)
         {
             while (!ready())
@@ -485,6 +489,12 @@ internal static class CampaignTests
                 await Task.Delay(15, token);
             }
         }
+        await SpinUntil(() => g.Page=="p2" && h.Page=="listen" && h.Note.Contains("profiles"));
+        check(!host.Requested && !host.Started && !guest.Started && hostEngine.Calls==0 &&
+            guestEngine.Calls==0 && !File.Exists(Path.Combine(Path.GetDirectoryName(marker)!,"EXPEDITION_0.sav")),
+            "a lost guest profile during authentication prevents both capture and transfer");
+        File.WriteAllText(marker,"from game");
+        await g.Choose("connect");
         await SpinUntil(() => h.Page == "campaignhost" && g.Page == "campaignjoin");
         await g.Choose("load");
         check(host.Started && !MenuMailbox.Allowed(h.Page,"load") && !MenuMailbox.Allowed(g.Page, "load"),

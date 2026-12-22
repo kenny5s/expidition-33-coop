@@ -205,7 +205,7 @@ internal sealed class Roster(PadLayout layout, bool host)
         Array.Copy(fields, 4, names, layout.First(!host), fields.Length-4);
     }
 
-    public async Task<SslStream> Exchange(Task<SslStream> handshake, CancellationToken ct)
+    public async Task<SslStream> Exchange(Task<SslStream> handshake, CancellationToken ct, ICampaignEndpoint? campaign=null)
     {
         var peer = await handshake;
         try
@@ -219,6 +219,8 @@ internal sealed class Roster(PadLayout layout, bool host)
             var body = new byte[size[0]];
             await peer.ReadExactlyAsync(body, timer.Token);
             Accept(body);
+            if (campaign!=null)
+                await CampaignAdmission.Confirm(campaign,[peer],Prefix+RollSeed,timer.Token);
             return peer;
         }
         catch { peer.Dispose(); throw; }

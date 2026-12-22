@@ -2,6 +2,22 @@ import Coop.Campaign
 
 namespace Coop.Campaign
 
+/-- One current profile and roster confirmation per authenticated guest
+stream. A missing response leaves the read pending, an explicit refusal
+prevents capture. Repeated reports cannot fill another stream's entry. -/
+def approved (isolated : Bool) (reports : List Bool) : Bool :=
+  isolated && decide (1 ≤ reports.length ∧ reports.length ≤ 5) && reports.all id
+
+theorem admission_requires_every_profile {session image auth roster isolated reports s}
+    (start : admit session image auth roster (approved isolated reports) = some s) :
+    auth = true ∧ roster = true ∧ isolated = true ∧
+    1 ≤ reports.length ∧ reports.length ≤ 5 ∧ (∀ r ∈ reports, r = true) ∧
+    ready s .host = false ∧ ready s .guest = false ∧ Sound s := by
+  obtain ⟨a,b,h,_,_,c,d,e⟩ := startup_disarmed start
+  simp only [approved, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, id_eq] at h
+  obtain ⟨⟨p,lo,hi⟩,all⟩ := h
+  exact ⟨a,b,p,lo,hi,all,c,d,e⟩
+
 /-- One independent authenticated history per guest. Every link must
 install the same snapshot. Membership and the load ticket are fixed at
 capture. The sender of a receipt is determined by its own channel. -/
