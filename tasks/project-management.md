@@ -1,0 +1,71 @@
+# NativeCoop project management
+
+This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
+
+**Next offline** — [T003](003-host-combat-events/README.md) will follow one hit from a player's response through a host decision to two matching combat states. **Next in Unreal** — [T002](002-live-combat-guards/README.md) will check whether the installed hooks can actually hold forced turns and pending QTE effects. These can proceed independently.
+
+## Design declarations
+
+- **D01 · Local rendering.** Each PC runs its own installed game, assets and local co-op mod. The companion exchanges observations, inputs, decisions and the selected private checkpoint. The temporary overlay supplies the bridge.
+- **D02 · Authority.** The host owns progression and orders gameplay decisions. The assigned controller owns timing-sensitive responses. The target design gives the host the final combat state and lets each PC present it locally.
+- **D03 · Current boundary.** Today two Windows PCs support two or three named controllers. Both Unreal instances still execute combat. The bridge gates selected paths and compares results. A matching observation can omit hidden state.
+- **D04 · Evidence.** Lean proves properties of the modeled paths under stated assumptions. Simulated actors test the implementation. One-machine Unreal sessions test hooks. Two physical PCs test the player experience. Record which kind of evidence supports every completion claim.
+
+## Invariants
+
+These are properties the design must preserve. An uncovered path remains an open risk even if another path satisfies the same invariant.
+
+| ID | What must stay true |
+| --- | --- |
+| I01 | The host owns campaign progress. Shared loads use an identified checkpoint and matching index. Guest campaign writes stay outside normal saves. The overlay restores the original installation view. |
+| I02 | Only a current grant can authorize input. A guest cannot independently start a shared transition. Network data cannot select an arbitrary local object or function. Movement correction grants no authority. |
+| I03 | A committed event matches the session, load, serial and decision context. A continuation runs at most once. Stale messages, duplicates and messages from an earlier load cannot release a later event. |
+| I04 | The assigned player judges a reaction against the agreed local window. A delayed report does not turn a success into a miss. Silence is unresolved. One player's follow-up cannot close another player's valid window early. |
+| I05 | A dependent effect waits for its prerequisites. Resolve damage, shields, death effects, revival, retargeting and interruption in the evidenced order before the next dependent hit, counter or reward. |
+| I06 | Combat speculation stays in the shadow simulation. Players never see a committed death, revival, skill or reward undone to correct speculation. Late feedback preserves the action order. |
+| I07 | Missing evidence suspends affected controls. A contradiction stops progression until explicit recovery. Do not replay irreversible effects to repair disagreement. |
+
+## Requirements
+
+The current baseline is the pushed build `bfb7476`. The task list distinguishes extending coverage from verifying behavior already implemented.
+
+| ID | Player outcome | Baseline and remaining gap | Tasks |
+| --- | --- | --- | --- |
+| R01 | Host a save and load it automatically on the guest. | Private checkpoint transfer and reload exist. Verify mode changes, interrupted loads and preservation of normal progress. | [T010](010-campaign-saves/README.md) |
+| R02 | Explore as one party and share menus, encounters, travel and results. | P1 leads. Some paths can wait for agreement. Others are observed after they start. Cursor and travel coverage is incomplete. | [T007](007-scripted-transitions/README.md) · [T008](008-shared-menus/README.md) · [T016](016-exploration/README.md) |
+| R03 | Start the same attack, resolve the assigned QTE and agree on the outcome. | Target checks, forced turns, grade exchange and selected shared rolls exist. Native hook behavior and full host resolution remain open. | [T001](001-offline-combat-guards/README.md) · [T002](002-live-combat-guards/README.md) · [T003](003-host-combat-events/README.md) · [T006](006-combat-randomness/README.md) |
+| R04 | Defend assigned characters or the whole party and resolve effects in game order. | P1 is the default group defender. Compared local results can still disagree. Some mechanics require host observations or further evidence. | [T004](004-defense-windows/README.md) · [T005](005-effect-order/README.md) · [T015](015-mechanics-evidence/README.md) |
+| R05 | Keep defense rhythm under jitter and show late reactions before the counter. | Opening delay exists. Deferred reaction playback and bounded shadow speculation have models. Live presentation still needs implementation. | [T009](009-delayed-reactions/README.md) |
+| R06 | Name players, assign characters and Party, and see current control and latency. | Named controllers and party positions exist. Persistent character grants and in-game editing remain open. | [T011](011-controller-grants/README.md) |
+| R07 | Play across up to six PCs, with multiple local controllers. | The larger lobby is modeled. The production server accepts one guest PC. | [T012](012-multiple-clients/README.md) |
+| R08 | Recover from stalls and complete a private session without losing the host checkpoint. | Synthetic sessions cover interruption and conflicting results. A complete two-PC trial with the current guards needs live evidence. | [T013](013-conflict-recovery/README.md) · [T014](014-two-pc-trial/README.md) |
+
+## Task list
+
+Tasks are sorted by permanent ID. **Next** marks the recommended starting point. **Ready** can start offline. **Live check** needs game evidence. **Waiting** identifies work that builds on the listed tasks. **Done** applies only to the acceptance checks in that folder. Use **Active** when work starts.
+
+| Task | Status | Requirement | Invariants | Builds on |
+| --- | --- | --- | --- | --- |
+| [T001 · Check forced actions and QTE deadlines offline](001-offline-combat-guards/README.md) | Done | R03 | I02, I03, I04, I05 | — |
+| [T002 · Verify the combat hooks in Unreal](002-live-combat-guards/README.md) | Live check | R03 | I02, I03, I04, I05 | [T001](001-offline-combat-guards/README.md) |
+| [T003 · Commit one host-ordered combat event](003-host-combat-events/README.md) | Next | R03 | I01, I02, I03, I05 | — |
+| [T004 · Resolve defense on the assigned controller](004-defense-windows/README.md) | Waiting | R04 | I02, I03, I04, I05 | [T003](003-host-combat-events/README.md) |
+| [T005 · Resolve dependent effects before the next use](005-effect-order/README.md) | Waiting | R04 | I03, I04, I05, I06 | [T003](003-host-combat-events/README.md) |
+| [T006 · Bind remaining random choices to combat events](006-combat-randomness/README.md) | Waiting | R03 | I02, I03, I05 | [T003](003-host-combat-events/README.md) |
+| [T007 · Find and gate the next scripted transition](007-scripted-transitions/README.md) | Ready | R02 | I02, I03, I07 | — |
+| [T008 · Synchronize shared menu selection and confirmation](008-shared-menus/README.md) | Ready | R02 | I02, I03, I07 | — |
+| [T009 · Present late reactions without visible rollback](009-delayed-reactions/README.md) | Waiting | R05 | I04, I05, I06 | [T004](004-defense-windows/README.md), [T005](005-effect-order/README.md) |
+| [T010 · Verify save isolation and mode changes](010-campaign-saves/README.md) | Ready | R01 | I01, I07 | — |
+| [T011 · Assign named controllers to characters and Party](011-controller-grants/README.md) | Ready | R06 | I02, I04, I07 | — |
+| [T012 · Extend the session to six connected PCs](012-multiple-clients/README.md) | Waiting | R07 | I01, I02, I03, I04, I07 | [T003](003-host-combat-events/README.md), [T011](011-controller-grants/README.md) |
+| [T013 · Recover safely after a mismatch or disconnect](013-conflict-recovery/README.md) | Waiting | R08 | I01, I03, I05, I07 | [T003](003-host-combat-events/README.md) |
+| [T014 · Validate a complete private trial on two PCs](014-two-pc-trial/README.md) | Waiting | R08 | I01, I02, I03, I04, I05, I06, I07 | [T002](002-live-combat-guards/README.md) |
+| [T015 · Close one combat-model coverage gap](015-mechanics-evidence/README.md) | Ready | R04 | I05, I06 | — |
+| [T016 · Keep exploration smooth across a transition](016-exploration/README.md) | Ready | R02 | I02, I03, I07 | — |
+
+## Maintaining the plan
+
+1. To add a task, take the next unused number and copy [the template folder](_template/README.md) to `tasks/NNN-short-name/`. Keep the number when renaming or finishing work. Put related notes and reproducible fixtures beside the task README.
+2. Link the folder from the relevant requirement and add a row to the task list. Reference the affected invariants and any dependencies. Edit the declarations or requirements here if the intended behavior changes.
+3. Keep status in the task list and detailed progress in the task folder. When a task closes, record the tested revision, checks, result and remaining limits. Leave completed tasks discoverable. Move the next-work pointers when priorities change.
+4. Keep private invitations, saves, account data, raw traces and game exports outside Git. Link to the test procedure and summarize the result instead.

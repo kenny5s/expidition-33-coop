@@ -1,0 +1,24 @@
+# T012 · Extend the session to six connected PCs
+
+[Project plan](../project-management.md#task-list) · [Requirement R07](../project-management.md#requirements) · [Invariants I01, I02, I03, I04, I07](../project-management.md#invariants)
+
+Scale the host from one guest connection to multiple authenticated clients. The initial target is six PCs including the host, with controller counts tracked separately.
+
+## Acceptance checks
+
+- [ ] Define capacity, optional password behavior, admission and departure. Bind grants, checkpoints and readiness to the current membership revision.
+- [ ] Replace two-party acknowledgments with per-peer evidence for each event. A duplicate from one peer cannot satisfy another peer's obligation. Define recovery for a stalled or departing peer.
+- [ ] Simulate two, three and six PCs with more controllers than PCs. Include direct host responses, guest-owned reactions seen by another guest, and a roster change while a cue is pending.
+
+## Verification
+
+Check safety under delayed and reordered arrivals across peers, and progress when all required peers reply. Record each client's control owner and latency. Keep the two-PC compatibility policy explicit.
+
+## Relevant files
+
+- [Formal/LobbyDemo.lean](../../Formal/LobbyDemo.lean)
+- [Formal/Coop/Room.lean](../../Formal/Coop/Room.lean)
+- [Formal/Coop/Resolution.lean](../../Formal/Coop/Resolution.lean)
+- [NativeCoop/Transport.cs](../../NativeCoop/Transport.cs)
+- [NativeCoop/Lobby.cs](../../NativeCoop/Lobby.cs)
+- [NativeCoop.Tests/PairedLobby.cs](../../NativeCoop.Tests/PairedLobby.cs)
