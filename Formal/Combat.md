@@ -57,11 +57,13 @@ Every row has exactly one classification. Of the 64 outside Arena, 45 have an ex
 
 ```powershell
 Import-Csv .\dist\combat-lean\coverage.csv |
-  Where-Object { $_.kind -eq 'passive' -and $_.model -in 'observed callback','no local mutation' } |
+  Where-Object { $_.kind -eq 'passive' -and $_.model -in 'observed callback','conditional critical preset','no local mutation' } |
   Select-Object id,model,'evidence or blocker'
 ```
 
 Counts describe this scan, which includes variants and test content. A linked asset supplies evidence of a potential relationship. Even a projected callback may have unobserved native listeners. A scripted operation can have different outcomes on different branches. A successful projection proves no claim of parity with the game.
+
+One of the 44 callback contracts now has a **conditional critical preset** classification. [Critical Havoc](Coop/Combat/Havoc.lean) derives the damage object's flag at the setter from the instance's kill history, its owner, the source, the incoming flag and the edit state. A non-owner leaves the charge armed. The next matching element request consumes it, even when a locked setter refuses the write. A matching preset at the later comparison skips a shared draw. The engine can still consume a local random number. If another listener changes the flag between those points, the model withholds the prediction. This case needs host observations of actual callback order and object state. It remains outside standalone Arena damage prediction.
 
 ### Passive order review
 

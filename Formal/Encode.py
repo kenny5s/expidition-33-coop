@@ -2345,12 +2345,63 @@ def check_life_actions(raw, actors, sites):
         raise ValueError("Review weapon recovery gate")
 
 
+def check_havoc(havoc, damage, receive):
+    """Follow the same damage object from the buff callback to the roll."""
+    flag = ["field", "NextDamageIsCritical"]
+    obj = ["local", "Damages"]
+    graph = havoc["ExecuteUbergraph_BP_LU_CriticalHavoc"]["operands"]
+    proc = havoc["ProcessAttackElement"]
+    d = proc["operands"]
+    if (havoc["EnemyKilled"]["operands"]["18"] !=
+            ["call", "ExecuteUbergraph_BP_LU_CriticalHavoc", [["int", 10]]] or
+            graph["10"] != ["assign", flag, ["bool", True]] or
+            d["0"][:2] != ["context", obj] or d["0"][2][:2] != ["call", "GetSourceCharacter"] or
+            d["45"][:2] != ["call", "IsBuffTarget"] or d["45"][2][0] != d["0"][2][2][0] or
+            d["77"][2] != ["call", "BooleanAND", [d["45"][2][1], flag]] or
+            d["115"] != ["guard", d["77"][1]] or
+            [(x[0], x[2]) for x in proc["steps"] if x[1] == "JumpIfNot"] != [(115, 248)] or
+            d["129"][:2] != ["context", obj] or d["129"][2][:2] != ["call", "SetIsCriticalHit"] or
+            d["129"][2][2][0] != ["bool", True] or d["199"] != ["assign", flag, ["bool", False]]):
+        raise ValueError("Review Critical Havoc charge, owner, consumption or early exit")
+    body = receive["operands"]
+    sequence = [(s[0], s[4]) for s in receive["steps"] if 6809 <= s[0] <= 7029]
+    obj = body["6809"][1]
+    if (sequence != [(6809, ["Init"]), (6845, ["LoadFromBuilder"]), (6890, ["ProcessBaseElement"]),
+                     (6926, ["InitAffinities"]), (6962, ["ProcessDealtDamageCriticalHitChance"]),
+                     (7029, ["RollCriticalHit"])] or
+            any(body[str(pc)][1] != obj for pc in (6845, 6890, 6926, 7029)) or
+            body["6962"][2][2] != [obj] or
+            damage["ProcessBaseElement"]["operands"]["20"] != ["context",
+                ["context", ["field", "SourceCharacter"], ["field", "BattleBuffComponent"]],
+                ["call", "ProcessAttackElement", [["self"]]]]):
+        raise ValueError("Review Critical Havoc damage identity or timing")
+    setter = damage["SetIsCriticalHit"]
+    edit = damage["CheckEditableValue:Modify"]
+    s, g = setter["operands"], edit["operands"]
+    if (s["0"][:2] != ["call", "CheckEditableValue:Modify"] or
+            s["0"][2][0] != ["field", "ValueState_CriticalHitRoll"] or s["58"] != ["guard", s["0"][2][-1]] or
+            s["72"] != ["assign", ["field", "IsCriticalHit"], ["local", "IsCritical"]] or
+            [(x[0], x[2]) for x in setter["steps"] if x[1] == "JumpIfNot"] != [(58, 758)] or
+            [(x[0], x[2]) for x in edit["steps"] if x[1] == "JumpIfNot"] !=
+            [(41, 207), (86, 207), (131, 1318), (176, 207)] or
+            any(g[str(pc)][2] != ["call", "NotEqual_ByteByte", [["local", "Selection"], ["int", state]]] or
+                g[str(pc+31)] != ["guard", g[str(pc)][1]] for state, pc in enumerate((10, 55, 100, 145))) or
+            g["1302"] != ["assign", ["out", "Allowed"], ["bool", False]] or
+            g["1318"] != ["assign", ["out", "Allowed"], ["bool", True]]):
+        raise ValueError("Review Critical Havoc edit state")
+
+
 def check_engine_order(raw):
     actors = {owner: {f["name"]: f for f in items if f["type"] == "Function"}
               for owner, items in packages(raw, "engine")}
     manager = actors["AC_jRPG_BattleManager"]
     stats = actors["AC_jRPG_CharacterBattleStats"]
     check_queue_operands(manager, stats)
+    def functions(group, name):
+        items, = [fs for k, fs in packages(raw, group) if k == name]
+        return {f["name"]: f for f in items if f["type"] == "Function"}
+    check_havoc(functions("passives", "BP_LU_CriticalHavoc"), functions("support", "BP_BattleDamages"),
+                stats["ReceiveDamageFromObject"])
     # Flow.walk checks actual visitation order. Check the meaning of each
     # selected PC separately so a renamed call cannot silently change it.
     def sites(f, expected):
@@ -2700,6 +2751,8 @@ def order_report(checks, path):
 
 
 def passive_model(p):
+    if p["listener"] == "critical":
+        return "conditional critical preset"
     if p["listener"]:
         return "no local mutation" if p["listener"] in MARKERS else "observed callback"
     return model(p["rule"])
@@ -2714,6 +2767,8 @@ def report(c, path):
         for p in c["passives"]:
             r = p["rule"]
             note = str(r) if r else p["listener"] + " (host observation required)"
+            if p["listener"] == "critical":
+                note = "derive preset from kill callback, source and edit state, verify flag before roll"
             link = c["passiveReview"]["evidence"].get(p["key"])
             if link:
                 note = f"{link}. {note}"

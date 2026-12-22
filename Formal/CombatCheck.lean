@@ -1,6 +1,7 @@
 import Coop.Combat.Operands
 import Coop.Combat.SkillPaths
 import Coop.Combat.Listeners
+import Coop.Combat.Havoc
 
 /-! Reconcile the typed model against every row of the pinned local build.
 Run only on the private JSON produced by Encode.py. -/
@@ -1265,6 +1266,22 @@ def check (c : Catalog) : IO Unit := do
       markers := markers + 1
     else
       let some slot := mount c 0 id | throw <| IO.userError p.key
+      if k == .critical then
+        ensure (p.key == "CriticalHavoc") "Havoc identity"
+        let some (charged,[]) := dispatch [slot] ⟨0,v,.kill⟩ | throw <| IO.userError "Havoc kill"
+        let [armed] := charged | throw <| IO.userError "Havoc instance"
+        let run := Havoc.process
+        let some other := run armed ⟨2,2,false⟩ | throw <| IO.userError "Havoc other"
+        let some forced := run other.slot ⟨0,2,false⟩ | throw <| IO.userError "Havoc owner"
+        let some spent := run forced.slot ⟨0,2,false⟩ | throw <| IO.userError "Havoc next"
+        let some denied := run armed ⟨0,3,false⟩ | throw <| IO.userError "Havoc locked"
+        let history := ["earlier"]
+        let rolled := fun r flag => Havoc.compareRoll r flag 33 history "critical" 0 1
+        ensure (!other.requested && other.slot == armed && forced.requested && forced.preset &&
+          rolled forced true == some (true,history) && (rolled forced false).isNone &&
+          !spent.requested && rolled spent false == some (false,history ++ ["critical"]) &&
+          denied.requested && !denied.preset && !denied.slot.memory.armed &&
+          (run armed ⟨0,4,false⟩).isNone) "critical setter, consumption and threshold bypass"
       let tape := exampleTape k
       let inputs := tape.map fun t => Invocation.mk 0 v t.1
       let claims := tape.map fun t => (0, t.2)
