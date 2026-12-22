@@ -53,6 +53,10 @@ For a live test, use two PCs on the same build and a disposable private campaign
 3. Compare shields, HP, AP, counters, passive deaths and revivals at the next turn. If results conflict, stop and have the host reload the shared checkpoint. Verify both games resume from the same state.
 4. Repeat with added latency. Record the move name, assigned player, both RTT readings, first differing result and any sync warning. Exclude private invites and saves.
 
+## Two to six simulated players over TLS
+
+For the protocol-only check, run the Release test executable without arguments. [RoomTests](RoomTests.cs) connects two, three and six endpoints using pinned TLS over loopback. The host captures one synthetic slot and index per epoch. The last guest delays world confirmation. Every other link, including the early guests, must remain unready until that last confirmation arrives. Repeat on reload with new bytes. The checks also exercise guest decisions over separate TLS streams, duplicated receipts, stale roster revisions, controller loss and a counter that has to wait for all presentation tracks. This harness uses the room protocol discriminator and simulated game adapters. Do not use the result as evidence of six-player Unreal gameplay.
+
 ## Automated Windows test without a mount
 
 Use [Test-LocalInstall.ps1](Test-LocalInstall.ps1) in a normal PowerShell 7.4+ session with Steam signed in, the game closed, no active overlay, the original co-op mod already installed and the pinned loader ZIP at `.local\ue.zip`. Set `$game` to the registered Steam installation and `$prior` to an existing disposable host campaign under `Campaigns`. Use only the reviewed first-trial spawn described below.

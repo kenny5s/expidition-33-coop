@@ -2,13 +2,13 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next offline** — [T004](004-defense-windows/README.md) binds defense to the designated player. **Next in Unreal** — [T002](002-live-combat-guards/README.md) extends automated tower entry into host-approved combat.
+**Next offline** — [T004](004-defense-windows/README.md) needs a safe gate before the native jump counter. **Next in Unreal** — [T002](002-live-combat-guards/README.md) needs a skill with an identifiable pending effect during QTE agreement.
 
 ## Design declarations
 
 - **D01 · Local rendering.** Each PC runs its own installed game, assets and local co-op mod. The companion exchanges observations, inputs, decisions and the selected private checkpoint. The temporary overlay supplies the bridge.
 - **D02 · Authority.** The host owns progression and orders gameplay decisions. The assigned controller owns timing-sensitive responses. The target design gives the host the final combat state and lets each PC present it locally.
-- **D03 · Current boundary.** Today two Windows PCs support two or three named controllers. Both Unreal instances still execute combat. The bridge gates selected paths and compares results. A matching observation can omit hidden state.
+- **D03 · Current boundary.** The player launcher supports two Windows PCs and two or three named controllers. Both Unreal instances execute combat. The bridge gates selected paths and compares results. A matching observation can omit hidden state. The test harness exercises up to six authenticated endpoints with simulated games.
 - **D04 · Evidence.** Lean proves properties of the modeled paths under stated assumptions. Simulated actors test the implementation. One-machine Unreal sessions test hooks. Two physical PCs test the player experience. Record which kind of evidence supports every completion claim.
 
 ## Invariants
