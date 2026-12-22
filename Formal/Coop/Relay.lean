@@ -230,6 +230,21 @@ theorem bounded_step (gap : Nat) :
   unfold moveQuarters
   split <;> omega
 
+/-- At a stationary sample, only a recent overshoot shortens the
+distance presented to the Lua follower. Matching and freshness precede
+this scalar calculation. This assumes no movement between both samples. -/
+def stopTarget (gap age : Nat) (reverse : Bool) : Nat :=
+  if reverse && age ≤ 400 then min gap 80 else gap
+
+theorem soft_stop (gap age : Nat) (reverse : Bool) (matched : gap ≤ 2500) :
+    let d := stopTarget gap age reverse
+    d ≤ gap ∧ moveQuarters d ≤ moveQuarters gap ∧
+    (reverse = true → age ≤ 400 → moveQuarters d ≤ 80) ∧
+    (gap > 12 → moveQuarters d ≥ 12) ∧
+    (reverse = false ∨ age > 400 → d = gap) := by
+  cases reverse <;> by_cases h : age ≤ 400 <;>
+    simp [stopTarget, moveQuarters, h] <;> (repeat' split) <;> omega
+
 /-- Whole-centimetre model, rounding up after each ideal correction
 to a stationary target. -/
 def remaining (gap : Nat) := (4 * gap - moveQuarters gap + 3) / 4

@@ -189,6 +189,7 @@ internal static class EncounterTests
                 """);
             return vm;
         }
+        ExplorationRoute.Run(Start,check);
         void Lua(string body,string title)
         {
             try { check(Start().DoString(body).Boolean,title); }

@@ -531,6 +531,17 @@ foreach (var role in new[] { "host", "join" })
         tick()
         assert(line:find('Lumiere M pause') and not pawn.location)
         paused=false
+        target="1000 20 Lumiere W Verso_C.Verso 200 1 1 0 20 0 0 46\n"
+        tick()
+        assert(not pawn.location)
+        local ack=line:match('^(%d+)')
+        pc.class="BP_jRPG_Controller_MainMenu_C"
+        tick()
+        pc.class="BP_jRPG_Controller_World_C"
+        target="1000 "..ack.." Lumiere W Verso_C.Verso 200 1 1 0 20 0 0 46\n"
+        tick()
+        assert(not pawn.location)
+        target=nil
         beforeLoad()
         assert(line:find('Lumiere@1 M loading'))
         tick()
@@ -546,6 +557,7 @@ foreach (var role in new[] { "host", "join" })
         assert(line:find('Lumiere@2 W') and not pawn.location)
         """);
     Check(Snapshot().Context.StartsWith("Lumiere@2 W"), $"{role} same-map reload rejects first-load corrections");
+    Check(true,$"{role} a menu or missing controller invalidates corrections within the normal two-tick age");
     vm.DoString("""
         keys[8]()
         beforeLoad()

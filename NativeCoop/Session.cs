@@ -71,32 +71,65 @@ internal sealed class Prediction
     long when;
     double vx, vy, vz;
 
-    public State Ahead(State current, long timestamp, long roundTrip)
+    double travelX,travelY,travelZ;
+    long movingAt;
+    public void Reset()
+    {
+        last=null;
+        vx=vy=vz=travelX=travelY=travelZ=0;
+    }
+
+    public State Ahead(State current, long timestamp, long roundTrip, State? follower=null)
     {
         if (current.Position is not { } p)
         {
-            last = null;
+            Reset();
             return current;
         }
         if (current.Text != last?.Text)
         {
             long dt = timestamp - when;
             vx = vy = vz = 0;
-            if (last?.Position is { } q && last.Context == current.Context && dt is >= 20 and <= 150)
+            if (last?.Position is { } q && last.Context == current.Context && last.Outcome==current.Outcome &&
+                last.Script==null && current.Script==null && dt is >= 20 and <= 150)
             {
                 vx = (p[0] - q[0]) / dt;
                 vy = (p[1] - q[1]) / dt;
                 vz = (p[2] - q[2]) / dt;
                 // Reject teleports and implausible velocities.
-                if (vx*vx + vy*vy + vz*vz > 9) vx = vy = vz = 0;
+                double speed2=vx*vx + vy*vy + vz*vz;
+                if (speed2 > 9) Reset();
+                else if (speed2>0)
+                {
+                    travelX=vx; travelY=vy; travelZ=vz;
+                    movingAt=timestamp;
+                }
             }
+            else Reset();
             when = timestamp;
             last = current;
         }
-        if (timestamp - when > 80 || (vx == 0 && vy == 0 && vz == 0)) return current;
-        double lead = Math.Clamp(roundTrip / 2.0, 0, 75);
+        double[] next;
+        if (timestamp - when > 80 || (vx == 0 && vy == 0 && vz == 0))
+        {
+            // A follower can coast past a stop before the stick release
+            // arrives. Limit the first backward pulls without slowing down
+            // catch-up behind the leader. Lua closes a quarter of this gap.
+            if (follower?.Position is not {} local || !follower.Matches(current) ||
+                timestamp-movingAt is <0 or >400) return current;
+            double x=p[0]-local[0],y=p[1]-local[1],z=p[2]-local[2];
+            if (x*travelX+y*travelY+z*travelZ>=0) return current;
+            double distance=Math.Sqrt(x*x+y*y+z*z);
+            if (distance<=80) return current;
+            double gain=80/distance;
+            next=[local[0]+x*gain,local[1]+y*gain,local[2]+z*gain];
+        }
+        else
+        {
+            double lead = Math.Clamp(roundTrip / 2.0, 0, 75);
+            next=[p[0]+vx*lead,p[1]+vy*lead,p[2]+vz*lead];
+        }
         string[] fields = current.Text.Split(' ');
-        var next = new[] { p[0]+vx*lead, p[1]+vy*lead, p[2]+vz*lead };
         if (next.Any(x => Math.Abs(x) > 100_000_000)) return current;
         for (int i = 0; i < 3; i++) fields[3+i] = next[i].ToString("F2", CultureInfo.InvariantCulture);
         return current with { Text=string.Join(' ', fields), Position=next };
@@ -150,7 +183,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     bool blockGuestStart;
     readonly MovementTiming timing = new();
     readonly DefenseTiming defenseTiming = new();
-    Prediction prediction = new();
+    readonly Prediction prediction = new();
     Packet? remote;
     State? lastBattle;
     long battleArrival;
@@ -422,14 +455,15 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 {
                     // Feed the estimator in sender order, including TCP bursts.
                     // Never pull a moving guest back to a delayed world sample.
-                    var estimate = prediction.Ahead(peer.State!, peer.Tick, timing.BaselineRtt);
+                    var estimate = prediction.Ahead(peer.State!, peer.Tick, timing.BaselineRtt,local.State);
                     if (estimate.Position == null || timing.Fresh(now, peer.Tick)) target = estimate;
                 }
+                else if (!host) prediction.Reset();
                 game.Apply(input, target);
             }
             else if (!compare)
             {
-                if (status == "Live") prediction = new();
+                if (!host) prediction.Reset();
                 if (!sampling || repairing)
                 {
                     first.Reset();

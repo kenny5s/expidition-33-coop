@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next offline** — [T016](016-exploration/README.md) measures the same approach to a trigger with clean, jittered and interrupted delivery. **Next in Unreal** — [T002](002-live-combat-guards/README.md) starts from verified automated tower entry and needs positive forced turns and QTEs.
+**Next offline** — [T013](013-conflict-recovery/README.md) exercises delayed acknowledgments, mismatches and restart. **Next in Unreal** — [T002](002-live-combat-guards/README.md) starts from verified automated tower entry and needs positive forced turns and QTEs.
 
 ## Design declarations
 
@@ -61,7 +61,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | [T013 · Recover safely after a mismatch or disconnect](013-conflict-recovery/README.md) | Waiting | R08 | I01, I03, I05, I07 | [T003](003-host-combat-events/README.md) |
 | [T014 · Validate a complete private trial on two PCs](014-two-pc-trial/README.md) | Waiting | R08 | I01, I02, I03, I04, I05, I06, I07 | [T002](002-live-combat-guards/README.md) |
 | [T015 · Close one combat-model coverage gap](015-mechanics-evidence/README.md) | Ready | R04 | I05, I06 | — |
-| [T016 · Keep exploration smooth across a transition](016-exploration/README.md) | Ready | R02 | I02, I03, I07 | — |
+| [T016 · Keep exploration smooth across a transition](016-exploration/README.md) | Done | R02 | I02, I03, I07 | — |
 
 ## Maintaining the plan
 

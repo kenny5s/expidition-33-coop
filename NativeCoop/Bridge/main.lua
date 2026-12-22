@@ -296,6 +296,7 @@ local function update()
         return
     end
     if not frame then
+        lastApplied=tick
         if armed then
             publish("idle " .. message)
         elseif tick == 1 or tick % 20 == 0 then
@@ -323,11 +324,11 @@ local function update()
         return
     end
     publish(packet)
-    if frame.mode == "M" then
+    if frame.mode == "M" or frame.mode == "V" or Tx.pending() then
         lastApplied = tick
-        return report(Config.role .. " " .. frame.map .. " " .. frame.reason)
+        return report(Config.role .. " " .. frame.map .. " " .. (frame.reason or frame.screen or "script"))
     end
-    if guest and not Tx.pending() then
+    if guest then
         local file = io.open(folder .. "target.txt", "rb")
         if file then
             local line = file:read(4200) or ""
