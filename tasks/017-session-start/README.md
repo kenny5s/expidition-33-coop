@@ -12,6 +12,8 @@ Start every private campaign with the host's current checkpoint. Disclose automa
 
 ## Verification
 
+[CampaignRoom](../../NativeCoop/CampaignRoom.cs) now supplies the pair lobby and a test with up to five guest connections. [The Lean room proof](../../Formal/Coop/CampaignRoom.lean) extends the per-link theorem to a fixed roster. The host withholds every completion header until all guests have confirmed the current load. [RoomTests](../../NativeCoop.Tests/RoomTests.cs) checks the slow-guest condition on every individual connection, including during reload. This is a group transfer test. See [T012](../012-multiple-clients/README.md) for remaining multi-PC gameplay work.
+
 The changes over `9870dd0` start campaign load 1 after authenticated roster exchange and a fresh local isolation check. Both peers require the updated campaign build. [The player guide](../../NativeCoop/START-HERE.md) and the launcher disclose sharing before an invite is copied.
 
 Lean 4.24 checked `startup_disarmed` with the existing ready-agreement proof. The 868 regression checks include a profile change during the handshake, a duplicate start, guest-only join, refused solo sharing, exact initial and reload images, a delayed guest and interruption. On Steam 23765773 the two-instance driver connected two fresh private profiles without issuing a menu load. The empty guest received the exact host slot and index. Both games entered Clea's Tower on load 1 and reached live control. A later inventory probe failed independently. Both games closed, the bridge was restored and the junction detached. The test used loopback on one machine. [T014](../014-two-pc-trial/README.md) covers the physical network.

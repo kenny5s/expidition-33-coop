@@ -16,7 +16,19 @@ internal interface ICampaignGame
 // Only negotiated campaign sessions have this prefix before each normal frame.
 // Each side sends its last *completed* load. Payloads are split to keep sending
 // controller status and heartbeats during a long transfer.
-internal sealed class CampaignLink(ICampaignGame game)
+// Session owns one connection. A guest has one incoming checkpoint
+// stream. The host advances the shared campaign once per session tick.
+internal interface ICampaignTransfer
+{
+    bool Ready { get; }
+    bool Sending { get; }
+    string Status { get; }
+    void Advance(long now,CancellationToken ct);
+    Task Read(Stream stream,CancellationToken ct);
+    Task Write(Stream stream,CancellationToken ct);
+}
+
+internal sealed class CampaignLink(ICampaignGame game) : ICampaignTransfer
 {
     internal const int Chunk = 32768;
     const int Header = 14;
@@ -27,9 +39,10 @@ internal sealed class CampaignLink(ICampaignGame game)
     int epoch, completed, acknowledged;
     bool launched;
     long started;
-    internal bool Ready => epoch != 0 && completed == epoch && acknowledged == epoch;
+    public bool Ready => epoch != 0 && completed == epoch && acknowledged == epoch;
+    internal bool PeerLoaded(int load) => load!=0 && load==epoch && acknowledged==load;
     internal int Epoch => epoch;
-    internal string Status => Ready ? "" : epoch == 0 ? (game.Host ? "Preparing host checkpoint" : "Waiting for host checkpoint") :
+    public string Status => Ready ? "" : epoch == 0 ? (game.Host ? "Preparing host checkpoint" : "Waiting for host checkpoint") :
         capture != null ? "Reading host checkpoint" : outgoing != null ? "Sending checkpoint" :
         !launched ? "Receiving checkpoint" : completed != epoch ? "Loading checkpoint" : "Waiting for peer to load";
 
@@ -40,7 +53,7 @@ internal sealed class CampaignLink(ICampaignGame game)
 
     internal readonly record struct Block(int Epoch, int Completed, int Size, byte[] Bytes);
 
-    internal async Task Read(Stream stream, CancellationToken ct)
+    public async Task Read(Stream stream, CancellationToken ct)
     {
         var h = new byte[Header];
         await stream.ReadExactlyAsync(h, ct);
@@ -107,7 +120,7 @@ internal sealed class CampaignLink(ICampaignGame game)
         launched = true;
     }
 
-    internal void Advance(long now, CancellationToken ct)
+    public void Advance(long now, CancellationToken ct)
     {
         while (inbox.Reader.TryRead(out var block)) Accept(block, now);
         if (game.Host && (epoch == 0 || Ready) && game.Requested)
@@ -130,7 +143,7 @@ internal sealed class CampaignLink(ICampaignGame game)
             throw new TimeoutException("Timed out loading the host checkpoint.");
     }
 
-    internal async Task Write(Stream stream, CancellationToken ct)
+    public async Task Write(Stream stream, CancellationToken ct)
     {
         var size = outgoing?.Length ?? 0;
         int length = outgoing == null ? 0 : Math.Min(Chunk, size - sent);
@@ -145,5 +158,5 @@ internal sealed class CampaignLink(ICampaignGame game)
         if (sent == size) outgoing = null;
     }
 
-    internal bool Sending => outgoing != null;
+    public bool Sending => outgoing != null;
 }

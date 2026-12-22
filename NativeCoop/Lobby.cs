@@ -116,7 +116,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
         (link?.Phase is "conflict" or "scriptError") ? "F " : SeedSettings+WindupSettings;
     internal string WindupSettings => (Page is "paired" or "campaignhost" or "campaignjoin") && link?.Phase!="conflict"
         ? (Page is "campaignjoin" or "campaignhost" ? link?.Permission : "") + (link?.Windup ?? "W0.0.0 ") : "";
-    CampaignLink? campaignLink;
+    ICampaignTransfer? campaignLink;
     long testing, until;
     string? message;
     public string Page { get; private set; } = "home";
@@ -371,7 +371,9 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 Page = campaign?.Page ?? "paired";
                 message = null;
                 testing = 0;
-                campaignLink = campaign == null ? null : new CampaignLink(campaign);
+                campaignLink = campaign == null ? null : campaign.Host
+                    ? new CampaignRoom(campaign,roster!.Bind([],Defender)).Pair()
+                    : new CampaignLink(campaign);
                 campaign?.Connected();
                 play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink, Defender).Run(peer, stop!.Token);
                 return;

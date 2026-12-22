@@ -12,6 +12,10 @@ Scale the host from one guest connection to multiple authenticated clients. The 
 
 ## Verification
 
+The pair lobby now starts the host through [CampaignRoom](../../NativeCoop/CampaignRoom.cs). [RoomTests](../../NativeCoop.Tests/RoomTests.cs) uses one, two or five guest TLS streams and one extra controller. The host shares one capture per load, then suppresses all completion headers until the slowest guest has confirmed. Startup and reload must install identical files everywhere. Unplugging a required controller or losing membership freezes a pending decision. Recreate the session after a disconnect. A stalled acknowledgment leaves the decision pending.
+
+The additional room protocol uses a different build discriminator, optional passphrase after pinned TLS admission, and one sender identity per authenticated connection. [RoomChannel](../../NativeCoop/RoomChannel.cs) sends each proposed, applied and verified decision separately. Tests reorder the acknowledgments and send guest judgments to the host, then check the relayed outcome on every stream. The guest game adapters are simulated. The public lobby and real controller mapping still have one guest PC and three controllers in total.
+
 Check safety under delayed and reordered arrivals across peers, and progress when all required peers reply. Record each client's control owner and latency. Keep the two-PC compatibility policy explicit.
 
 ## Relevant files

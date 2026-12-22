@@ -1,4 +1,5 @@
 import Coop.Campaign
+import Coop.CampaignRoom
 import Coop.Admission
 import Coop.SharedControl
 import Coop.Transitions

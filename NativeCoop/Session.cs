@@ -166,7 +166,7 @@ internal sealed class DefenseTiming
 }
 
 internal sealed class Session(bool host, IGame game, Action<string> log, Action<LinkStatus>? monitor = null,
-    CampaignLink? campaign = null, int defender = 0)
+    ICampaignTransfer? campaign = null, int defender = 0)
 {
     volatile bool campaignReady = campaign == null;
     readonly bool compare = game is ComparisonGame;

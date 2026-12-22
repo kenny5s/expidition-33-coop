@@ -49,15 +49,15 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | [T001 · Check forced actions and QTE deadlines offline](001-offline-combat-guards/README.md) | Done | R03 | I02, I03, I04, I05 | — |
 | [T002 · Verify the combat hooks in Unreal](002-live-combat-guards/README.md) | Active | R03 | I02, I03, I04, I05 | [T001](001-offline-combat-guards/README.md) |
 | [T003 · Commit one host-ordered combat event](003-host-combat-events/README.md) | Done | R03 | I01, I02, I03, I05 | — |
-| [T004 · Resolve defense on the assigned controller](004-defense-windows/README.md) | Ready | R04 | I02, I03, I04, I05 | [T003](003-host-combat-events/README.md) |
+| [T004 · Resolve defense on the assigned controller](004-defense-windows/README.md) | Active | R04 | I02, I03, I04, I05 | [T003](003-host-combat-events/README.md) |
 | [T005 · Resolve dependent effects before the next use](005-effect-order/README.md) | Done | R04 | I03, I04, I05, I06 | [T003](003-host-combat-events/README.md) |
 | [T006 · Bind remaining random choices to combat events](006-combat-randomness/README.md) | Done | R03 | I02, I03, I05 | [T003](003-host-combat-events/README.md) |
 | [T007 · Find and gate the next scripted transition](007-scripted-transitions/README.md) | Done | R02 | I02, I03, I07 | — |
 | [T008 · Synchronize shared menu selection and confirmation](008-shared-menus/README.md) | Done | R02 | I02, I03, I07 | — |
-| [T009 · Present late reactions without visible rollback](009-delayed-reactions/README.md) | Waiting | R05 | I04, I05, I06 | [T004](004-defense-windows/README.md), [T005](005-effect-order/README.md) |
+| [T009 · Present late reactions without visible rollback](009-delayed-reactions/README.md) | Active | R05 | I04, I05, I06 | [T004](004-defense-windows/README.md), [T005](005-effect-order/README.md) |
 | [T010 · Verify save isolation and mode changes](010-campaign-saves/README.md) | Done | R01 | I01, I07 | — |
-| [T011 · Assign named controllers to characters and Party](011-controller-grants/README.md) | Ready | R06 | I02, I04, I07 | — |
-| [T012 · Extend the session to six connected PCs](012-multiple-clients/README.md) | Waiting | R07 | I01, I02, I03, I04, I07 | [T003](003-host-combat-events/README.md), [T011](011-controller-grants/README.md) |
+| [T011 · Assign named controllers to characters and Party](011-controller-grants/README.md) | Active | R06 | I02, I04, I07 | — |
+| [T012 · Extend the session to six connected PCs](012-multiple-clients/README.md) | Active | R07 | I01, I02, I03, I04, I07 | [T003](003-host-combat-events/README.md), [T011](011-controller-grants/README.md) |
 | [T013 · Recover safely after a mismatch or disconnect](013-conflict-recovery/README.md) | Done | R08 | I01, I03, I05, I07 | [T003](003-host-combat-events/README.md) |
 | [T014 · Validate a complete private trial on two PCs](014-two-pc-trial/README.md) | Waiting | R08 | I01, I02, I03, I04, I05, I06, I07 | [T002](002-live-combat-guards/README.md) |
 | [T015 · Close one combat-model coverage gap](015-mechanics-evidence/README.md) | Done | R04 | I05, I06 | — |

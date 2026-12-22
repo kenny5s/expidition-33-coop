@@ -774,6 +774,8 @@ await using (var guestMenu = new Lobby(gd, build))
 }
 await MultiPadTests.Run(Check);
 await RosterTests.Run(Check, Bad);
+await RoomTests.Run(Check);
+PresentationTests.Run(Check,Bad);
 ShadowTests.Run(Check, Bad);
 EncounterTests.Run(Check, Bad);
 TransitionTests.Run(Check, Bad);

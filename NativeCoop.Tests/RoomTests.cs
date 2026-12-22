@@ -1,0 +1,230 @@
+using System.Net;
+using System.Net.Security;
+using NativeCoop;
+
+internal static class RoomTests
+{
+    sealed class Game(bool host) : ICampaignGame
+    {
+        public bool Host { get; } = host;
+        public bool Requested { get; set; } = host;
+        internal int Captures, Begun, Completed;
+        internal Checkpoint? Image;
+        internal TaskCompletionSource<Checkpoint> Source=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<Checkpoint> Capture(CancellationToken ct)
+        {
+            if (!Host || !Requested) throw new InvalidDataException("Unauthorized room capture");
+            Requested=false;
+            Captures++;
+            return Source.Task;
+        }
+        public void Begin(int epoch,Checkpoint? received)
+        {
+            if (epoch!=Begun+1 || Host!=(received==null)) throw new InvalidDataException("Duplicate room load");
+            Begun=epoch;
+            Image=received;
+        }
+        public bool Loaded(int epoch) => Completed==epoch;
+    }
+
+    internal static async Task Run(Action<bool,string> check)
+    {
+        foreach (int size in new[]{2,3,6})
+        {
+            using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            var ct=timer.Token;
+            var roster=new CharacterGrants("Test",size+1,true,[ControlRole.Verso,ControlRole.Lune]);
+            using var server=new Server(new IPEndPoint(IPAddress.Loopback,0));
+            var games=Enumerable.Range(0,size).Select(p=>new Game(p==0)).ToArray();
+            var clients=Enumerable.Range(1,size-1).ToArray();
+            var links=clients.ToDictionary(p=>p,p=>new CampaignLink(games[p]));
+            var host=new Dictionary<int,SslStream>();
+            var guest=new Dictionary<int,SslStream>();
+            var pair=CampaignGame.BuildId(new byte[32]);
+            var build=RoomAdmission.Build(pair);
+            string? password=size==2 ? null : "lumière";
+            check(!build.SequenceEqual(pair),"multi-PC rooms use a separate protocol from pair campaigns");
+            try
+            {
+                if (password!=null)
+                {
+                    var accepted=server.Accept(build,ct);
+                    await using var wrong=await Server.Join(server.Invite,build,ct);
+                    await using var pending=await accepted;
+                    var result=await Task.WhenAll(RoomAdmission.Accept(pending,password,ct),
+                        RoomAdmission.Join(wrong,"invalid",ct));
+                    check(!result.Any(ok=>ok) && roster.Clients.SequenceEqual([0]),"bad password gets no membership or save");
+                }
+                foreach (int i in clients)
+                {
+                    var accepted=server.Accept(build,ct);
+                    guest[i]=await Server.Join(server.Invite,build,ct);
+                    host[i]=await accepted;
+                    var admit=await Task.WhenAll(RoomAdmission.Accept(host[i],password,ct),
+                        RoomAdmission.Join(guest[i],password,ct));
+                    if (!admit.All(ok=>ok) || !roster.Connect(i)) throw new InvalidDataException("Connection refused");
+                }
+                foreach (int pc in roster.Clients)
+                    if (!roster.PressY(pc,0) || !roster.EnterName(pc,0,"Alex"))
+                        throw new InvalidDataException("Main controller rejected");
+                check(roster.PressY(1,1) && roster.EnterName(1,1,"Alex") && !roster.PressY(0,1) &&
+                    roster.Start(0) && roster.SeatCount==size+1,$"{size} TLS peers, separate controller capacity");
+                var room=new CampaignRoom(games[0],roster);
+                async Task Pump(int[] active)
+                {
+                    long now=Environment.TickCount64;
+                    room.Advance(now,ct);
+                    foreach (int i in active) links[i].Advance(now,ct);
+                    await Task.WhenAll(active.Select(async i=>{
+                        var h=host[i]; var g=guest[i];
+                        await Task.WhenAll(room.Write(i,h,ct),links[i].Read(g,ct),
+                            links[i].Write(g,ct),room.Read(i,h,ct));
+                    }));
+                }
+                for(int load=1;load<=2;load++)
+                {
+                    games[0].Requested=true;
+                    games[0].Source=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    await Pump(clients);
+                    check(!room.Ready && games[0].Captures==load && games.All(g=>g.Begun==load-1),
+                        $"{size} peers wait for a single stable capture of load {load}");
+                    var random=new Random(100+load);
+                    var image=new Checkpoint(0,new byte[CampaignLink.Chunk*3+7],new byte[8191]);
+                    random.NextBytes(image.Save);
+                    random.NextBytes(image.Index);
+                    games[0].Source.SetResult(image);
+                    var order=clients.Reverse().ToArray();
+                    for(int k=0;k<6;k++) await Pump(order);
+                    foreach (var game in games.SkipLast(1)) game.Completed=load;
+                    for(int k=0;k<3;k++) await Pump(clients);
+                    check(!room.Ready && links.Values.All(l=>!l.Ready) && games.All(g=>g.Begun==load) &&
+                        games.Skip(1).All(g=>g.Captures==0 && g.Image!.Encode().SequenceEqual(image.Encode())),
+                        $"{size} peers install matching slot and index, final loading peer keeps input closed");
+                    games[^1].Completed=load;
+                    for(int k=0;k<5;k++) await Pump(order);
+                    check(room.Ready && links.Values.All(l=>l.Ready && l.Epoch==load) && games[0].Captures==load,
+                        $"{size} peers unanimously acknowledge load {load}, no duplicate transfers");
+                }
+                roster.Assign(0,roster.Revision,ControlRole.Verso,new ControllerId(1,1));
+                check(!room.Ready,$"{size} peers invalidate earlier control permissions on roster edit");
+                var barrier=room.Decisions;
+                var ticket=barrier.Offer(2,"roster");
+                foreach (RoomPhase phase in Enum.GetValues<RoomPhase>())
+                {
+                    check(!barrier.Accept(0,ticket with {Load=1},phase) &&
+                        !barrier.Accept(6,ticket,phase) && barrier.Accept(0,ticket,phase) &&
+                        !barrier.Accept(0,ticket,phase) && !barrier.Verified(ticket),
+                        $"{size} peers reject stale, absent and duplicate {phase} evidence");
+                    foreach (int pc in clients.Reverse())
+                        if (!barrier.Accept(pc,ticket,phase)) throw new InvalidDataException("Valid receipt refused");
+                }
+                room.Rebind(ticket);
+                check(room.Ready && barrier.Verified(ticket),$"{size} peers agree the new revision once");
+                var channels=host.ToDictionary(p=>p.Key,p=>new RoomChannel(p.Key,p.Value));
+                async Task Agree(RoomDecision decision)
+                {
+                    foreach (RoomPhase phase in Enum.GetValues<RoomPhase>())
+                    {
+                        foreach (var pc in clients)
+                        {
+                            await channels[pc].Send(decision,phase,ct);
+                            var report=await RoomChannel.Read(guest[pc],ct);
+                            if (report!=(decision,phase)) throw new InvalidDataException("Different remote decision");
+                            await RoomChannel.Write(guest[pc],report.Id,report.Phase,ct);
+                        }
+                        foreach (var pc in clients.Reverse())
+                            if (!await channels[pc].Receive(barrier,ct)) throw new InvalidDataException("Missed guest receipt");
+                        if (!barrier.Accept(0,decision,phase)) throw new InvalidDataException("Missed host receipt");
+                    }
+                }
+                var party=ControlRole.Party;
+                var verso=ControlRole.Verso;
+                var lune=ControlRole.Lune;
+                ControllerId h0=new(0,0), g0=new(1,0), g1=new(1,1);
+                async Task Rebind()
+                {
+                    var change=barrier.Offer(2,"roster");
+                    await Agree(change);
+                    room.Rebind(change);
+                }
+                roster.SetParty(0,roster.Revision,verso,lune);
+                roster.Assign(0,roster.Revision,lune,h0);
+                foreach (int pc in clients) roster.ObserveLatency(pc,pc*21);
+                await Rebind();
+                var both=new[]{verso,lune};
+                var team=room.BeginDefense(1,1,1,both,both,200,450);
+                var jump=new BeatResponse(team.Opening,h0,party,210,DefenseInput.Jump);
+                check(team.Multi && team.Roles.SequenceEqual([party]) && !team.Submit(0,jump),
+                    $"{size} peers bind a single host Party defender before the window");
+                await Agree(team.Opening);
+                check(team.Submit(0,jump) && !team.Submit(0,jump) && !room.Ready && team.Commit(0)==null,
+                    "a single Party jump cannot spend an unconfirmed beat");
+                await Agree(team.Outcome!.Value);
+                check(team.Commit(1)==null && team.Commit(0)!.SequenceEqual([jump]) && team.Commit(0)==null &&
+                    room.Ready,"only the host releases the Party outcome once");
+                roster.Assign(0,roster.Revision,party,g1,g0);
+                await Rebind();
+                int n=0;
+                foreach(var input in Enum.GetValues<DefenseInput>())
+                {
+                    var window=room.BeginDefense(1,2,++n,both,[lune],200,450);
+                    await Agree(window.Opening);
+                    var first=new BeatResponse(window.Opening,g0,party,450,DefenseInput.Expired);
+                    var reply=new BeatResponse(window.Opening,g1,party,input==DefenseInput.Expired ? 500 : 449,input);
+                    check(!window.Submit(0,first) && !window.Submit(1,first with {LocalMs=449}) &&
+                        window.Submit(1,first) && window.Outcome==null && !window.Submit(1,reply with {Opening=team.Opening}) &&
+                        !room.Ready && window.Commit(0)==null,"explicit expiry on one controller cannot close another window");
+                    await RoomChannel.Answer(guest[1],reply,ct);
+                    check(await channels[1].ReceiveAnswer(window,ct) && window.Hud.Single().Latencies.Split(" / ").Length==size &&
+                        window.Hud[0].Owner.Contains("PC2/P2"),
+                        $"{size} peers see guest Party {input} from the final valid millisecond or an explicit miss");
+                    await Agree(window.Outcome!.Value);
+                    check(window.Commit(0)!.SequenceEqual([reply]) && room.Ready,"one accepted guest outcome in host order");
+                }
+                roster.SetDefense(0,true,roster.Revision);
+                await Rebind();
+                var individual=room.BeginDefense(1,3,1,both,both,200,450);
+                await Agree(individual.Opening);
+                var hostJump=new BeatResponse(individual.Opening,h0,lune,210,DefenseInput.Jump);
+                var lateJump=new BeatResponse(individual.Opening,g1,verso,449,DefenseInput.Jump);
+                check(individual.Submit(0,hostJump) && individual.Outcome==null && !room.Ready &&
+                    !individual.Submit(1,lateJump with {LocalMs=450}) && individual.Commit(0)==null &&
+                    individual.Submit(1,lateJump),"one character's early jump leaves the other's entire window available");
+                await Agree(individual.Outcome!.Value);
+                check(individual.Commit(0)!.SequenceEqual([lateJump,hostJump]),
+                    "individual jump results commit in declared role order regardless of arrival");
+                var tracks=roster.Clients.ToDictionary(pc=>pc,pc=>new PlaybackPlan(0,100,500+pc*10,[]));
+                var counter=new CounterGate(roster,barrier,individual,tracks);
+                var token=individual.Outcome!.Value;
+                check(!counter.Finish(0,token,499) && !counter.Finish(0,ticket,700) &&
+                    counter.Finish(0,token,500) && !counter.Finish(0,token,501) && !counter.Release(0,true,800),
+                    "one viewer cannot stand in for the other viewers or release while effects are playing");
+                foreach (int pc in clients) counter.Finish(pc,token,700);
+                check(!counter.Release(0,true,699) && !counter.Release(1,true,700) && !counter.Release(0,false,700) &&
+                    counter.Release(0,true,700) && !counter.Release(0,true,701),"host can release an earned counter once after every viewer finishes");
+                var invalid=room.BeginDefense(1,4,1,[verso],[verso],200,450);
+                await Agree(invalid.Opening);
+                var conflict=lateJump with {Opening=invalid.Opening};
+                check(invalid.Submit(1,conflict) && !invalid.Submit(1,conflict with {Input=DefenseInput.Parry}) &&
+                    barrier.Failed && invalid.Commit(0)==null && !room.Ready,
+                    "conflicting outcomes cannot release damage or a jump counter");
+                barrier=new RoomAgreement(roster);
+                var next=barrier.Offer(2,"defend");
+                barrier.Accept(0,next,RoomPhase.Proposed);
+                roster.Drop(1,1);
+                check(!barrier.Accept(1,next,RoomPhase.Proposed) && barrier.Failed && !barrier.Verified(ticket),
+                    $"{size} peers stop when a pending cue loses a controller");
+                roster.Drop(size-1);
+                bool rejected=false;
+                try {room.Advance(Environment.TickCount64,ct);}
+                catch (InvalidOperationException) {rejected=true;}
+                check(rejected && room.Stopped && !room.Ready,
+                    $"{size} peers cannot shrink the active load barrier by disconnecting");
+            }
+            finally
+            {
+                foreach(var s in host.Values.Concat(guest.Values)) await s.DisposeAsync();
+            }
+        }
+    }
+}

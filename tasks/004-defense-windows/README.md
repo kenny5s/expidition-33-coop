@@ -12,6 +12,10 @@ Make the assigned controller's local defense decisive for each supported enemy b
 
 ## Verification
 
+[DefenseBeat](../../NativeCoop/DefenseBeat.cs) freezes the encounter, action, declared targets, affected roles, owners, beat and local timing before input. [RoomTests](../../NativeCoop.Tests/RoomTests.cs) repeats decisions over two, three and six local TLS peers. Party uses one winner per beat. A valid reply at 449 ms of a 200–450 ms window survives delivery after another controller has closed. Tests include parry, gradient, dodge, jump, an early failed press and explicit expiry. A pending second jump blocks the counter. Contradictory reports stop the room.
+
+The production game still needs a safe interception before the native jump counter and damage callbacks. These exercises send replies over TLS with synthetic local times. They do not measure a real enemy defense.
+
 Compare local decisions with the prompt model under asymmetric delay and jitter. Demonstrate that a conflicting or missing report cannot release damage or a counter. Check actual input timing in a private fight.
 
 ## Relevant files

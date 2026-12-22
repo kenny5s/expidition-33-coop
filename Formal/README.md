@@ -187,6 +187,7 @@ flowchart LR
 | Proof | What the model guarantees |
 | --- | --- |
 | [Campaign](Coop/Campaign.lean) · `run_sound`, `ready_agreement`, `host_provenance` | For any finite event trace from initialization, readiness implies two world confirmations and the verified host snapshot in guest storage. A changed ticket comes from an isolated host request. |
+| [Room startup](Coop/CampaignRoom.lean) · `every_guest_installed`, `slow_guest_blocks` | One host and up to five guests use one ticket. Before the host can release any channel, every listed guest must have verified and installed that slot and index and confirmed its load under the same membership revision. |
 | `epoch_monotone`, `slot_fixed`, `no_second_install`, `stopped` | Loads never go backward, the selected slot stays fixed, a duplicate install has no effect, and a disconnected session cannot resume. |
 | `progress` | A specific sequence of successful delivery, idle storage, confirmations and acknowledgments reaches readiness. Indefinite stalls and permanent packet loss remain possible. |
 | [Admission](Coop/Admission.lean) · `preserves_old`, `exactly_new_cases`, `never_skips` | The receiver retains every previously valid admission on well-formed counters. It can use a new header's completion report for the previous load. It cannot skip a load or waive local completion. |
