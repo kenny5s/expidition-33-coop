@@ -132,7 +132,8 @@ internal static class RoomTests
                 roster.Assign(0,roster.Revision,ControlRole.Verso,new ControllerId(1,1));
                 check(!room.Ready,$"{size} peers invalidate earlier control permissions on roster edit");
                 var barrier=room.Decisions;
-                var ticket=barrier.Offer(2,"roster");
+                var channels=host.ToDictionary(p=>p.Key,p=>new RoomChannel(p.Key,p.Value));
+                var ticket=barrier.Offer(2,roster.Snapshot());
                 foreach (RoomPhase phase in Enum.GetValues<RoomPhase>())
                 {
                     check(!barrier.Accept(0,ticket with {Load=1},phase) &&
@@ -140,11 +141,22 @@ internal static class RoomTests
                         !barrier.Accept(0,ticket,phase) && !barrier.Verified(ticket),
                         $"{size} peers reject stale, absent and duplicate {phase} evidence");
                     foreach (int pc in clients.Reverse())
-                        if (!barrier.Accept(pc,ticket,phase)) throw new InvalidDataException("Valid receipt refused");
+                    {
+                        await channels[pc].Send(ticket,phase,ct);
+                        var report=await RoomChannel.Read(guest[pc],ct);
+                        var link=links[pc];
+                        if (link.Observe(ticket with {Session=Guid.NewGuid()},phase) ||
+                            link.Observe(ticket with {Load=1},phase) || link.Observe(ticket with {Serial=2},phase) ||
+                            !link.Observe(report.Id,report.Phase) || link.Observe(report.Id,report.Phase) ||
+                            link.Ready!=(phase==RoomPhase.Verified) ||
+                            (link.Roster.Revision==ticket.Revision)!=(phase==RoomPhase.Verified))
+                            throw new InvalidDataException("Guest accepted stale or incomplete control evidence");
+                        await RoomChannel.Write(guest[pc],report.Id,report.Phase,ct);
+                        if (!await channels[pc].Receive(barrier,ct)) throw new InvalidDataException("Valid receipt refused");
+                    }
                 }
                 room.Rebind(ticket);
                 check(room.Ready && barrier.Verified(ticket),$"{size} peers agree the new revision once");
-                var channels=host.ToDictionary(p=>p.Key,p=>new RoomChannel(p.Key,p.Value));
                 async Task Agree(RoomDecision decision)
                 {
                     foreach (RoomPhase phase in Enum.GetValues<RoomPhase>())
@@ -153,7 +165,8 @@ internal static class RoomTests
                         {
                             await channels[pc].Send(decision,phase,ct);
                             var report=await RoomChannel.Read(guest[pc],ct);
-                            if (report!=(decision,phase)) throw new InvalidDataException("Different remote decision");
+                            if (report!=(decision,phase) || !links[pc].Observe(report.Id,report.Phase))
+                                throw new InvalidDataException("Different remote decision");
                             await RoomChannel.Write(guest[pc],report.Id,report.Phase,ct);
                         }
                         foreach (var pc in clients.Reverse())
@@ -167,9 +180,13 @@ internal static class RoomTests
                 ControllerId h0=new(0,0), g0=new(1,0), g1=new(1,1);
                 async Task Rebind()
                 {
-                    var change=barrier.Offer(2,"roster");
+                    var change=barrier.Offer(room.Epoch,roster.Snapshot());
                     await Agree(change);
                     room.Rebind(change);
+                    check(links.Values.All(link=>link.Ready && link.Roster.Revision==roster.Revision &&
+                        link.Roster.Party.SequenceEqual(roster.Party) && link.Roster.Individual==roster.Individual &&
+                        Enum.GetValues<ControlRole>().All(r=>link.Roster.Hud(r)==roster.Hud(r))),
+                        $"{size} endpoints publish identical control and latency labels at the verified revision");
                 }
                 roster.SetParty(0,roster.Revision,verso,lune);
                 roster.Assign(0,roster.Revision,lune,h0);
@@ -248,6 +265,18 @@ internal static class RoomTests
                 for(int k=0;k<5;k++) await Pump(clients);
                 check(room.Ready && room.Epoch==3 && !stale.Release(0,true,900),
                     "the old counter remains unavailable after joining the next load");
+                var previous=roster.Revision;
+                roster.Assign(0,previous,verso,g0,g1);
+                roster.SetParty(0,roster.Revision,lune,verso);
+                await Rebind();
+                check(links.Values.All(link=>link.Roster.Accept(1,roster.Revision,verso,g1) &&
+                    link.Roster.Accept(1,roster.Revision,verso,g0) && !link.Roster.Accept(1,previous,verso,g1)),
+                    "both local controllers retain Verso after a party reorder on every endpoint");
+                roster.Drop(1,0);
+                await Rebind();
+                check(links.Values.All(link=>!link.Roster.Accept(1,roster.Revision,verso,g0) &&
+                    link.Roster.Accept(1,roster.Revision,verso,g1)),
+                    "a lost controller disappears from the roster and other local grants survive");
                 var invalid=room.BeginDefense(1,4,1,[verso],[verso],200,450);
                 await Agree(invalid.Opening);
                 var conflict=lateJump with {Opening=invalid.Opening};

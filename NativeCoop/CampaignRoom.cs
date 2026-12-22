@@ -59,13 +59,13 @@ internal sealed class CampaignRoom
     public bool Ready => !Stopped && !Decisions.Failed && Decisions.Current==null && Defense is not {Completed:false} &&
         revision==roster.Revision && loaded!=0 && loaded==Epoch &&
         links.Values.All(link=>link.Epoch==Epoch && link.Ready);
-    public CampaignRoom(ICampaignGame game,CharacterGrants roster)
+    public CampaignRoom(ICampaignGame game,CharacterGrants roster,Guid? session=null)
     {
         if (!game.Host || !roster.Playing || roster.Clients.Length is <2 or >6)
             throw new InvalidOperationException("Start requires the final authenticated room");
         this.game=game;
         this.roster=roster;
-        Decisions=new(roster);
+        Decisions=new(roster,session);
         revision=roster.Revision;
         links=roster.Clients.Where(p=>p!=0).ToDictionary(p=>p,_=>new CampaignLink(new Source(this)));
     }
@@ -75,7 +75,7 @@ internal sealed class CampaignRoom
     // agreement before any input resumes.
     public void Rebind(RoomDecision decision)
     {
-        if (Stopped || decision.Load!=Epoch || decision.Key!="roster" || !Decisions.Verified(decision) ||
+        if (Stopped || decision.Load!=Epoch || !roster.MatchesBinding(decision.Key) || !Decisions.Verified(decision) ||
             !SameMembers ||
             loaded==0 || loaded!=Epoch || links.Values.Any(l=>!l.Ready))
             throw new InvalidOperationException("Room requires a fresh load");

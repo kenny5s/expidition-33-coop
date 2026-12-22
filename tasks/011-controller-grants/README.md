@@ -12,6 +12,8 @@ Extend named controller slots to persistent character and Party assignments. Kee
 
 ## Verification
 
+The multi-PC protocol now sends an ordered party, exact port assignments, locked reserves, defense mode and a latency sample in one [roster snapshot](../../NativeCoop/RoomRoster.cs). In the two, three and six endpoint tests, guests checked the session, load and next decision number, withheld readiness during the edit and switched HUD labels at verification. After a reorder both guest ports owned Verso. After one disconnected only the other retained control. The test used simulated game adapters.
+
 On `d6ffaca`, the two live Unreal instances agreed on `R111.000020`. All positions defaulted to P1 and only Verso was assigned to guest P2. The guest earned Perfect on Perfect Recovery and the host applied that grade. Both advanced to turn two with 40/80 ms simulated delay and ±15 ms jitter. This test used the lobby assignment before the fight.
 
 The current lobby exposes **Players → Character Roles**. The host cycles one controller or Follow slot for each of six character names, separately from Party defense. A selected character takes priority over the position whenever present. Tests cover a guest binding to Verso, a reorder in the Lua game fixture, malformed roles, and a duplicate display name. The fallback remains positional.

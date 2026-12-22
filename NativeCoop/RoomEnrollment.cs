@@ -16,13 +16,15 @@ internal sealed class RoomEnrollment
     public int Count => labels.Length;
     public string[] Names(int pc) => [..labels[pc]];
 
-    RoomEnrollment(string title,int capacity,int pc,string[][] names)
+    readonly Guid session;
+    RoomEnrollment(Guid session,string title,int capacity,int pc,string[][] names)
     {
-        if (!Roster.Valid(title) || names.Length is <2 or >6 || pc<0 || pc>=names.Length ||
+        if (session==Guid.Empty || !Roster.Valid(title) || names.Length is <2 or >6 || pc<0 || pc>=names.Length ||
             capacity is <2 or >24 || names.Sum(row=>row.Length)>capacity ||
             names.Any(row=>row.Length is <1 or >4 || !row.All(Roster.Valid)))
             throw new InvalidDataException("Invalid room size or player list");
         this.title=title;
+        this.session=session;
         this.capacity=capacity;
         Pc=pc;
         labels=names;
@@ -42,7 +44,7 @@ internal sealed class RoomEnrollment
                     throw new InvalidDataException("Controller registration refused");
         }
         if (!roster.Start(0)) throw new InvalidDataException("Incomplete enrollment");
-        return new RoomConnection(game,roster,channels);
+        return new RoomConnection(game,roster,channels,session);
     }
 
     static byte[] Local(string[] names)
@@ -64,7 +66,7 @@ internal sealed class RoomEnrollment
         return names;
     }
 
-    byte[] Body(int pc) => [(byte)pc,(byte)capacity,(byte)Count,..Local([title]),..labels.SelectMany(Local)];
+    byte[] Body(int pc) => [(byte)pc,(byte)capacity,(byte)Count,..session.ToByteArray(),..Local([title]),..labels.SelectMany(Local)];
 
     internal static async Task<RoomEnrollment> Host(IReadOnlyDictionary<int,SslStream> channels,
         string title,int capacity,string[] local,CancellationToken ct)
@@ -79,7 +81,7 @@ internal sealed class RoomEnrollment
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
         var token=deadline.Token;
         var remote=await Task.WhenAll(peers.Select(kv=>ReadNames(kv.Value,token)));
-        var joined=new RoomEnrollment(title,capacity,0,[pads,..remote]);
+        var joined=new RoomEnrollment(Guid.NewGuid(),title,capacity,0,[pads,..remote]);
         await Task.WhenAll(peers.Select(async pair=>{
             var expected=joined.Body(pair.Key);
             await pair.Value.WriteAsync(expected,token);
@@ -102,14 +104,14 @@ internal sealed class RoomEnrollment
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var token=deadline.Token;
         await stream.WriteAsync(Local(pads),token);
-        var header=new byte[3];
+        var header=new byte[19];
         await stream.ReadExactlyAsync(header,token);
         int pc=header[0], capacity=header[1], count=header[2];
         if (count is <2 or >6 || pc<1 || pc>=count) throw new InvalidDataException("Invalid peer slot");
         if (await ReadNames(stream,token) is not [var title]) throw new InvalidDataException("Expected a room title");
         var list=new string[count][];
         for(int i=0;i<count;i++) list[i]=await ReadNames(stream,token);
-        var joined=new RoomEnrollment(title,capacity,pc,list);
+        var joined=new RoomEnrollment(new Guid(header.AsSpan(3)),title,capacity,pc,list);
         if (!pads.SequenceEqual(list[pc])) throw new InvalidDataException("The host changed your controllers");
         await stream.WriteAsync(joined.Body(pc),token);
         await stream.ReadExactlyAsync(header.AsMemory(0,1),token);

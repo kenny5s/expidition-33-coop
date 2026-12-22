@@ -9,21 +9,27 @@ internal sealed class RoomConnection
 {
     readonly Dictionary<int,SslStream> streams;
     readonly CampaignLink? guest;
+    readonly Guid session;
+    RoomDecision? proposed;
+    CharacterGrants? nextRoster;
+    long serial;
+    RoomPhase next;
     int busy;
     bool failed,released;
-    public CharacterGrants Roster { get; }
+    public CharacterGrants Roster { get; private set; }
     public CampaignRoom? Room { get; }
-    public bool Ready => released && !failed && (Room?.Ready ?? guest!.Ready);
+    public bool Ready => released && !failed && proposed==null && (Room?.Ready ?? guest!.Ready);
     public int Epoch => Room?.Epoch ?? guest!.Epoch;
 
-    internal RoomConnection(ICampaignEndpoint game,CharacterGrants roster,Dictionary<int,SslStream> streams)
+    internal RoomConnection(ICampaignEndpoint game,CharacterGrants roster,Dictionary<int,SslStream> streams,Guid session)
     {
         this.streams=streams;
+        this.session=session;
         Roster=roster;
         if (game.Host)
         {
             if (!streams.Keys.Order().SequenceEqual(roster.Clients.Skip(1))) throw new InvalidDataException("Guest set changed");
-            Room=new(game,roster);
+            Room=new(game,roster,session);
         }
         else
         {
@@ -33,11 +39,36 @@ internal sealed class RoomConnection
         game.Connected();
     }
 
+    // The caller compares gameplay evidence with the local game first.
+    // A rejected or repeated frame never grants control. Roster changes
+    // use a fresh snapshot, while other decisions require the live revision.
+    public bool Observe(RoomDecision id,RoomPhase phase)
+    {
+        if (guest==null || failed || !released || !guest.Ready || session!=id.Session || Epoch!=id.Load ||
+            id.Serial!=serial+1 || phase!=next || proposed!=null && proposed!=id) return false;
+        if (phase==RoomPhase.Proposed)
+        {
+            if (id.Key.StartsWith("roster/",StringComparison.Ordinal)) nextRoster=Roster.Restore(id);
+            else if (id.Revision!=Roster.Revision) return false;
+            proposed=id;
+        }
+        if (phase==RoomPhase.Verified)
+        {
+            if (nextRoster!=null) Roster=nextRoster;
+            nextRoster=null;
+            serial=id.Serial;
+            next=RoomPhase.Proposed;
+            proposed=null;
+        }
+        else next++;
+        return true;
+    }
+
     // Advance before network IO. CampaignLink validates and installs blocks
     // only on the next pass, after the previous read and write have finished.
     public async Task Exchange(long now,CancellationToken ct)
     {
-        if (failed || Interlocked.Exchange(ref busy,1)!=0)
+        if (failed || proposed!=null || Interlocked.Exchange(ref busy,1)!=0)
             throw new InvalidOperationException("Stopped or concurrent room transfer");
         try
         {

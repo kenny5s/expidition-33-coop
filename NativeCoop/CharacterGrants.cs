@@ -11,7 +11,7 @@ internal enum ControlRole : byte { Party, Gustave, Maelle, Lune, Sciel, Verso, M
 
 internal sealed record ControlView(long Revision, string Room, string Owner, string Latencies);
 
-internal sealed class CharacterGrants
+internal sealed partial class CharacterGrants
 {
     readonly Dictionary<ControllerId,string?> names = new();
     readonly Dictionary<ControlRole,HashSet<ControllerId>> grants = new();

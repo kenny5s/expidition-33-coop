@@ -29,6 +29,23 @@ internal static class RosterTests
             grants.Controllers(locked).Length==0,"atomic mid-game reassignment invalidates stale input, locked assignments stay dormant");
         grants.ObserveLatency(1,126);
         var edited=grants.Hud(verso);
+        var snapshot=grants.Snapshot();
+        var update=new RoomDecision(Guid.NewGuid(),1,grants.Revision+1,2,snapshot);
+        var mirr=grants.Restore(update);
+        check(mirr.Revision==update.Revision && mirr.Controllers(verso).SequenceEqual([p2,p3]) &&
+            mirr.Hud(verso).Latencies==edited.Latencies && mirr.Controllers(locked).Length==0,
+            "roster transfer preserves both ports, the measured latency and inactive reserves");
+        bad(()=>mirr.Restore(update),"a verified assignment cannot be installed twice");
+        bad(()=>grants.Restore(update with {Key=snapshot.Replace("000030","000011")}),
+            "reject one role shared across host and guest ports");
+        bad(()=>grants.Restore(update with {Key=snapshot.Replace("000031","000033")}),
+            "reject an unregistered port in a room snapshot");
+        bad(()=>grants.Restore(update with {Key=snapshot.Replace("~0,126","~0,126,199")}),
+            "reject an additional viewer latency without the corresponding admitted computer");
+        bad(()=>grants.Restore(update with {Key=snapshot.Replace("/53/","/55/")}),
+            "reject duplicate heroes in the host party");
+        check(grants.Hud(verso)==edited && mirr.SetParty(0,mirr.Revision,locked) &&
+            mirr.Controllers(locked).SequenceEqual([p3]),"role decoding never edits the old view and a newly available role wakes on its reserved port");
         check(edited.Owner=="Verso / Alex (PC2/P1) + Alex (PC2/P2)" && edited.Latencies=="PC1 0 ms / PC2 126 ms" &&
             grants.Accept(1,edited.Revision,verso,p2) && grants.Accept(1,edited.Revision,party,p3) &&
             grants.SetParty(0,edited.Revision,lune,verso,locked) && grants.Accept(1,grants.Revision,locked,p3) &&

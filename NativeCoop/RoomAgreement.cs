@@ -5,9 +5,9 @@ namespace NativeCoop;
 internal readonly record struct RoomDecision(Guid Session,int Load,long Revision,long Serial,string Key);
 internal enum RoomPhase { Proposed, Applied, Verified }
 
-internal sealed class RoomAgreement(CharacterGrants roster)
+internal sealed class RoomAgreement(CharacterGrants roster,Guid? room=null)
 {
-    readonly Guid session=Guid.NewGuid();
+    readonly Guid session=room??Guid.NewGuid();
     readonly HashSet<int> arrivals=[];
     long serial;
     int load;
