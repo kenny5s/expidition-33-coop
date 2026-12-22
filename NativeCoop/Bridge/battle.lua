@@ -182,10 +182,30 @@ local function coopConfig(controller)
         and valid(pad.ModActor) and valid(pad.ModActor.CoopConfig) then return pad.ModActor.CoopConfig end
 end
 
-local function assignRoster(settings,controller,choosing)
+local heroIndex={Gustave=1,Maelle=2,Lune=3,Sciel=4,Verso=5,Monoco=6}
+local function positions(settings,instance)
+    if not settings.heroes then return settings.slots end
+    local party=instance().CurrentParty
+    if #party<1 or #party>3 then return end
+    local result,seen={},{}
+    for i=1,3 do result[i]=settings.slots:sub(i,i) end
+    party:ForEach(function(i,item)
+        local id=item:get().CharacterHardcodedName_2_2A63D4C5433428900D69748563F50580:ToString()
+        assert(i>=1 and i<=3 and id~="" and id~="None" and not seen[id],"invalid party")
+        seen[id]=true
+        local index=heroIndex[id]
+        local override=index and settings.heroes:sub(index,index)
+        if override and override~="0" then result[i]=override end
+    end)
+    return table.concat(result)
+end
+
+local function assignRoster(settings,controller,choosing,instance)
     local config=coopConfig(controller)
     if not config then return false end
-    local slots=choosing and settings.campaign and "111" or settings.slots
+    local ok,slots=pcall(positions,settings,instance)
+    if not ok or not slots then return false end
+    if choosing and settings.campaign then slots="111" end
     if roster and (not valid(roster.config) or roster.config:GetAddress()~=config:GetAddress()
         or roster.slots~=slots) then
         local enabled=stream and stream.enabled
@@ -357,7 +377,7 @@ end
 function Battle.controls(frame,settings,controller,tick,instance)
     local c=frame and frame.combat
     if not settings or not c then Battle.release() return end
-    if settings.slots and not assignRoster(settings,controller,frame.action:sub(1,7)=="choose:") then
+    if settings.slots and not assignRoster(settings,controller,frame.action:sub(1,7)=="choose:",instance) then
         Battle.release()
         Battle.hint="Waiting for co-op assignments"
         return false

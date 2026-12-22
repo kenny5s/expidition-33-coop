@@ -5,8 +5,49 @@ internal static class RosterTests
 {
     public static async Task Run(Action<bool,string> check, Action<Action,string> bad)
     {
+        var p1=new ControllerId(0,0);
+        var p2=new ControllerId(1,0);
+        var p3=new ControllerId(1,1);
+        var party=ControlRole.Party;
+        var verso=ControlRole.Verso;
+        var lune=ControlRole.Lune;
+        var locked=ControlRole.Sciel;
+        var grants=new CharacterGrants("Coop",3,true,[verso,lune]);
+        check(grants.Connect(1) && grants.PressY(0,0) && !grants.Start(0) && !grants.EnterName(1,0,"Alex") &&
+            grants.EnterName(0,0,"Alex") && grants.PressY(1,0) && grants.EnterName(1,0,"Alex") &&
+            grants.PressY(1,1) && !grants.PressY(0,1) && grants.EnterName(1,1,"Alex"),
+            "Y reserves capacity, only the local port can set its own name and duplicate names remain distinct");
+        check(grants.Controllers(party).SequenceEqual([p1]) && !grants.Assign(0,grants.Revision,locked,p2) &&
+            grants.SetParty(0,grants.Revision,verso,lune) && grants.Assign(0,grants.Revision,lune,p1) &&
+            grants.Assign(0,grants.Revision,verso,p1) && !grants.Assign(0,grants.Revision,party,p1,p2) &&
+            !grants.Assign(1,grants.Revision,verso,p2) && grants.Start(0),"host P1 defaults to Party, locked roles and cross-PC sharing refused");
+        var old=grants.Hud(verso);
+        check(grants.Accept(0,old.Revision,verso,p1) && !grants.Accept(1,old.Revision,verso,p1) &&
+            grants.Assign(0,old.Revision,verso,p2,p3) && !grants.Accept(0,old.Revision,verso,p1) &&
+            !grants.Accept(1,old.Revision,verso,p2) && !grants.Assign(0,old.Revision,verso,p1) &&
+            grants.Assign(0,grants.Revision,party,p3,p2) && grants.Assign(0,grants.Revision,locked,p3) &&
+            grants.Controllers(locked).Length==0,"atomic mid-game reassignment invalidates stale input, locked assignments stay dormant");
+        grants.ObserveLatency(1,126);
+        var edited=grants.Hud(verso);
+        check(edited.Owner=="Verso / Alex (PC2/P1) + Alex (PC2/P2)" && edited.Latencies=="PC1 0 ms / PC2 126 ms" &&
+            grants.Accept(1,edited.Revision,verso,p2) && grants.Accept(1,edited.Revision,party,p3) &&
+            grants.SetParty(0,edited.Revision,lune,verso,locked) && grants.Accept(1,grants.Revision,locked,p3) &&
+            grants.Controllers(grants.Party[1]).SequenceEqual([p2,p3]),"HUD, grants and latency after reorder and unlocking a reserve");
+        long beforeLoss=grants.Revision;
+        check(grants.Drop(1,1) && !grants.Accept(1,beforeLoss,party,p2) && !grants.Accept(1,grants.Revision,party,p3) &&
+            grants.Accept(1,grants.Revision,party,p2) && grants.Hud(party).Owner=="Party / Alex (PC2/P1)" &&
+            grants.Hud(locked).Owner.EndsWith("Unassigned") && grants.Drop(1) && grants.Controllers(party).Length==0,
+            "losing a pad and disconnecting its computer remove all affected grants and labels");
+        var reserve=new CharacterGrants("Lobby",2,false,[lune]);
+        check(reserve.PressY(0,0) && reserve.EnterName(0,0,"Zo") && reserve.Assign(0,reserve.Revision,locked,p1) &&
+            reserve.Controllers(locked).Length==0,"host may allow locked characters at setup without activating them");
         foreach (var layout in new[]{ PadLayout.Pair, PadLayout.TwoHost, PadLayout.TwoGuest })
         {
+            var converted=new Roster(layout,true).Bind([verso,lune,locked],layout.Total);
+            check(converted.Controllers(verso).SequenceEqual([p1]) &&
+                converted.Controllers(lune).Single()==(layout.Host==1 ? p2 : new ControllerId(0,1)) &&
+                converted.Controllers(party).Single()==new ControllerId(1,layout.Guest-1),
+                $"{layout.Code} positions become persistent hero and Party grants");
             var hd = new TestDevices(default);
             var gd = new TestDevices(default);
             await using var h = new Lobby(hd, new byte[32]);
@@ -59,6 +100,16 @@ internal static class RosterTests
         }
         var host = new Roster(PadLayout.Pair,true);
         var guest = new Roster(PadLayout.Pair,false);
+        host.Open(0);
+        foreach (string step in new[]{"heroes","nextHero","nextHero","nextHero","nextHero","nextPad","nextPad"})
+            host.Choose(step,()=>"");
+        check(host.Note.Contains("Verso") && host.Note.Contains("P2"),"host can reserve Verso for P2 from the Players page");
+        guest.Accept(host.Encode()[1..]);
+        check(guest.Prefix==host.Prefix && guest.Prefix.StartsWith("R121.000020/") &&
+            host.Bind([verso,lune],1).Controllers(verso).Single()==p2 &&
+            guest.Bind([lune,verso],1).Controllers(verso).Single()==p2,"the lobby sends explicit hero grants independently of positions");
+        bad(()=>guest.Accept("R2|Room|121.000030|00000000|Bob"u8.ToArray()),"unknown controller in a named role");
+        bad(()=>guest.Accept("R2|Room|121.1200|00000000|Bob"u8.ToArray()),"partial character grants");
         bad(()=>host.Accept("R2|Room|121|-|Bob"u8.ToArray()), "guest cannot override assignments on the wire");
         bad(()=>guest.Accept("R2|Room|131|00000000|Bob"u8.ToArray()), "unknown controller rejected");
         bad(()=>guest.Accept("R2|Room|121|01234567|Bob|Eve"u8.ToArray()), "extra names rejected");

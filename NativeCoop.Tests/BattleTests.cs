@@ -259,6 +259,20 @@ internal static class BattleTests
 
     static async Task NamedTests(Action<bool,string> check, Action<Action,string> bad)
     {
+        var explicitRoles=Named(true,false);
+        check(explicitRoles.DoString("""
+            named("132.000020")
+            local gi=require("UEHelpers").GetGameInstance()
+            hs.CharacterHardcodedName=fname("Verso")
+            gi.CurrentParty[2]=entry("Verso")
+            turn() tick() tick()
+            assert(battle.hint=="Verso  /  Will (P2) chooses" and config.Character2Assignment==1)
+            gi.CurrentParty[1],gi.CurrentParty[2]=gi.CurrentParty[2],gi.CurrentParty[1]
+            tick() tick()
+            assert(config.Character1Assignment==1 and config.Character2Assignment==2)
+            named("132.000000")
+            return battle.hint=="Verso  /  Will (P2) chooses" and not menu.read("")
+            """).Boolean,"named role follows Verso across the live party order and invalid masks fail closed");
         var campaign=Named(true);
         campaign.DoString("""
             local settings={campaign=true,slots="132",total=3,hosts=1,host=true,seat=1,names={"H","G","P"}}

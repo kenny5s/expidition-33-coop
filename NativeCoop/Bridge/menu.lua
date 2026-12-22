@@ -10,7 +10,8 @@ local pages = {
     layout={{"Host 1   Guest 1","pair"},{"Host 2   Guest 1","twohost"},{"Host 1   Guest 2","twoguest"},{"Back","back"}},
     invite={{"Paste Invite","paste"},{"Back","back"}},
     p1={{"Open Lobby","open"},{"Players","players"},{"Group Defense","defense"},{"Back","back"}},
-    players={{"Player Names","names"},{"Party Slots","slots"},{"Check Pads","test"},{"Back","back"}},
+    players={{"Player Names","names"},{"Party Slots","slots"},{"Character Roles","heroes"},{"Back","back"}},
+    heroes={{"Next Character","nextHero"},{"Change Controller","nextPad"},{"Check Pads","test"},{"Back","back"}},
     guests={{"Player Names","names"},{"Check Pads","test"},{"Back","back"}},
     names={{"First Local Pad","local1"},{"Second Local Pad","local2"},{"Lobby Name","title"},{"Back","back"}},
     slots={{"Cycle Slot 1","slot1"},{"Cycle Slot 2","slot2"},{"Cycle Slot 3","slot3"},{"Back","back"}},
@@ -160,6 +161,12 @@ function Menu.read(folder)
                     text=tail
                 end
                 if text:sub(1,1)=="R" and text:find("|",1,true) then
+                    local base,heroes,rest=text:match("^R([123][123][123])%.([0-3]+)(/.+)$")
+                    if heroes then
+                        if #heroes~=6 or heroes=="000000" or heroes:find("3") and defense.total<3 then return nil end
+                        defense.heroes=heroes
+                        text="R"..base..rest
+                    end
                     local slots,room,list,status=text:match("^R([123][123][123])/([%w _%-]+)/([%w _/%-]+)|(.+)$")
                     if not slots or #room>12 or slots:find("3") and defense.total<3 then return nil end
                     local names={}

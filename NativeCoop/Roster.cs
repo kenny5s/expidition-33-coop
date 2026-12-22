@@ -11,13 +11,21 @@ internal sealed class Roster(PadLayout layout, bool host)
     readonly int first = layout.First(host), count = layout.Count(host);
     string title = "Expedition";
     string slots = layout.Multi ? "123" : "121";
+    // Numeric order matches ControlRole and the bridge's hardcoded IDs.
+    // Zero follows the ordinary position. A named seat overrides it only
+    // while that character is in the current party.
+    string heroes = "000000";
+    int selected;
+    string Positions => heroes=="000000" ? slots : slots+"."+heroes;
+    string Owner => heroes[selected]=='0' ? "Follow slot" :
+        $"P{heroes[selected]} {names[heroes[selected]-'1']}";
     // Gameplay entropy only. Never derive this from an invitation or a save.
     internal string? RollSeed { get; private set; }
     int editing;
     string draft = "";
     int pressed;
     public string Page { get; private set; } = "";
-    public string Prefix => $"R{slots}/{title}/{string.Join('/', names.Take(layout.Total))}|";
+    public string Prefix => $"R{Positions}/{title}/{string.Join('/', names.Take(layout.Total))}|";
     public string Line => $"{title}   /   " + string.Join("   ", names.Take(layout.Total)
         .Select((n, i) => n == $"P{i+1}" ? n : $"P{i+1} {n}"));
     string Assignments => string.Join("    ", slots.Select((s,i) => $"Slot {i+1}  {names[s-'1']} (P{s})"));
@@ -26,10 +34,11 @@ internal sealed class Roster(PadLayout layout, bool host)
         "players" or "guests" => $"{Line}   /   Press Y on your pad to name it",
         "names" => $"Your pads  {layout.Slots(host)}   /   {Line}",
         "slots" => Assignments + "   /   Select to cycle",
+        "heroes" => $"{(ControlRole)(selected+1)}   /   {Owner}   /   Applies when in the party",
         _ => $"{(editing<0 ? "Lobby" : $"P{editing+1}")}    {draft}_    {draft.Length}/12"
     };
 
-    static bool Valid(string value) => value.Length is >= 1 and <= 12 && value.Trim() == value &&
+    internal static bool Valid(string value) => value.Length is >= 1 and <= 12 && value.Trim() == value &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-' or '_');
 
     // The wheel has three subgroups of three letters per page. The other
@@ -37,7 +46,8 @@ internal sealed class Roster(PadLayout layout, bool host)
     const string Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ ";
     internal static bool Allowed(string page, string action) => (page,action) switch
     {
-        ("players","names" or "slots" or "test" or "back") or
+        ("players","names" or "slots" or "heroes" or "test" or "back") or
+        ("heroes","nextHero" or "nextPad" or "test" or "back") or
         ("guests","names" or "test" or "back") or
         ("names","local1" or "local2" or "title" or "back") or
         ("slots","slot1" or "slot2" or "slot3" or "back") or
@@ -78,6 +88,14 @@ internal sealed class Roster(PadLayout layout, bool host)
         if (!Allowed(Page, action)) return null;
         switch (action)
         {
+            case "nextHero":
+                selected=(selected+1)%heroes.Length;
+                break;
+            case "nextPad":
+                var updated=heroes.ToCharArray();
+                updated[selected]=(char)('0'+(heroes[selected]-'0'+1)%(layout.Total+1));
+                heroes=new(updated);
+                break;
             case "local1" or "local2":
                 int i = action[^1]-'1';
                 if (i >= count) return "Only one local controller in this layout";
@@ -118,7 +136,7 @@ internal sealed class Roster(PadLayout layout, bool host)
                 {
                     "players" or "guests" => "",
                     "edit" => "names",
-                    "names" or "slots" => host ? "players" : "guests",
+                    "names" or "slots" or "heroes" => host ? "players" : "guests",
                     _ when Page.StartsWith("set") => $"range{(Page[3]-'0')/3}",
                     _ => "keys"
                 };
@@ -128,10 +146,38 @@ internal sealed class Roster(PadLayout layout, bool host)
         return null;
     }
 
+    // Convert the approved two-machine lobby exactly once when the host
+    // supplies the first party. Future reorders keep grants on the hero.
+    internal CharacterGrants Bind(ControlRole[] party,int defender,bool availableOnly=true)
+    {
+        if (party.Length>3 || defender<0 || defender>layout.Total)
+            throw new InvalidDataException("Unavailable party or defender");
+        var room=new CharacterGrants(title,layout.Total,availableOnly,party);
+        ControllerId Pad(int index) => index<layout.Host ? new(0,index) : new(1,index-layout.Host);
+        room.Connect(1);
+        for (int i=0;i<layout.Total;i++)
+        {
+            var pad=Pad(i);
+            if (!room.PressY(pad.Pc,pad.Port) || !room.EnterName(pad.Pc,pad.Port,names[i]))
+                throw new InvalidDataException("Invalid named controller");
+        }
+        if (party.Length>0 && !room.SetParty(0,room.Revision,party)) throw new InvalidDataException("Invalid party order");
+        for (int i=0;i<party.Length;i++)
+        {
+            char choice=heroes[(int)party[i]-1];
+            if (!room.Assign(0,room.Revision,party[i],Pad((choice=='0' ? slots[i] : choice)-'1')))
+                throw new InvalidDataException("Missing controller");
+        }
+        if (defender==0) room.SetDefense(0,true,room.Revision);
+        else if (defender!=1) room.Assign(0,room.Revision,ControlRole.Party,Pad(defender-1));
+        if (!room.Start(0)) throw new InvalidDataException("Incomplete roster");
+        return room;
+    }
+
     internal byte[] Encode()
     {
         if (host) RollSeed = Random.Shared.NextInt64(1L << 32).ToString("X8");
-        var fields = new[] { "R2", host ? title : "-", host ? slots : "-", host ? RollSeed! : "-" }
+        var fields = new[] { "R2", host ? title : "-", host ? Positions : "-", host ? RollSeed! : "-" }
             .Concat(names.Skip(first).Take(count));
         var body = Encoding.ASCII.GetBytes(string.Join('|', fields));
         return [(byte)body.Length, .. body];
@@ -140,12 +186,22 @@ internal sealed class Roster(PadLayout layout, bool host)
     internal void Accept(byte[] body)
     {
         var fields = Encoding.ASCII.GetString(body).Split('|');
+        bool ValidPositions(string text) =>
+            (text.Length==3 || text.Length==10 && text[3]=='.' && text[4..]!="000000" &&
+                text[4..].All(c=>c>='0' && c<='0'+layout.Total)) &&
+            text[..3].All(c=>c>='1' && c<='0'+layout.Total);
         if (fields.Length != 4 + layout.Count(!host) || fields[0] != "R2" ||
             !fields.Skip(4).All(Valid) || (host ? fields[1] != "-" || fields[2] != "-" || fields[3] != "-" :
-            !Valid(fields[1]) || fields[2].Length != 3 || fields[2].Any(c => c<'1' || c>'0'+layout.Total) ||
+            !Valid(fields[1]) || !ValidPositions(fields[2]) ||
             fields[3].Length != 8 || !fields[3].All(char.IsAsciiHexDigitUpper)))
             throw new InvalidDataException("Invalid lobby roster");
-        if (!host) { title = fields[1]; slots = fields[2]; RollSeed = fields[3]; }
+        if (!host)
+        {
+            title=fields[1];
+            slots=fields[2][..3];
+            heroes=fields[2].Length==3 ? "000000" : fields[2][4..];
+            RollSeed=fields[3];
+        }
         Array.Copy(fields, 4, names, layout.First(!host), fields.Length-4);
     }
 

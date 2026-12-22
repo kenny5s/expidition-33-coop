@@ -142,10 +142,10 @@ internal static class DualLive
         }
         // Each game must independently identify the newly created profile.
         bool guestOwner=File.ReadAllText(file("play"))=="guest-owner";
-        await Choose(h,"multi","host","pair","players","slots");
-        if (guestOwner) await Choose(h,"slot1","slot3");
-        else await Choose(h,"slot2");
-        await Choose(h,"back","back");
+        await Choose(h,"multi","host","pair","players","slots","slot2","back");
+        if (guestOwner)
+            await Choose(h,"heroes","nextHero","nextHero","nextHero","nextHero","nextPad","nextPad","back");
+        await Choose(h,"back");
         while (!hc.Isolated || !gc.Isolated)
         {
             var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -171,6 +171,10 @@ internal static class DualLive
             if (h.Page=="p1" || g.Page=="p2") throw new IOException("Loopback handshake failed.");
         }
         if (!hc.Started) throw new InvalidDataException("Campaign did not automatically start the host checkpoint.");
+        string assignments=guestOwner ? "R111.000020/" : "R111/";
+        if (!h.RosterSettings.StartsWith(assignments,StringComparison.Ordinal) || h.RosterSettings!=g.RosterSettings)
+            throw new InvalidDataException("Private assignment mismatch");
+        Console.WriteLine(guestOwner ? "PASS Only Verso assigned to P2." : "PASS All three slots assigned to P1.");
         deadline.CancelAfter(Timeout.Infinite);
         try
         {
