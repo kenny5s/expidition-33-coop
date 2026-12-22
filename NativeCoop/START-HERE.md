@@ -85,7 +85,7 @@ In a menu lobby or private campaign, a supported attack can briefly slow on both
 
 - **Missed attack sync** means the opening could not be confirmed in time or an effect already started. The animation resumes locally. Remote controls and stat corrections stay suspended for that opening. Compare the outcome before continuing.
 - **Waiting for damage results** means one game has seen more hits than the other. Give the other game time to catch up.
-- **Different combat results** means the games disagreed on the encounter, an attack, damage history or outcome, or the bridge could not confirm a roll or damage observation. Stop entering commands. A new turn or a return to exploration cannot clear this warning. In a private campaign, quit normally and restart both games. With independent saves, reload matching checkpoints on both PCs.
+- **Different combat results** means the games disagreed on the encounter, an attack, damage history or outcome, or the bridge could not confirm a roll or damage observation. Stop entering commands. Record the first conflict shown on each screen, such as **Critical hit 1**. A peer may see only **Peer stopped**. A new turn or a return to exploration cannot clear this warning. In a private campaign, quit normally and restart both games from the last good host checkpoint. F7 is unavailable during a conflict. With independent saves, reload matching checkpoints on both PCs.
 
 This is an experimental timing aid. Some skills have no controllable sequence at the first observation. Physical controllers and native effects can still run locally. Check both screens when testing parries, counters, knockouts and revivals.
 

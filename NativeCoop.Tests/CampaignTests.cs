@@ -645,16 +645,35 @@ internal static class CampaignTests
                 return op.Length==1 ? line.StartsWith($"X{n}.") && line.Contains($".{op} ") :
                     line.StartsWith(op) && (!grade || line.Contains(".11.12.1.p0 "));
             });
+            async Task Interrupt(char hp,char gp,Lobby who,string op,string phase)
+            {
+                delay!.Pause(650);
+                await SpinUntil(()=>{
+                    revision++;
+                    hd.Player.Scene=Sample(true,hp);
+                    gd.Player.Scene=Sample(false,gp);
+                    return h.Status?.Phase=="stalled" && g.Status?.Phase=="stalled";
+                });
+                check(hd.Player.Output==default && gd.Player.Output==default &&
+                    hd.Player.Update==null && gd.Player.Update==null &&
+                    !h.WindupSettings.StartsWith('X') && !g.WindupSettings.StartsWith('X'),
+                    $"outage during {phase} withdraws decisions, corrections and controls on both peers");
+                await Until(hp,gp,who,op);
+            }
             if (forced) await Until('p','p',h,"c");
             else if (grade) await Until('-','p',h,"Q2.7.");
             else await Until('p','-',g,"K2.6.");
             check(hd.Player.Output==default && gd.Player.Output==default && gd.Player.Update==null,
                 $"decision {n} keeps pads and corrections neutral during preparation");
             if (!forced) await Until('p','p',h,"c");
+            if (n==6) await Interrupt('p','p',h,"c","preparation");
             await Until('c','p',g,"d");
+            if (n==7) await Interrupt('c','p',g,"d","commit");
             await Until('c','d',h,"v");
             await Until('v','d',g,"v");
+            if (n==8) await Interrupt('v','d',g,"v","verification");
             await Until('v','v',h,"r");
+            if (n==9) await Interrupt('v','v',h,"r","retirement");
             await Until('-','v',g,"r");
         }
         for (int decision=6;decision<=9;decision++) await Decision(decision);

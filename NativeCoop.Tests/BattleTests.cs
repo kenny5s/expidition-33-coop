@@ -643,6 +643,11 @@ internal static class BattleTests
         var (h,g)=Pair();
         var a=Contact(h,"hit");
         var b=Contact(g,"hit");
+        var differentDefense=new CombatAgreement();
+        var parried=State.Parse(b.Text.Replace(":"+b.Battle!.Reactions+":",":p3:"));
+        check(parried.Battle!.Reactions!=b.Battle.Reactions &&
+            differentDefense.Blocked(a,parried) && differentDefense.FirstConflict?.StartsWith("Defense 1 turn ")==true &&
+            differentDefense.Blocked(a,b),"a parry against a registered hit names the first reaction and stays blocked");
         check(a.Battle?.Hit is {Phase:'p',Serial:1} && b.Battle?.Hit is {Phase:'p'} &&
             !b.Matches(a) && !b.CanInstall(a) && h.DoString("return seq.rate==0.01").Boolean,
             "post-hit hold prevents early corrections and remote controls");
@@ -835,6 +840,20 @@ internal static class BattleTests
         var other=Start(false);
         other.DoString("aim(hero) notify(hs,4,false) tick()");
         var ordinary=Read(other);
+        using (var stopped=new Fake(ordinary,default))
+        {
+            LinkStatus? why=null;
+            var trial=new Session(false,stopped,_=>{},s=>why=s);
+            trial.Step(1000,new(10,989,press,critical));
+            check(why is { Phase:"conflict", FirstConflict:"Critical hit 1" } &&
+                Lobby.ConnectionNote(why).Contains("Critical hit 1") && stopped.Output==default && stopped.Update==null,
+                "name the first contradictory critical hit and stop all controls");
+            stopped.Scene=null;
+            trial.Step(1900);
+            check(why is { Phase:"conflict", FirstConflict:"Critical hit 1" } &&
+                stopped.Output==default && stopped.Update==null,
+                "a subsequent stall and missing bridge cannot downgrade a terminal conflict");
+        }
         var gate=new CombatAgreement();
         check(gate.Blocked(ordinary,critical) && !ordinary.CanInstall(critical) && !ordinary.Matches(critical),
             "a critical versus ordinary hit disagrees even without a windup or KO");
@@ -849,6 +868,10 @@ internal static class BattleTests
             "same map and position cannot hide two different battles even if final combat packets were lost");
         var equalHits=State.Parse(b.Text.Replace(":040",":041"));
         var equalTurns=State.Parse(b.Text.Replace(":17:",":21:"));
+        var finalConflict=new CombatAgreement();
+        check(finalConflict.Blocked(a,equalHits) && finalConflict.FirstConflict=="Final turns 21/17" &&
+            finalConflict.Blocked(a,a) && finalConflict.FirstConflict=="Final turns 21/17" &&
+            gate.FirstConflict=="Critical hit 1","remember the first divergent event through a later world frame");
         check(new CombatAgreement().Blocked(a,equalHits) && new CombatAgreement().Blocked(a,equalTurns),
             "different turn totals or different damage flags independently stop the relay");
         var old=State.Parse(a.Text.Replace("!1:","!2:"));
@@ -862,7 +885,8 @@ internal static class BattleTests
         foreach (var tail in new[] {"!0:1:040","!1:01:041","!1:2:04F","!1:2:","1:2:-"})
             bad(()=>State.Parse(a.Text.Replace("!1:21:041",tail)), "reject invalid world result "+tail);
         foreach (var vm in new[]{host,other}) vm.DoString("beforeLoad() afterLoad() tick()");
-        check(Read(host).Outcome==null && Read(host).Matches(Read(other)) && !gate.Blocked(Read(other),Read(host)),
+        check(Read(host).Outcome==null && Read(host).Matches(Read(other)) && !gate.Blocked(Read(other),Read(host)) &&
+            gate.FirstConflict==null,
             "shared reload clears the prior battle receipt and conflict");
         guest.DoString("notify(hs,256,true) tick()");
         check(Read(guest).Conflict, "unreadable damage observations fail closed");

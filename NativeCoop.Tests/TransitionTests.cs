@@ -48,6 +48,21 @@ internal static class TransitionTests
                 "transition conflicts latch even after a matching retransmission");
         }
         var guest=new Transitions();
+        foreach(var label in new[]{"rewards","pick","grade"})
+        {
+            var held=new Transitions();
+            held.Advance(true,p,p,1);
+            held.Advance(true,c,d,2);
+            held.Advance(true,v,v,3);
+            var start=next with {Key=$"{label}.Forest@1.1.1"};
+            var wrong=start with {Key=$"{label}.Forest@1.1.2"};
+            held.Advance(true,start,wrong,4);
+            string expected=label switch {"rewards"=>"Rewards","pick"=>"Attack target",_=>"QTE"};
+            check(held.Failed && held.Verified==1 && held.FirstConflict==$"{expected} 2 after 1 verified" &&
+                held.Advance(true,start,start,10)==null && held.Advance(true,null,null,900)==null &&
+                Lobby.ConnectionNote(new("scriptError",30,FirstConflict:held.FirstConflict)).Contains(expected),
+                "first divergent "+label+" remains visible after retransmit, silence and matching screens");
+        }
         guest.Advance(false,p,c,0);
         check(guest.Advance(false,d,p with {Tick=44},1)==null && guest.Failed,
             "a newer sample cannot regress from committed to prepared");
@@ -237,6 +252,41 @@ internal static class TransitionTests
             start(true) paused=true tx.freeze() tx.reset()
             return paused and released==1 and installed==1
             ""","terminal disagreement holds game time once and never borrows another pause");
+        Lua("""
+            for _,guest in ipairs({true,false}) do
+                for interrupted=1,4 do
+                    start(guest)
+                    local applied,finished=0,0
+                    tx.request("zone","Forest",function() applied=applied+1 end,function() finished=finished+1 end)
+                    local tick=5
+                    for i,op in ipairs({guest and "d" or "c","v","r"}) do
+                        assert(tx.wire(tick)~="")
+                        if interrupted==i then
+                            for j=1,16 do tx.step(nil,tick+j) end
+                            local old=tx.wire(tick+16)
+                            step(2,tick,op,tick+17)
+                            assert(old==tx.wire(tick+16))
+                            tick=tick+18
+                        end
+                        -- Lose the acknowledgment of the first command.
+                        -- A replay with the original timestamp is idempotent.
+                        step(2,tick,op) step(2,tick,op,tick+2)
+                        tick=tick+3
+                    end
+                    if interrupted==4 then
+                        for j=1,16 do tx.step(nil,tick+j) end
+                        step(2,tick+16,"r",tick+17)
+                    end
+                    assert(applied==1 and finished==1 and not tx.pending() and not tx.failed())
+                    tx.request("zone","Next",function() applied=applied+1 end)
+                    tx.wire(tick+20)
+                    step(2,tick+20,guest and "d" or "c")
+                    assert(applied==1 and tx.pending() and not tx.failed())
+                end
+            end
+            tx.reset()
+            return true
+            ""","both roles tolerate a lost acknowledgment or 16 silent polls at preparation, commit, verification and retirement");
         Lua("""
             zoneTest(false)
             interactZone:OnInteractionRequested(pawn,false)

@@ -34,6 +34,8 @@ internal sealed class Transitions
     Transition? here,peer;
     long since;
     public bool Failed { get; private set; }
+    internal string? FirstConflict { get; private set; }
+    internal int Verified { get; private set; }
     public bool Pending => Failed || here is {Phase:not 'v'} || peer is {Phase:not 'v'};
 
     // A diverged screen alone must not open a guest interaction. Bind
@@ -109,6 +111,26 @@ internal sealed class Transitions
 
     internal string? Advance(bool host, Transition? local, Transition? remote, long now,
         State? sample=null,State? other=null,PadLayout? layout=null)
+    {
+        if (Failed) return null;
+        var prior=here ?? peer;
+        string? order=Compare(host,local,remote,now,sample,other,layout);
+        if (Failed)
+        {
+            var eventId=local ?? remote ?? prior;
+            var label=eventId?.Key.Split('.')[0] switch {
+                "pick" => "Attack target", "grade" => "QTE", "verdict" => "Victory",
+                "rewards" => "Rewards", "forced" => "Forced turn", _ => "Transition"
+            };
+            FirstConflict=$"{label} {eventId?.Serial} after {Verified} verified";
+        }
+        else if (local is {Phase:'v'} && remote is {Phase:'v'} && local.Serial==remote.Serial)
+            Verified=local.Serial;
+        return order;
+    }
+
+    string? Compare(bool host, Transition? local, Transition? remote, long now,
+        State? sample,State? other,PadLayout? layout)
     {
         if (Failed) return null;
         if (here is {Phase:not 'v'} && local==null || peer is {Phase:not 'v'} && remote==null) Failed=true;

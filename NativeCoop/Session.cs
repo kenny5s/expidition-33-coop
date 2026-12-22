@@ -137,7 +137,7 @@ internal sealed class Prediction
 }
 
 internal sealed record LinkStatus(string Phase, long? RoundTripMs, int LeadMs = 0, string? Windup = null,
-    string? Permission = null);
+    string? Permission = null, string? FirstConflict = null);
 
 // A short, bounded head start for the designated pad. Count each acknowledgement
 // once. Echo includes the sender's poll interval, so this is only an estimate.
@@ -269,12 +269,13 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             bool readyForScript = false;
             Pads input = default;
             bool conflict = !compare && agreement.Blocked(local.State, remote?.State,layout.Host);
-            if (remote == null || remote.Echo == 0) reason = "Waiting for peer";
+            if (transitions.Failed) reason = "Scripted transitions disagree";
+            else if (conflict) reason = "Different combat results. Reload a shared checkpoint";
+            else if (remote == null || remote.Echo == 0) reason = "Waiting for peer";
             else if (now - received > 250 || now - remote.Echo > 500) reason = "Link stalled";
             else if (!check.Ready) reason = check.Prompt;
             else if (layout.Multi && (!remote.Ready || remote.Seen != check.Revision)) reason = "Waiting for peer controllers";
             else if (!campaignReady) reason = "Waiting for host checkpoint";
-            else if (conflict) reason = "Different combat results. Reload a shared checkpoint";
             else if (local.State == null) reason = game is ComparisonGame check
                 ? check.Status(now) : "Local standby. Check F8, game focus, pad and UE4SS.log";
             else if (remote.State == null) reason = "Peer in standby";
@@ -445,7 +446,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     _ => EncounterPhase(local.State, remote.State)
                 };
                 monitor(new(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null,
-                    phase is "live" or "combat" or "mismatch" or "windup" ? defenseTiming.LeadMs : 0, signal, permission));
+                    phase is "live" or "combat" or "mismatch" or "windup" ? defenseTiming.LeadMs : 0, signal, permission,
+                    transitions.FirstConflict ?? agreement.FirstConflict));
             }
             if (synchronized && !compare)
             {
@@ -483,6 +485,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 }
                 else if (reason == "Link stalled")
                     log($"Link stalled. Last packet {now-received} ms ago, last acknowledgment {now-remote!.Echo} ms old.");
+                else if ((transitions.FirstConflict ?? agreement.FirstConflict) is {} detail)
+                    log($"{detail}. {reason}");
                 else log(reason);
                 status = reason;
                 lastStatus = now;

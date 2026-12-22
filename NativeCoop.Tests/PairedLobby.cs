@@ -283,18 +283,24 @@ internal static class PairedLobby
                 vm.DoString(host ? "receive(hs,false,false,true)" : "receive(hs,true,false,false)");
                 while (lobby.Status?.Phase!="conflict" || player.Outputs!=default || player.Update!=null)
                     await Tick();
+                var firstConflict=lobby.Status.FirstConflict;
+                if (firstConflict==null || !lobby.Note.Contains(firstConflict))
+                    throw new InvalidDataException("Missing terminal conflict detail");
                 await Send("conflict");
                 if (await Receive()!="conflict") throw new InvalidDataException("Peer missed conflict");
                 vm.DoString("boss.CurrentBattleSkill=nil turn() tick()");
                 player.Scene=BattleTests.Read(vm);
                 for (int i=0;i<8;i++) await Tick();
-                if (lobby.Status?.Phase!="conflict" || player.Outputs!=default || player.Update!=null)
+                if (lobby.Status?.Phase!="conflict" || lobby.Status.FirstConflict!=firstConflict ||
+                    player.Outputs!=default || player.Update!=null)
                     throw new InvalidDataException("A new turn cleared conflicting results");
                 vm.DoString("beforeLoad() afterLoad() tick() tick()");
                 player.Scene=BattleTests.Read(vm);
                 if (player.Scene.LoadNumber!=1) throw new InvalidDataException("Missing reload marker");
                 while (lobby.Status?.Phase!="live" || player.Outputs!=(host ? new Pads(default,second) : default) ||
                     !host && player.Update?.LoadNumber!=1) await Tick();
+                if (lobby.Status.FirstConflict!=null || lobby.RosterSettings!="R132/Expedition/Ken/Will/Sam|")
+                    throw new InvalidDataException("Reload did not restore roster and clear stale decisions");
                 await Send("reloaded");
                 if (await Receive()!="reloaded") throw new InvalidDataException("Peer missed reload");
                 if (host) Console.WriteLine("Parry versus hit suspended both peers through the next turn. Matching reload restored play.");

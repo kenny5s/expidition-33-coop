@@ -8,6 +8,7 @@ internal sealed class CombatAgreement
 {
     State? lastLocal, lastPeer;
     State? conflict;
+    internal string? FirstConflict { get; private set; }
 
     internal static bool Contradict(string a, string b)
     {
@@ -22,19 +23,43 @@ internal sealed class CombatAgreement
         local.MapKey == peer.MapKey && local.Action!.Owner == peer.Action!.Owner &&
         local.Action.Skill == peer.Action.Skill && Contradict(a.Reactions,b.Reactions);
 
-    static bool DifferentResults(State local, State? peer, int hosts)
+    // Return the earliest differing completed event. Never echo a remote
+    // string into the HUD or expose private save or invitation data.
+    static string? DifferentResults(State local, State? peer, int hosts)
     {
-        if (peer == null || local.MapKey != peer.MapKey) return false;
+        if (peer == null || local.MapKey != peer.MapKey) return null;
+        static string? Damage(string left,string right,bool final)
+        {
+            int count=Math.Min(left.Length,right.Length);
+            for (int i=0;i<count;i++)
+                if (left[i]!=right[i]) return $"{(i%3==2 ? "Critical" : "Damage")} hit {1+i/3}";
+            return final && left.Length!=right.Length ? $"Missing hit {1+count/3}" : null;
+        }
         // Never treat a buffered world sample from BEFORE this encounter
         // as the peer's final result. Only compare like encounter numbers.
-        if (local.Outcome is {} x && peer.Outcome is {} y)
-            return x.Encounter == y.Encounter && (x.Damage!=y.Damage || x.LastTurn!=y.LastTurn ||
-                x.Result!=0 && y.Result!=0 && x.Result!=y.Result);
+        if (local.Outcome is {} x && peer.Outcome is {} y && x.Encounter==y.Encounter)
+            return Damage(x.Damage,y.Damage,true) ??
+                (x.LastTurn!=y.LastTurn ? $"Final turns {x.LastTurn}/{y.LastTurn}" :
+                 x.Result!=0 && y.Result!=0 && x.Result!=y.Result ? $"Battle result {x.Encounter}" : null);
         if (local.Battle is not {} a || peer.Battle is not {} b ||
-            a.Host == b.Host || a.Encounter != b.Encounter) return false;
-        int shared = Math.Min(a.Damage.Length,b.Damage.Length);
-        return a.Trial != b.Trial || a.Enemy != b.Enemy || HitReceipt.Conflict(local,peer,hosts) ||
-            !a.Damage.AsSpan(0,shared).SequenceEqual(b.Damage.AsSpan(0,shared));
+            a.Host == b.Host || a.Encounter != b.Encounter) return null;
+        if (a.Trial!=b.Trial || a.Enemy!=b.Enemy) return $"Encounter {a.Encounter}";
+        if (Damage(a.Damage,b.Damage,false) is {} reason) return reason;
+        if (a.Opening?.Phase=='a' && a.SameOpening(b) && a.SameBattle(b) &&
+            a.Cue=='s' && b.Cue=='s' && a.Reactions!="-" && b.Reactions!="-" &&
+            !a.SameTargets(b)) return $"Defense target turn {local.Round}";
+        return HitReceipt.Conflict(local,peer,hosts) ? $"Impact {a.Hit!.Serial}" : null;
+    }
+
+    static string? Reaction(State? local,State? peer)
+    {
+        if (!Disagree(local,peer)) return null;
+        var a=local!.Battle!;
+        var left=a.Reactions.Split(',');
+        var right=peer!.Battle!.Reactions.Split(',');
+        int i=0;
+        while (i<Math.Min(left.Length,right.Length) && left[i]==right[i]) i++;
+        return $"{(a.Cue=='q' ? "QTE" : "Defense")} {i+1} turn {local.Round}";
     }
 
     // Send only a pause marker for the affected load. No peer can choose
@@ -44,16 +69,18 @@ internal sealed class CombatAgreement
 
     public bool Blocked(State? local, State? peer, int hosts=1)
     {
-        if (local == null) return false;
+        if (local == null) return conflict!=null;
         if (conflict != null)
         {
             if (local.LoadNumber <= conflict.LoadNumber) return true;
             conflict = lastLocal = lastPeer = null;
+            FirstConflict=null;
         }
         bool reported = peer?.Conflict == true && peer.LoadNumber == local.LoadNumber;
-        bool late = Disagree(lastLocal,peer) && lastLocal!.LoadNumber == local.LoadNumber;
-        if (local.Conflict || reported || late || DifferentResults(local,peer,hosts) ||
-            Disagree(local,peer) || Disagree(local,lastPeer))
+        FirstConflict=local.Conflict ? "Local bridge stopped" : reported ? "Peer stopped" :
+            (lastLocal?.LoadNumber==local.LoadNumber ? Reaction(lastLocal,peer) : null) ??
+            Reaction(local,peer) ?? Reaction(local,lastPeer) ?? DifferentResults(local,peer,hosts);
+        if (FirstConflict!=null)
         {
             conflict = State.Parse(local.MapKey + " M conflict");
             return true;

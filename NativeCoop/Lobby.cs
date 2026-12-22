@@ -213,6 +213,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             "standby" => "Connected  /  Match test checkpoints",
             _ => "Connected"
         };
+        if (sample is {FirstConflict:{} detail,Phase:"conflict" or "scriptError"})
+            phase=$"{detail}  /  Restart from host save";
         return sample?.RoundTripMs is long rtt ? $"{phase}    {rtt} ms RTT" : phase;
     }
 
