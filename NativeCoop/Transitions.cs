@@ -99,6 +99,7 @@ internal sealed class Transitions
         }
         if (!host && !Failed && local.Script==null && remote.Script is {Phase:'p'} head && now-since<=250)
         {
+            if (Inventory.Prepare(local,remote,head) is {} inventory) return inventory;
             bool zone=head.Key.StartsWith($"interact.{local.MapKey}.",StringComparison.Ordinal) &&
                 local.CanPrepareInteraction(remote);
             bool returning=local.Screen=="dialogue.towerreturn" && remote.Position!=null &&
@@ -120,7 +121,8 @@ internal sealed class Transitions
             var eventId=local ?? remote ?? prior;
             var label=eventId?.Key.Split('.')[0] switch {
                 "pick" => "Attack target", "grade" => "QTE", "verdict" => "Victory",
-                "rewards" => "Rewards", "forced" => "Forced turn", "portal" => "Map portal", _ => "Transition"
+                "rewards" => "Rewards", "forced" => "Forced turn", "portal" => "Map portal",
+                "menu" => "Shared menu", _ => "Transition"
             };
             FirstConflict=$"{label} {eventId?.Serial} after {Verified} verified";
         }
@@ -153,6 +155,13 @@ internal sealed class Transitions
         }
         if (local.Key!=remote.Key) { Failed=true; return null; }
         char next=Decide(host,local.Phase,remote.Phase);
+        if (next is 'c' or 'd' && local.Key.StartsWith("menu.",StringComparison.Ordinal) &&
+            local.Key.Split('.') is not ["menu",_, "open" or "close"] &&
+            (sample==null || other==null || !Inventory.Agree(host?sample:other,host?other:sample,local)))
+        {
+            Failed=true;
+            return null;
+        }
         if (next is 'c' or 'd' && (local.Key.StartsWith("pick.",StringComparison.Ordinal) ||
             local.Key.StartsWith("forced.",StringComparison.Ordinal) ||
             local.Key.StartsWith("grade.",StringComparison.Ordinal)) &&

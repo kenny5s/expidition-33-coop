@@ -35,7 +35,10 @@ if (focus)
         || p.StartsWith("/Game/UI/Widgets/InGame_Menu/Items/",StringComparison.Ordinal)
         || p.Split('/')[^1] is "BP_LevelExit" or "BP_FL_ManorDoorHelpers" or "BP_GPE_ManorPortal"
             or "BP_jRPG_SavePointDialog" or "BP_CampManager" or "WBP_SavePointMenu" or "WBP_PauseMenu"
-            or "WBP_InGame_Menu" or "BP_GameActionInstance_LoadLevel" or "BP_GameActionInstance_GoToCamp"
+            or "WBP_GameMenu_v3" or "WBP_GM_MainMenuContainer" or "WBP_GM_TeamOverview3D_Page"
+            or "BP_GameMenuScene" or "WBP_CommonActionBarContainer" or "FL_UIHelpers"
+            or "BP_ItemInstance_Base" or "BP_ItemInstance_Inventory"
+            or "BP_GameActionInstance_LoadLevel" or "BP_GameActionInstance_GoToCamp"
             or "BP_GameActionInstance_Cinematic" or "BP_CinematicSystem" or "FL_jRPG_CustomFunctionLibrary"
             or "BP_FunctionLibrary_ConditionCheckerHelpers" or "FL_GameActionHelpers").ToArray();
 string dir = Path.Combine(output, focus ? "paths-focus" : "paths");

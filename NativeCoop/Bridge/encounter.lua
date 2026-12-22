@@ -36,6 +36,7 @@ end
 
 local function restore(r)
     if not r then return end
+    if r.inventory then r.inventory.clear(r) end
     resume(r)
     local npc=r.npc
     if r.disabled and valid(npc) and not yes(npc.CanBeInteractedWith) then npc.CanBeInteractedWith=true end
@@ -462,7 +463,7 @@ local function screen(r,pc,frame,settings,tick,load)
             local id=class(d.ActiveDialogue)
             if #id<=150 and id:match("^[%w_%-]+$") then frame.mode,frame.screen="V","dialogue."..id end
         end
-    elseif toggle and toggle.load==load and toggle.open~=inventory then
+    elseif toggle and toggle.load==load and toggle.open~=inventory and not (r.tx and r.tx.pending()) then
         if not r.toggle or r.toggle.open~=toggle.open then
             r.toggle=toggle
         elseif not r.toggle.sent and toggle.revision>r.toggle.revision then
@@ -486,7 +487,12 @@ local function screen(r,pc,frame,settings,tick,load)
         local scene=pc.GameMenuSceneActor
         if valid(scene) and type(scene.CurrentGameMenuPage)=="number" then
             frame.mode,frame.screen="V","inventory."..scene.CurrentGameMenuPage
+            if r.tx and frame.screen=="inventory.1" and valid(scene.MainMenuUI) then
+                r.inventory=r.inventory or require("inventory")
+                r.inventory.step(r,pc,scene.MainMenuUI.WBP_GM_MainMenuContainer,frame,settings,tick)
+            elseif r.inventory then r.inventory.clear(r) end
         else frame.mode,frame.reason="M","menu" end
+    elseif r.inventory then r.inventory.clear(r)
     end
 end
 
@@ -514,7 +520,13 @@ function Entry.step(pc,frame,settings,guest,tick,tx)
     local load=tonumber(frame.map:match("@(%d+)$"))
     if frame.mode=="W" then
         bindGuards(run,pc,tick)
-        screen(run,pc,frame,settings,tick,load)
+        local ready,err=pcall(screen,run,pc,frame,settings,tick,load)
+        if not ready then
+            log("screen stopped "..tostring(err))
+            run.failed=true
+            lock(pc,true)
+            return false
+        end
     end
     local following=guest and frame.mode=="W" and settings and
         ((settings.trial and settings.trial.load==load) or (settings.enemy and settings.enemy.load==load))
@@ -531,6 +543,9 @@ function Entry.step(pc,frame,settings,guest,tick,tx)
     local pending=tx and tx.pending()
     if pending then control=nil end
     local waiting=pending or not approved(frame,settings,tick)
+    if run.items then
+        run.items.granted=not waiting and not guest and run.items.committed~=nil and frame.screen==run.items.committed
+    end
     local held=guest and settings and settings.hold==load
     lock(pc,pending or held or waiting and not following and (frame.mode~="W" or guest))
     cinematic(run,frame,waiting)

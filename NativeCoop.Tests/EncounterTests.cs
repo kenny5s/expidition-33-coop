@@ -58,6 +58,36 @@ internal static class EncounterTests
             "individual party defense excludes guest pads without a living assigned character");
         bad(()=>State.Parse(individual.Text.Replace("i5:-","i0:-")),"unassigned group cannot issue an input permission");
         var screen=State.Parse(Map+" V 10 inventory.2 -");
+        const string row="row.17.2.88.1234567890ABCDEF.1.Angerim";
+        State Item(string detail,int sample=25,string script="") =>
+            State.Parse($"{Map} V {sample} inventory.1.{detail} -"+script);
+        var focused=Item(row);
+        var pending=Item(row,26,$"|1:p:26:menu.{Map}.{row}");
+        var edit=Item(row,27,$"|1:p:27:menu.{Map}.edit.{row}");
+        var items=Item("items");
+        var followItems=new Transitions();
+        check(followItems.Step(false,items,pending,10)=="N1.1.25.r.17.2 " &&
+            followItems.Step(false,Item("items",26),pending,15)=="N1.1.26.r.17.2 " &&
+            followItems.Step(false,Item("items",27),pending,266)==null,
+            "a dropped inventory navigation is retried from the next local sample while the host offer is fresh");
+        check(new Transitions().Step(false,focused,edit,11)=="N1.1.25.e.17.2 " &&
+            new Transitions().Step(true,edit,edit,12)=="X1.27.c " &&
+            new Transitions().Step(false,edit,Item(row,27,$"|1:c:27:menu.{Map}.edit.{row}"),13)=="X1.27.d " &&
+            CampaignControls.Filter(PadLayout.TwoHost,true,focused,all,true)==default &&
+            CampaignControls.Filter(PadLayout.TwoGuest,false,focused,all,true)==default,
+            "explicit host menu agreement replaces raw pad replay on the inventory panel");
+        foreach(var change in new[]{row.Replace(".17.",".16."),row.Replace(".2.",".3."),
+            row.Replace("88.","89."),row.Replace("ABC","AAC"),row.Replace(".1.",".0."),row.Replace("Angerim","Other")})
+        {
+            var gate=new Transitions();
+            var stale=Item(change);
+            check(!focused.Matches(stale) && new Transitions().Step(false,stale,edit,11)==null &&
+                gate.Step(true,edit,Item(change,28,$"|1:p:28:menu.{Map}.edit.{row}"),12)==null && gate.Failed,
+                "identical page and ticket cannot mask stale row "+change);
+        }
+        foreach(var invalid in new[]{"row.1.2.1.1234567890ABCDEF.1.Foo",row.Replace(".17.",".0."),
+            row.Replace("DEF","def"),row.Replace("Angerim","None"),row.Replace("Angerim","X.Y")})
+            bad(()=>Item(invalid),"invalid inventory identity "+invalid);
         var win=State.Parse(Map+" V 70 result.1 !1:4:010:1");
         var loss=State.Parse(Map+" V 72 result.2 !1:4:010:2");
         check(!new ChoiceWindow().Advance(true,win,loss,72) && new CombatAgreement().Blocked(win,loss),
@@ -86,7 +116,7 @@ internal static class EncounterTests
         Script Start()
         {
             var vm=new Script();
-            foreach (var key in new[]{"encounter","menu","sync","transitions"})
+            foreach (var key in new[]{"encounter","menu","sync","transitions","inventory"})
                 vm.Globals[key]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Bridge",key+".lua")));
             vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"BridgeFixture.lua")));
             vm.Globals["firstTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"TowerTrial.lua"))+"\nreturn firstTrial");
@@ -190,11 +220,25 @@ internal static class EncounterTests
             return vm;
         }
         ExplorationRoute.Run(Start,check);
+        InventoryTests.Run(Start,check);
         void Lua(string body,string title)
         {
             try { check(Start().DoString(body).Boolean,title); }
             catch(ScriptRuntimeException e) { throw new Exception(title+": "+e.DecoratedMessage,e); }
         }
+        Lua("""
+            local function parse(ticket)
+                lobby="1000 "..string.rep("b",32).." 0 campaignjoin join D1.1.2.0 S00000001 "..ticket..
+                    " W0.0.0 R121/Party/Ken/Sam|Browsing\n"
+                return menu.read("")
+            end
+            local offer=parse("N1.4.200.r.2.17").defense.inventory
+            assert(offer.serial==4 and offer.tick==200 and offer.index==17 and offer.revision==2)
+            lobby=lobby:gsub("campaignjoin join","campaignhost host")
+            assert(menu.read("")==nil)
+            return not parse("N1.4.200.r.2.0") and not parse("N1.4.200.i.0.2") and
+                not parse("N1.4.200.e.2.4097") and not parse("N1.4.200.b.2.Item")
+            ""","only guest inventory requests with bounded local ordinals reach the menu adapter");
         Lua("""
             lobby="1000 "..string.rep("b",32).." 0 campaignjoin join D1.1.2.0 S00000001 J1.3.7 W0.0.0 R121/Party/Ken/Sam|Waiting\n"
             local j=menu.read("").defense.interact
@@ -464,6 +508,25 @@ internal static class EncounterTests
             view(7,"C1.31") view(8,"C1.32")
             return toggles==2 and not pc.IsGameMenuVisible
             ""","guest opens a native host menu once, waits on each page and follows the host out");
+        Lua("""
+            forest()
+            local queued,opened,apply=0,0,nil
+            gate={observe=function() end,pending=function() return queued>0 end,
+                request=function(kind,detail,action)
+                    assert(kind=="menu" and detail=="open")
+                    queued=queued+1 apply=action
+                end}
+            function pc:OpenMainMenu() opened=opened+1 end
+            local function poll(t,rev)
+                local cmd=rev and {toggle={load=1,revision=rev,open=true}} or {}
+                assert(step(t,{mode="W",map=w.map},cmd))
+            end
+            poll(1,21) poll(2,22) poll(3) poll(4,23) poll(5,24)
+            assert(queued==1 and opened==0)
+            apply()
+            poll(6) poll(7,25) poll(8,26)
+            return queued==1 and opened==1
+            ""","a lost menu offer and delayed visibility cannot queue a second open while the first ticket is pending");
         Lua("""
             forest()
             local cine=object(771,"Cinematic")

@@ -118,9 +118,36 @@ private def inserted (k : String) :=
 #guard !returned (inserted s!"grade.{tower}.1.4.11.12.2.1.p256") exampleWorld exampleWorld
 #guard !returned (inserted s!"result.{tower}.1.1") exampleWorld exampleWorld
 
+-- The dual inventory fixture selects the second item on the host, then
+-- returns to the overview. A matching page alone cannot count as a pass.
+private def menuKey (detail : String) := s!"menu.{tower}.{detail}"
+
+private def inventoryReturned (keys host guest : List String) : Bool := Id.run do
+  let [arrival,opened,panel,one,two,back] := keys | return false
+  if arrival != s!"map.{tower}.arrive" || opened != menuKey "open" || panel != menuKey "items" ||
+      host != [tower,"V","inventory.1"] || guest != host then return false
+  let ["menu",w,"row","1","1",n,f,"1",first] := one.splitOn "." | return false
+  let ["menu",v,"row","2","2",m,g,"1",second] := two.splitOn "." | return false
+  return w == tower && v == w && n == m && positive n && n.toNat?.any (· ≥ 2) &&
+    f == g && f.length == 16 && f.toList.all (fun c => c.isDigit || ('A' ≤ c && c ≤ 'F')) &&
+    !first.isEmpty && !second.isEmpty && first != second &&
+    back == menuKey s!"back.row.2.2.{n}.{f}.1.{second}"
+
+private def sampleInventory := [s!"map.{tower}.arrive",menuKey "open",menuKey "items",
+  menuKey "row.1.1.3.0123456789ABCDEF.1.A",menuKey "row.2.2.3.0123456789ABCDEF.1.B",
+  menuKey "back.row.2.2.3.0123456789ABCDEF.1.B"]
+private def overview := [tower,"V","inventory.1"]
+#guard inventoryReturned sampleInventory overview overview
+#guard !inventoryReturned (sampleInventory.take 5) overview overview
+#guard !inventoryReturned sampleInventory overview [tower,"V","inventory.1.items"]
+#guard !inventoryReturned (sampleInventory.set 3 (menuKey "row.1.1.3.0123456789ABCDE0.1.A")) overview overview
+#guard !inventoryReturned (sampleInventory.set 4 (menuKey "row.2.2.3.0123456789ABCDEF.0.B")) overview overview
+#guard !inventoryReturned (sampleInventory.set 5 (menuKey "back.row.1.1.3.0123456789ABCDEF.1.A")) overview overview
+
 def main (args : List String) : IO Unit := do
   let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
-  unless flags == [] || flags == ["--tower-victory"] do throw (IO.userError "Unknown option")
+  let inventory := flags == ["--inventory"]
+  unless flags == [] || flags == ["--tower-victory"] || inventory do throw (IO.userError "Unknown option")
   let mut head : Head := {}
   let mut keys := []
   let mut host := []
@@ -132,10 +159,16 @@ def main (args : List String) : IO Unit := do
     let _ :: who :: fields := words | continue
     if who != "Host" && who != "Guest" then continue
     let "script" :: rest := fields.dropWhile (· != "script") | do
-      if head.complete && head.key == s!"towerexit.{tower}.1.0.25.1" then
+      if head.complete && (head.key == s!"towerexit.{tower}.1.0.25.1" ||
+          (inventory && head.key.startsWith (menuKey "back.row."))) then
         if who == "Host" then host := fields else guest := fields
       continue
     let [n,p,k] := rest | throw (IO.userError "Truncated script observation")
+    if inventory && p != "v" && (k.startsWith (menuKey "row.") || k.startsWith (menuKey "back.row.")) then
+      let detail := k.drop (menuKey "").length
+      let row := if detail.startsWith "back." then detail.drop 5 else detail
+      unless fields.take 3 == [tower,"V","inventory.1." ++ row] do
+        throw (IO.userError "Prepared inventory key disagrees with actual highlight")
     let some serial := n.toNat? | throw (IO.userError "Bad serial")
     match observeHead head (who == "Host") serial k p with
     | .error msg => throw (IO.userError msg)
@@ -145,7 +178,11 @@ def main (args : List String) : IO Unit := do
         IO.println s!"Confirmed {serial} {k}"
       head := next
   unless head.complete do throw (IO.userError s!"Incomplete event {head.serial} {head.key}")
-  if !flags.isEmpty then
+  if inventory then
+    unless inventoryReturned keys.reverse host guest do
+      throw (IO.userError "Missing matching menu highlights or return to overview")
+    IO.println "Both bridges verified both enabled highlights and returned to the overview."
+  else if !flags.isEmpty then
     unless returned keys.reverse host guest do
       throw (IO.userError "Missing first trial victory or matching return to exploration")
     IO.println "Both bridges returned to exploration after the first trial."

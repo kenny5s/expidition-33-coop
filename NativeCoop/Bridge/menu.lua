@@ -64,7 +64,7 @@ function Menu.read(folder)
                     text=text:sub(3)
                 end
                 if text:sub(1,1)=="S" then
-                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWRJKQ].+)$")
+                    local seed,tail=text:match("^S([0-9A-F]+) ([XOCPLETUIWRJKQN].+)$")
                     if not seed or #seed~=8 then return nil end
                     defense.seed=tonumber(seed,16)
                     text=tail
@@ -77,7 +77,7 @@ function Menu.read(folder)
                         defense.command={serial=tonumber(id),tick=tonumber(stamp),op=op}
                         text=rest
                     end
-                    if text:match("^[OCPLETUJKQ]") then
+                    if text:match("^[OCPLETUJKQN]") then
                         local host=page=="campaignhost" and role=="host"
                         if not host and (page~="campaignjoin" or role~="join") then return nil end
                         if text:match("^[OCL]") then
@@ -86,6 +86,15 @@ function Menu.read(folder)
                                 tonumber(load)==0 or tonumber(rev)==0 then return nil end
                             if host then defense.reload,defense.approved=tonumber(load),tonumber(rev)
                             else defense.toggle={open=action=="O",load=tonumber(load),revision=tonumber(rev)} end
+                            text=rest
+                        elseif text:sub(1,1)=="N" then
+                            local load,serial,stamp,op,rev,index,rest=text:match(
+                                "^N([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([irbe])%.(%d+)%.(%d+) (W.+)$")
+                            if host or not load or #load>10 or #serial>10 or #stamp>10 or #rev>10 or #index>4
+                                or tonumber(index)>4096 or (op=="i" and (rev~="0" or index~="0"))
+                                or (op~="i" and (rev:sub(1,1)=="0" or index:sub(1,1)=="0")) then return nil end
+                            defense.inventory={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp),
+                                op=op,revision=tonumber(rev),index=tonumber(index)}
                             text=rest
                         elseif text:match("^[JK]") then
                             local kind,load,serial,stamp,rest=text:match("^([JK])([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*) (W.+)$")

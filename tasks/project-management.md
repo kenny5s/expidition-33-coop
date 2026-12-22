@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next offline** — [T008](008-shared-menus/README.md) binds inventory selection to the host. **Next in Unreal** — [T002](002-live-combat-guards/README.md) starts from verified automated tower entry and needs positive forced turns and QTEs.
+**Next offline** — [T004](004-defense-windows/README.md) binds defense to the designated player. **Next in Unreal** — [T002](002-live-combat-guards/README.md) extends automated tower entry into host-approved combat.
 
 ## Design declarations
 
@@ -53,7 +53,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | [T005 · Resolve dependent effects before the next use](005-effect-order/README.md) | Done | R04 | I03, I04, I05, I06 | [T003](003-host-combat-events/README.md) |
 | [T006 · Bind remaining random choices to combat events](006-combat-randomness/README.md) | Ready | R03 | I02, I03, I05 | [T003](003-host-combat-events/README.md) |
 | [T007 · Find and gate the next scripted transition](007-scripted-transitions/README.md) | Done | R02 | I02, I03, I07 | — |
-| [T008 · Synchronize shared menu selection and confirmation](008-shared-menus/README.md) | Active | R02 | I02, I03, I07 | — |
+| [T008 · Synchronize shared menu selection and confirmation](008-shared-menus/README.md) | Done | R02 | I02, I03, I07 | — |
 | [T009 · Present late reactions without visible rollback](009-delayed-reactions/README.md) | Waiting | R05 | I04, I05, I06 | [T004](004-defense-windows/README.md), [T005](005-effect-order/README.md) |
 | [T010 · Verify save isolation and mode changes](010-campaign-saves/README.md) | Done | R01 | I01, I07 | — |
 | [T011 · Assign named controllers to characters and Party](011-controller-grants/README.md) | Ready | R06 | I02, I04, I07 | — |

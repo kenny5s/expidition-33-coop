@@ -63,6 +63,7 @@ dotnet build NativeCoop.Tests -c Release
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Check
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Menu
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Trial -PrivateCampaign $prior
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Inventory -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Solo -PrivateCampaign $prior
 ```
 
@@ -71,6 +72,10 @@ Run Prepare once. Subsequent runs verify the private runtime against Steam. The 
 Menu checks both private titles. Trial creates two new profiles, connects them over loopback, enters the first tower trial and stops at a matched turn-one choice with live control on both sides. Append `-Latency 40/80 -Jitter 15 -Seed 42` to exercise delay. Neither mode requires controller input. The launcher requests a normal close, verifies script restoration and detaches only its own junction. If interrupted, keep the game closed and inspect the private test tree before retrying. Never delete anything inside the linked Content directory.
 
 Run `lake env lean --run CheckTransitions.lean <session.log>` from Formal on the new log in `.local\private-engine\DualRuns`. Expect three consecutive events. The same verified event may appear again while the other observer prepares the next one, provided that side has not yet advanced. Earlier keys, regressions and skipped phases still fail.
+
+Inventory uses the same private Clea's Tower fixture. It caps rendering and staggers the two private map loads by nine seconds for a shared GPU. The download still happens at connection. Only the host test driver opens the menu, enters Items, moves to the second entry and requests Back. Each game records the focused native button, list fingerprint and enabled state under its own mailbox. A guest that needs separate navigation fails the test. The test simulates the host's Back edge and does not require a physical controller.
+
+Run `lake env lean --run CheckTransitions.lean <session.log> --inventory`. Require panel entry, two agreed enabled rows with the same ordered list, Back on the second row and both overview screens. For a negative control, change just one reported row or remove the last guest observation on a disposable copy of the log. Keep the logs and all private test folders out of Git.
 
 Solo creates a disposable last-host reference in the new session directory, waits for both titles and loads the host side alone. It checks the archival pair against the previous private checkpoint before and after load and verifies the new continuation. The guest stays at its title. There is no remote connection.
 

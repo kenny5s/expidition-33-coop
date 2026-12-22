@@ -115,4 +115,49 @@ theorem first_turn_release (h g held : View) (prior : Option Lease) (rev echo : 
   obtain ⟨auth,eq,empty,ours,_,age⟩ := ok
   exact ⟨(requires_host h g rev echo prior auth).trans eq,eq,empty,ours,age⟩
 
+/-- An observed item must include the ordered list fingerprint even if
+the count, page and item are unchanged. This assumes faithful focus
+observations and distinguishes fingerprints, without assuming injectivity. -/
+structure ItemRow where
+  revision : Nat
+  ordinal : Nat
+  count : Nat
+  fingerprint : Nat
+  enabled : Bool
+  item : String
+  deriving DecidableEq, Repr
+
+inductive RowAction where
+  | back
+  | edit
+  deriving DecidableEq, Repr
+
+def releaseItem (h g : View) (n r seat : Nat) (prior : Option Lease)
+    (prepared host guest current : ItemRow) (act : RowAction) (verified : Bool) : Bool :=
+  routes (offer h g n prior) r seat (.navigate h) &&
+    decide (h.screen = .menu 1 ∧ 0 < prepared.revision ∧ 0 < prepared.ordinal ∧
+      prepared.ordinal ≤ prepared.count ∧ host = prepared ∧ guest = prepared ∧
+      current = prepared ∧ verified = true ∧ (act = .edit → prepared.enabled = true))
+
+theorem inventory_action_authorized {h g : View} {n r seat : Nat} {prior : Option Lease}
+    {prepared host guest current : ItemRow} {act : RowAction} {verified : Bool}
+    (ok : releaseItem h g n r seat prior prepared host guest current act verified = true) :
+    h = g ∧ h.screen = .menu 1 ∧ seat = 1 ∧ host = guest ∧ current = prepared ∧
+    host = current ∧ verified = true ∧ (act = .edit → current.enabled = true) := by
+  simp only [releaseItem, Bool.and_eq_true, decide_eq_true_eq] at ok
+  obtain ⟨route,page,_,_,_,a,b,c,v,e⟩ := ok
+  obtain ⟨eq,_,owner⟩ := host_navigation_agreed h g h n r seat prior route
+  exact ⟨eq,page,owner,a.trans b.symm,c,a.trans c.symm,v,by rw [c]; exact e⟩
+
+theorem changed_inventory_blocks_release {h g : View} {n r seat : Nat} {prior : Option Lease}
+    {prepared host guest current : ItemRow} {act : RowAction} {verified : Bool}
+    (changed : host.fingerprint ≠ guest.fingerprint ∨ current.ordinal ≠ prepared.ordinal ∨
+      current.revision ≠ prepared.revision ∨ current.enabled ≠ prepared.enabled) :
+    releaseItem h g n r seat prior prepared host guest current act verified = false := by
+  cases ok : releaseItem h g n r seat prior prepared host guest current act verified with
+  | false => rfl
+  | true =>
+    obtain ⟨_,_,_,eq,same,_⟩ := inventory_action_authorized ok
+    simp [eq,same] at changed
+
 end Coop.SharedControl

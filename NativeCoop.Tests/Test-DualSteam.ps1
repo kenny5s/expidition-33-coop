@@ -9,6 +9,7 @@ param(
     [switch]$Compact,
     [switch]$FirstTrial,
     [switch]$StopAtChoice,
+    [switch]$InventoryTest,
     [switch]$SoloLoad,
     [string]$PrivateCampaign,
     [ValidatePattern('\A[0-9]{1,4}(/[0-9]{1,4})?\z')][string]$Latency='0',
@@ -34,7 +35,7 @@ $base=Split-Path -Parent $View
 $scripts="$View\$bin\ue4ss\Mods\NativeCoop\Scripts"
 $backup="$base\DualBackup"
 $source="$PSScriptRoot\..\NativeCoop\Bridge"
-$files=@('main.lua','battle.lua','rolls.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua','encounter.lua','transitions.lua')
+$files=@('main.lua','battle.lua','rolls.lua','menu.lua','sync.lua','campaign.lua','probe.lua','combat_trace.lua','encounter.lua','inventory.lua','transitions.lua')
 function Assert-TestDirectory([string]$Path) {
     if ($Path -notmatch '^[A-Za-z]:\\' -or $Path.Contains(']]')) {throw 'Expected a simple local folder'}
     for($d=Get-Item -LiteralPath $Path -Force;$d;$d=$d.Parent) {
@@ -59,7 +60,7 @@ function Restore-TestScripts {
     if ([IO.File]::ReadAllText("$backup\view.txt") -cne $meta.id) {throw 'Wrong backup'}
     foreach ($file in $files) {
         $stem=[IO.Path]::GetFileNameWithoutExtension($file)
-        if ($file -in 'rolls.lua','encounter.lua','transitions.lua' -and (Test-Path -LiteralPath "$backup\absent-$stem.txt")) {
+        if ($file -in 'rolls.lua','encounter.lua','inventory.lua','transitions.lua' -and (Test-Path -LiteralPath "$backup\absent-$stem.txt")) {
             # Older overlays lack some scripts. Archive only the staged copy.
             if (Test-Path -LiteralPath "$scripts\$file") {
                 $item=Get-Item -LiteralPath "$scripts\$file"
@@ -80,6 +81,9 @@ if ($Action -eq 'Restore') {Restore-TestScripts; return}
 if ($PrivateCampaign -and $MenuTestSeconds) {throw 'Choose a menu test or a private campaign.'}
 if ($FirstTrial -and (!$PrivateCampaign -or $Action -ne 'Run')) {throw 'FirstTrial requires a private campaign run.'}
 if ($StopAtChoice -and !$FirstTrial) {throw 'StopAtChoice needs FirstTrial.'}
+if ($InventoryTest -and (!$privateTree -or !$PrivateCampaign -or $FirstTrial -or $SoloLoad -or $Action -ne 'Run')) {
+    throw 'Inventory test requires a separate private campaign run.'
+}
 if ($SoloLoad -and (!$privateTree -or !$PrivateCampaign -or $FirstTrial -or $Action -ne 'Run')) {throw 'Solo requires a separate private load.'}
 if (!$PrivateCampaign -and ($Latency -ne '0' -or $Jitter -or $Seed -ne 33)) {throw 'Network simulation requires a private campaign.'}
 $times=$Latency.Split('/')
@@ -110,7 +114,7 @@ if ($SecondLaunch -eq 'Game' -and !(Get-Command Start-Process).Parameters.Contai
 if (Test-Path -LiteralPath $backup) {throw 'Restore previous test first'}
 foreach ($file in $files) {
     if (!(Test-Path -LiteralPath "$source\$file" -PathType Leaf)) {throw "Missing source script $file"}
-    if ($file -notin 'rolls.lua','encounter.lua','transitions.lua' -and !(Test-Path -LiteralPath "$scripts\$file" -PathType Leaf)) {
+    if ($file -notin 'rolls.lua','encounter.lua','inventory.lua','transitions.lua' -and !(Test-Path -LiteralPath "$scripts\$file" -PathType Leaf)) {
         throw "Missing installed script $file"
     }
 }
@@ -131,12 +135,38 @@ $code=$code.Replace($config,'').Replace($call,$call+"`n"+@'
             if f then f:write(Config.id) f:close() end
         end
 '@)
-if ($FirstTrial) {
-    $trial=[IO.File]::ReadAllText("$PSScriptRoot\TowerTrial.lua")
+if ($FirstTrial -or $InventoryTest) {
+    $trialFile=if ($InventoryTest) {'InventoryTrial.lua'} else {'TowerTrial.lua'}
+    $trial=[IO.File]::ReadAllText("$PSScriptRoot\$trialFile")
     $code=$trial+"`n"+$code
     $point='Entry=Entry or require("encounter")'
     if (!$code.Contains($point)) {throw 'Review changed encounter entry point'}
     $code=$code.Replace($point,'if not Entry then Entry=require("encounter") firstTrial(Config,Entry) end')
+    if ($InventoryTest) {
+        $anchor='local Campaign = require("campaign")'
+        if (!$code.Contains($anchor)) {throw 'Review changed campaign entry point'}
+        $code=$code.Replace($anchor,$anchor+"`n"+@'
+-- Stagger the two expensive map loads on a single GPU. Keep the real
+-- isolation, readiness, transfer and post-load checks in Campaign.poll.
+if Config.role=="join" then
+    local original,untilTime=Campaign.poll
+    Campaign.poll=function(current,gi)
+        if current and current.page=="campaignjoin" then
+            local f=io.open(Config.folder.."campaign.txt","rb")
+            if f then
+                local line=f:read(128)
+                f:close()
+                if line==Config.id.." join load 1 0\n" then
+                    untilTime=untilTime or os.time()+9
+                    if os.time()<untilTime then return end
+                end
+            end
+        end
+        return original(current,gi)
+    end
+end
+'@)
+    }
 }
 $wrapper=[IO.File]::ReadAllText("$PSScriptRoot\DualMenu.lua").Replace('-- BRIDGE_BODY',$code)
 $wrapper=$wrapper.Replace('HOST_KEYS',(!$leftPad).ToString().ToLowerInvariant()).Replace('GUEST_KEYS',(!$rightPad).ToString().ToLowerInvariant())
@@ -284,7 +314,7 @@ foreach ($p in $profiles) {
 }
 New-Item -ItemType Directory -Path $backup | Out-Null
 foreach ($file in $files) {
-    if ($file -in 'rolls.lua','encounter.lua','transitions.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
+    if ($file -in 'rolls.lua','encounter.lua','inventory.lua','transitions.lua' -and !(Test-Path -LiteralPath "$scripts\$file")) {
         $stem=[IO.Path]::GetFileNameWithoutExtension($file)
         [IO.File]::WriteAllText("$backup\absent-$stem.txt",(Get-FileHash -LiteralPath "$source\$file").Hash)
     } else {Copy-TestScript "$scripts\$file" "$backup\$file"}
@@ -298,6 +328,7 @@ try {
     }
     Publish-TestMenu
     $flags='-nosplash -nosound'
+    if ($InventoryTest) { $flags+=' -ini:Engine:[ConsoleVariables]:t.MaxFPS=30 -ini:Engine:[ConsoleVariables]:r.ScreenPercentage=65' }
     if ($Multiprocess) { $flags += ' -multiprocess' }
     $args1='-UserDir="'+$profiles[0].Dir+'" '+[DualWindows]::Options($left,$leftPad)+' '+$flags
     if ($privateTree) {
@@ -364,9 +395,24 @@ try {
                     if ($p.Pid -notin $pairProcesses.Id) {Write-Warning "$($p.Role) exited during the private test."}
                 }
                 if ($child.HasExited) {Write-Warning "Second launch exit code $($child.ExitCode)."}
+                if ($privateTree -and $parent.HasExited) {Write-Warning "First launch exit code $($parent.ExitCode)."}
                 if ($crashed) {throw 'Game reported a crash during the private test.'}
                 if ($child.HasExited -and $child.ExitCode -ne 0) {throw 'Guest exited abnormally during the private test.'}
                 break
+            }
+            if ($InventoryTest) {
+                $reports=@(foreach ($p in $profiles) {
+                    $path="$($p.Mail)\inventory.txt"
+                    if (Test-Path -LiteralPath $path) {Get-Content -LiteralPath $path -Tail 1}
+                })
+                if ($reports -match '^FAIL') {throw "Inventory check failed. $reports"}
+                if ($reports.Count -eq 2 -and @($reports -match '^PASS ').Count -eq 2) {
+                    if ($reports[0] -cne $reports[1]) {throw 'Inventory results differ.'}
+                    $reports[0]
+                    $matched=$true
+                    break
+                }
+                if ([datetime]::UtcNow -gt $choiceLimit) {throw "Inventory test timed out. $reports"}
             }
             if ($StopAtChoice) {
                 $log=Get-Content -LiteralPath "$session.log" -Tail 100
@@ -400,6 +446,7 @@ try {
             $done
         }
         if ($StopAtChoice -and !$matched) {throw 'Incomplete trial.'}
+        if ($InventoryTest -and !$matched) {throw 'Incomplete inventory test.'}
     }
 } finally {
     "Released keyboard window cursor confinement $($navigation.Releases) times."
