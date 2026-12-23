@@ -13,6 +13,7 @@ internal sealed class RoomAgreement(CharacterGrants roster,Guid? room=null)
     int load;
     int[] members=[];
     RoomDecision? active;
+    internal RoomDecision? Retiring { get; private set; }
     public RoomPhase Phase { get; private set; }
     public bool Failed { get; private set; }
     public RoomDecision? Current => active;
@@ -20,7 +21,7 @@ internal sealed class RoomAgreement(CharacterGrants roster,Guid? room=null)
 
     internal void BeginLoad(int epoch)
     {
-        if (Failed || active!=null || epoch<=load)
+        if (Failed || active!=null || Retiring!=null || epoch<=load)
             throw new InvalidOperationException("Previous room decision still active or load is stale");
         load=epoch;
         Last=null;
@@ -29,7 +30,7 @@ internal sealed class RoomAgreement(CharacterGrants roster,Guid? room=null)
 
     public RoomDecision Offer(int epoch,string key)
     {
-        if (Failed || !roster.Playing || active!=null || epoch<=0 || epoch<load ||
+        if (Failed || !roster.Playing || active!=null || Retiring!=null || epoch<=0 || epoch<load ||
             string.IsNullOrWhiteSpace(key) || key.Length>1024)
             throw new InvalidOperationException("Unavailable room decision");
         load=epoch;
@@ -51,11 +52,25 @@ internal sealed class RoomAgreement(CharacterGrants roster,Guid? room=null)
         if (arrivals.Count==members.Length)
         {
             arrivals.Clear();
-            if (Phase==RoomPhase.Verified) { Last=expected; active=null; }
+            if (Phase==RoomPhase.Verified)
+            {
+                if (expected.Key.StartsWith("script/",StringComparison.Ordinal)) Retiring=expected;
+                else Last=expected;
+                active=null;
+            }
             else Phase++;
         }
         return true;
     }
 
-    public bool Verified(RoomDecision id) => !Failed && active==null && Last==id && id.Revision==roster.Revision;
+    internal void RetireScript(RoomDecision id)
+    {
+        if (Failed || Retiring!=id || id.Revision!=roster.Revision)
+            throw new InvalidDataException("Stale script release");
+        Last=id;
+        Retiring=null;
+    }
+
+    public bool Verified(RoomDecision id) => !Failed && active==null && Retiring==null &&
+        Last==id && id.Revision==roster.Revision;
 }

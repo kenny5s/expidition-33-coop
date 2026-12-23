@@ -212,6 +212,7 @@ internal static class RoomTests
                         links.Values.Any(link=>link.Ready==opening || link.PendingDefense!=(opening ? decision : null)))
                         throw new InvalidDataException("Endpoints disagree on the released event");
                 }
+                await RoomScriptTests.Run(check,[endpoint,..clients.Select(pc=>links[pc])],ct);
                 var party=ControlRole.Party;
                 var verso=ControlRole.Verso;
                 var lune=ControlRole.Lune;

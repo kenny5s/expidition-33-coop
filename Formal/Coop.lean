@@ -3,6 +3,7 @@ import Coop.CampaignRoom
 import Coop.Admission
 import Coop.SharedControl
 import Coop.Transitions
+import Coop.RoomQueue
 import Coop.Victory
 import Coop.CombatChoice
 import Coop.Kismet

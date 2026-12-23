@@ -56,7 +56,7 @@ internal sealed class CampaignRoom
     }
     public int Epoch { get; private set; }
     public bool Stopped { get; private set; }
-    public bool Ready => !Stopped && !Decisions.Failed && Decisions.Current==null && Defense is not {Completed:false} &&
+    public bool Ready => !Stopped && !Decisions.Failed && Decisions.Current==null && Decisions.Retiring==null && Defense is not {Completed:false} &&
         revision==roster.Revision && loaded!=0 && loaded==Epoch &&
         links.Values.All(link=>link.Epoch==Epoch && link.Ready);
     public CampaignRoom(ICampaignGame game,CharacterGrants roster,Guid? session=null)
