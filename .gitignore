@@ -8,6 +8,8 @@ JsonAsAsset
 /.local/
 /dist/
 SingleplayerBackups/
+LocalPlay/
+Campaigns/
 DualRuns/
 DualBackup/
 DualBackup-*/

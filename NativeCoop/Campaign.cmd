@@ -1,7 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+set "campaignMode=campaign"
+if /I "%~1"=="local" set "campaignMode=campaign-local"
 echo NativeCoop - private campaign
+if "%campaignMode%"=="campaign-local" echo Using a private runtime. Keep LocalPlay private and leave this window open.
 echo.
 echo [1] Host - continue my last private campaign
 echo [2] Host - start from a copy of a Steam save
@@ -19,15 +22,15 @@ if errorlevel 2 goto import
 if errorlevel 1 goto resume
 exit /b
 :guest
-"%~dp0NativeCoop.exe" campaign join
+"%~dp0NativeCoop.exe" %campaignMode% join
 goto done
 :solo
-"%~dp0NativeCoop.exe" campaign solo
+"%~dp0NativeCoop.exe" %campaignMode% solo
 goto done
 :resume
-"%~dp0NativeCoop.exe" campaign host
+"%~dp0NativeCoop.exe" %campaignMode% host
 goto done
 :import
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $f=New-Object System.Windows.Forms.OpenFileDialog; $f.Title='Choose a save to copy. Joining guests automatically receive the copy and its index.'; $f.Filter='Campaign slots (EXPEDITION_N.sav)|EXPEDITION_?.sav'; $f.InitialDirectory=Join-Path $env:LOCALAPPDATA 'Sandfall\Saved\SaveGames'; $f.RestoreDirectory=$true; if($f.ShowDialog() -eq 'OK'){ & '.\NativeCoop.exe' campaign host $f.FileName; exit $LASTEXITCODE }"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $f=New-Object System.Windows.Forms.OpenFileDialog; $f.Title='Choose a save to copy. Joining guests automatically receive the copy and its index.'; $f.Filter='Campaign slots (EXPEDITION_N.sav)|EXPEDITION_?.sav'; $f.InitialDirectory=Join-Path $env:LOCALAPPDATA 'Sandfall\Saved\SaveGames'; $f.RestoreDirectory=$true; if($f.ShowDialog() -eq 'OK'){ & '.\NativeCoop.exe' $env:campaignMode host $f.FileName; exit $LASTEXITCODE }"
 :done
 if errorlevel 1 pause

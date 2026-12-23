@@ -1,4 +1,4 @@
-# Package smoke test. Uses disposable files only. Exercise Mount with -CheckOnly.
+# Disposable files only. Global Mount uses -CheckOnly. Local junctions stay inside scratch.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Packages,
@@ -104,3 +104,64 @@ foreach ($role in 'host','join') {
     Write-Output "$role $size OK"
 }
 Write-Output 'Both packages prepared matching private views with unchanged Steam fixtures.'
+
+# In an ordinary shell use only the private runtime. A second Mount must
+# safely reuse the first after an interrupted launcher, never a foreign link.
+function Test-LocalRuntime([string]$Package,[string]$Fixture) {
+    function Start-Process { throw 'Unexpected elevation in local runtime.' }
+    $game="$Fixture\steamapps\common\Expedition 33"
+    $view="$Package\LocalPlay"
+    $script="$Package\Overlay.ps1"
+    $link="$view\Sandfall\Content"
+    $assets="$game\Sandfall\Content"
+    $options=@{View=$view;LocalRuntime=$true}
+    foreach ($dir in "$bin\D3D12","Sandfall\Plugins","Engine","$paks\~mods") {
+        New-Item -ItemType Directory -Path "$game\$dir" | Out-Null
+    }
+    Set-Content -LiteralPath "$Fixture\steamapps\appmanifest_1903340.acf" -Value 'fixture'
+    Set-Content -LiteralPath "$game\Expedition33_Steam.exe" -Value 'fixture launcher'
+    Set-Content -LiteralPath "$game\$bin\SandFall-Win64-Shipping.exe" -Value 'fixture game'
+    Set-Content -LiteralPath "$game\$bin\dwmapi.dll" -Value 'old proxy'
+    Set-Content -LiteralPath "$game\$paks\global.utoc" -Value 'fixture content'
+    Set-Content -LiteralPath "$game\Engine\test.dll" -Value 'fixture runtime'
+    foreach ($ext in 'pak','ucas','utoc') {
+        Copy-Item -LiteralPath "$modroot\expedition33_coop_P.$ext" -Destination "$game\$paks\~mods"
+    }
+    $before=Get-Inventory $game
+    Expect-Error { & $script Prepare @options -Game $game -Role host } 'Use the local runtime*'
+    & $script Prepare @options -Game $game -Role join
+    Expect-Error { & $script Mount -View $view -CheckOnly } 'Invalid or moved view*'
+    Expect-Error { & $script Launch @options } 'Use the local runtime*'
+    if ((Get-FileHash -LiteralPath "$view\$bin\dwmapi.dll").Hash -eq (Get-FileHash -LiteralPath "$game\$bin\dwmapi.dll").Hash) {
+        throw 'Installed proxy copied into private runtime.'
+    }
+    & $script Mount @options
+    & $script Mount @options
+    if ((Get-Item -LiteralPath $link).LinkType -ne 'Junction' -or !(Test-Path -LiteralPath "$link\Paks\global.utoc")) {
+        throw 'Private assets missing.'
+    }
+    & $script Unmount @options
+    & $script Unmount @options
+    if (Test-Path -LiteralPath $link) {throw 'Private junction still present.'}
+    $other="$Fixture\foreign"
+    New-Item -ItemType Directory -Path $other | Out-Null
+    New-Item -ItemType Junction -Path $link -Target $other | Out-Null
+    try {
+        Expect-Error { & $script Mount @options } 'Unexpected private Content*'
+        Expect-Error { & $script Unmount @options } 'Unexpected private Content*'
+    } finally {
+        $foreign=Get-Item -LiteralPath $link -Force
+        if ($foreign.LinkType -ne 'Junction' -or [string]$foreign.Target -ne $other) {throw 'Foreign junction changed.'}
+        [IO.Directory]::Delete($link,$false)
+    }
+    Set-Content -LiteralPath "$view\Engine\retired.dll" -Value 'retired fixture'
+    Expect-Error { & $script Mount @options } 'Unexpected private runtime file*'
+    Set-Content -LiteralPath "$view\Engine\test.dll" -Value 'stale fixture'
+    Expect-Error { & $script Mount @options } 'Runtime changed*'
+    if ((Test-Path -LiteralPath $link) -or (Compare-Object $before (Get-Inventory $game))) {throw 'Unsafe private cleanup.'}
+    Write-Output 'Private runtime validated content, refused a foreign link and detached without changing the Steam fixture.'
+}
+# Keep the verified package clean. Test on a disposable extracted copy.
+$copy="$Scratch\local package"
+Copy-Item -LiteralPath "$Packages\verify-full" -Destination $copy -Recurse
+Test-LocalRuntime $copy "$Scratch\local fixture"

@@ -130,6 +130,28 @@ internal static partial class CampaignTests
         check(!start.ArgumentList.Contains("-UserDir"), "singleplayer launches without a campaign directory");
         CampaignFiles.Install(source, checkpoint);
         var root = Path.Combine(folder, "Campaigns");
+        var view = Path.Combine(folder, "local game", "LocalPlay");
+        var bin = Directory.CreateDirectory(Path.Combine(view, "Sandfall", "Binaries", "Win64")).FullName;
+        string exe = Path.Combine(bin, "SandFall-Win64-Shipping.exe");
+        File.WriteAllText(exe, "private fixture");
+        foreach (string role in new[] { "host", "join" })
+        {
+            var runFolder = Path.Combine(folder, "local game", "Campaigns", role + "-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(runFolder, "Saved"));
+            var processInfo = Launcher.RuntimeCommand(view, runFolder);
+            check(processInfo.FileName == exe && !processInfo.UseShellExecute && processInfo.WorkingDirectory == runFolder &&
+                processInfo.Arguments == $"-UserDir=\"{runFolder}\" -multiprocess" &&
+                processInfo.Environment["SteamAppId"] == "1903340" && processInfo.Environment["SteamGameId"] == "1903340",
+                "launch the private executable with a fresh " + role + " profile");
+        }
+        foreach (string badProfile in new[] { source, Path.Combine(folder, "local game", "Campaigns", "host-invalid"), Path.Combine(folder, "host-" + Guid.NewGuid().ToString("N")) })
+        {
+            try { Launcher.RuntimeCommand(view, badProfile); throw new Exception("non-campaign launch"); }
+            catch (InvalidDataException) { check(true, "reject non-campaign user directory"); }
+        }
+        foreach (string action in new[] { "Prepare", "Mount", "Unmount" })
+            check(Launcher.OverlayCommand(action, view, localRuntime: true).ArgumentList.Contains("-LocalRuntime") &&
+                !Launcher.OverlayCommand(action, view).ArgumentList.Contains("-LocalRuntime"), "explicit private runtime for " + action);
         var privateRoot = Path.Combine(folder, "ZeroUser");
         async Task<(CampaignGame Game,string Path,string Id,string Box)> Unreported(string role, string? chosen)
         {

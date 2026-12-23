@@ -5,7 +5,7 @@ Use this guide for the **NativeCoop overlay ZIP**. Both PCs need this build. Old
 | What you want | Open |
 | --- | --- |
 | Farm on your usual Steam save with a backup before play | [Singleplayer.cmd](#singleplayer-with-a-backup) |
-| The host owns progress and the guest loads automatically | [Campaign.cmd](#host-owned-campaign) |
+| The host owns progress and the guest loads automatically | [Campaign.cmd](#host-owned-campaign) or [Campaign-NoMount.cmd](#campaign-without-a-system-mount) |
 | Choose Singleplayer or Multiplayer in the game, with independent saves | [NativeCoop.exe](#in-game-menu) |
 
 Use the same ZIP on every PC. The standard [player setup](#players-and-controls) supports two PCs and two or three controllers. The experimental [campaign room](#campaign-rooms-for-two-to-six-pcs) connects two to six PCs with a fixed roster.
@@ -38,7 +38,7 @@ The bridge applies the lobby order in memory during combat and restores the prio
 
 ### During a private campaign battle
 
-P1 chooses the action and target. Let the two games confirm the selection before pressing again. Only the player assigned to the attacking hero should press the timed buttons. On supported attacks, **Synchronizing attack QTE** means the game is waiting for the two copies to agree on that player's result. A short pause is expected. Repeated presses on the other computer can interrupt the test. These changes still need a live fight to verify timing. Use the same updated ZIP on both PCs and keep the test in private profiles.
+P1 chooses the action and target. Let the two games confirm the selection before pressing again. Only the player assigned to the attacking hero should press the timed buttons. On supported attacks, **Synchronizing attack QTE** means the game is waiting for the two copies to agree on that player's result. A short pause is expected. Repeated presses on the other computer can interrupt the test. Two games on one PC agreed on a guest-owned Perfect. A second physical PC and real controllers are still needed to verify timing. Use the same updated ZIP on both PCs and keep the test in private profiles.
 
 ## Singleplayer with a backup
 
@@ -48,6 +48,16 @@ P1 chooses the action and target. Let the two games confirm the selection before
 4. Quit normally and keep the launcher open until cleanup finishes. If the overlay was already mounted before launch, it stays mounted. Run `.\Overlay.ps1 Unmount` from that folder after the game closes.
 
 The command line is `.\NativeCoop.exe singleplayer "path\to\EXPEDITION_0.sav"` with an optional prepared `Play` folder as the last argument. To switch from a private campaign, exit the game first. Progress from the private run stays in its own folder. A fresh package needs the same Steam game and local co-op mod as the in-game menu.
+
+## Campaign without a system mount
+
+If your Steam installation already has the original co-op mod and no other files under `Sandfall\Content\Paks\~mods` except its optional rebind add-on, you can use **Campaign-NoMount.cmd**. It offers the same four choices as **Campaign.cmd**, including automatic guest downloads. Each PC can choose its own launcher. Use matching builds, sign in to Steam, finish updates, close the game and unmount any old overlay first.
+
+1. Extract the trusted package to a new local NTFS folder outside Steam and cloud storage. Allow about 1 GiB extra for the private runtime, plus room for campaign saves. Double-click **Campaign-NoMount.cmd** as a normal user. The launcher verifies the installed files and starts the game. No administrator approval is needed to attach or detach this private view.
+2. Follow the [host and guest steps](#host-owned-campaign) using this launcher. The command line is `NativeCoop.exe campaign-local join`, `campaign-local host [save path]` or `campaign-local solo`. The two launchers share the same private `Campaigns` history when run from the same package.
+3. Quit normally. Leave the launcher open until it reports **Detached private Content junction**. Never upload `LocalPlay` or `Campaigns`. Share only the original ZIP.
+
+The launcher copies runtime files into `LocalPlay` and links its Content folder to the installed assets for the session. **Do not edit or delete files under that link.** Changes there would affect Steam. The launcher writes saves into the private profile. It never needs to change the Steam installation view. If the launcher closes early, quit the game and run `.\Overlay.ps1 Unmount -LocalRuntime -View .\LocalPlay` from the package. The next private launch also recognizes its own leftover link. If the runtime changed after a Steam update, keep the old campaign folder, extract a fresh ZIP and use option **2** to select your previous private slot. Use the regular overlay if you have separate mod files or an incompatible layout.
 
 ## Host-owned campaign
 
@@ -59,7 +69,7 @@ This mode is experimental. Only play with someone you trust. Both PCs need [the 
 
 The launcher waits for the game to write its input settings in exactly one Steam profile in the new private folder. The profile must match the active Steam account when known and the selected save on the host. A missing, changed or ambiguous profile blocks sharing. If you switch accounts, close the game and relaunch **Campaign.cmd**. If **Continue** cannot identify a single campaign, choose **2** and select the intended slot explicitly.
 
-1. On both PCs double-click **Campaign.cmd**. Choose your role before the game starts so Steam can open a private profile. Approve the overlay prompt. If Steam displays launch arguments, check that `-UserDir` points to the new folder under `Campaigns` beside the launcher. Keep the launcher running.
+1. On each PC open **Campaign.cmd** or the [no-mount launcher](#campaign-without-a-system-mount). Choose your role before the game starts so Steam can open a private profile. The regular overlay asks for administrator approval. If Steam displays launch arguments, check that `-UserDir` points to the new folder under `Campaigns` beside the launcher. Keep the launcher running.
    - **Host, first session** — Choose **2** and select the active Steam account's main `EXPEDITION_N.sav` file. This creates a private copy of the selected slot and its `SavesContainer.sav` index. Start with a disposable checkpoint.
    - **Host, next session** — Choose **1** from the same launcher folder. This starts from the last confirmed host campaign's local progress. Choose **2** to import a different checkpoint.
    - **Guest** — Choose **3** every time. Each launch creates an empty guest folder. Leave the guest controllers disconnected until **Paste Invite** reserves the host slots.
@@ -67,11 +77,11 @@ The launcher waits for the game to write its input settings in exactly one Steam
 3. The guest selects **Join → Paste Invite**, connects the local controllers in order, confirms any LB prompts and selects **Connect**. A missing private profile confirmation blocks the connection. Close the game and check the Steam launch arguments before retrying.
 4. Both games confirm their private profiles and the same players during connection. The guest then downloads the host's current private checkpoint and its matching save index. Both games load automatically. Wait for **Live**. Neither player needs to pick a save in the game, press F8 or choose Continue. Other save files, backups, input settings and Steam profile files stay local. Both PCs need the updated campaign build.
 5. **F7** is available to the host only while both games are in synchronized exploration. It reloads the latest primary checkpoint on both PCs and discards unsaved progress. The bridge also watches the host's native load request for that primary slot. Ordinary autosaves and map travel do not trigger a transfer. Avoid switching slots, restoring backups or loading from the guest PC mid-session. To change campaigns, quit and start again.
-6. Quit normally on both PCs and allow the overlay to unmount. Leave the host's `Campaigns` folder intact. Each run has a separate directory under `Campaigns\host-…` or `Campaigns\join-…`. Only the host copy is used for continuation. Guest autosaves remain in the guest run directory and never go back to the host. Keep those local folders private.
+6. Quit normally on both PCs and wait for launcher cleanup. Leave the host's `Campaigns` folder intact. Each run has a separate directory under `Campaigns\host-…` or `Campaigns\join-…`. Only the host copy is used for continuation. Guest autosaves remain in the guest run directory and never go back to the host. Keep those local folders private.
 
 ### Campaign rooms for two to six PCs
 
-Use **Campaign.cmd** on every PC. Follow [step 1 above](#host-owned-campaign) to launch with private profiles. Every player needs the same room build, local game files and network access to the host. Use a disposable checkpoint. Two copies of the actual game have been tested on one machine. Larger rooms have been tested with simulated games only.
+Use either private campaign launcher on every PC. Follow [step 1 above](#host-owned-campaign) to launch with private profiles. Every player needs the same room build, local game files and network access to the host. Use a disposable checkpoint. Two copies of the actual game have been tested on one machine. Larger rooms have been tested with simulated games only.
 
 **Every admitted guest receives a copy of the selected host save and its matching index.** The index may include metadata about other slots. Share the invite privately and only with people you trust.
 
@@ -199,10 +209,10 @@ The remaining host and guest commands describe the **manual CLI** path. It has f
 
 ## Before you start
 
-- Both PCs need Windows 11 with [Bind Links](https://learn.microsoft.com/en-us/windows/win32/bindlink/bindlink-overview), Steam, matching copies of Expedition 33 and the [original co-op mod](https://www.nexusmods.com/clairobscurexpedition33/mods/318?tab=files). Match the optional rebind add-on too.
+- Both PCs need Windows 11, Steam, matching copies of Expedition 33 and the [original co-op mod](https://www.nexusmods.com/clairobscurexpedition33/mods/318?tab=files). Match the optional rebind add-on too.
 - Each player needs one controller, the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) and a private connection such as Tailscale. The driver project is retired. The ZIP does not install it.
 - Get the same prebuilt `NativeCoop-overlay-win-x64-*.zip` from a trusted source. **Small** needs the [.NET 10 Runtime for Windows x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). **Full** includes it. Both bundle [UE4SS](https://github.com/KintaroModding/ue4ss/releases/tag/v4.0.0) and its MIT license. Leave `ue.zip` zipped and skip `Setup.ps1`. GitHub's source ZIP lacks the compiled companion.
-- Close the game. Extract into a **new folder outside Steam** that only you can edit. Open the folder containing `NativeCoop.exe` and `Overlay.ps1`, then right-click and choose **Open in Terminal**. Use normal PowerShell. Windows asks for administrator approval when mounting and unmounting.
+- Close the game. Extract into a **new folder outside Steam** that only you can edit. Open the folder containing `NativeCoop.exe` and `Overlay.ps1`, then right-click and choose **Open in Terminal**. Use normal PowerShell. The regular overlay uses Windows [Bind Links](https://learn.microsoft.com/en-us/windows/win32/bindlink/bindlink-overview) and asks for administrator approval when mounting and unmounting. The [no-mount campaign](#campaign-without-a-system-mount) skips these steps.
 - In Steam, use **Manage → Browse local files**. Copy the path containing `Expedition33_Steam.exe` and use it for `$Game` below. You can keep your existing loader. If the co-op mod is separate, append `-ModSource 'D:\Games\CoopFiles'` to your Prepare line, using the folder where you extracted the mod.
 
 ## Host a game

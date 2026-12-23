@@ -7,11 +7,13 @@ param(
     [string]$ModSource,
     [string]$UserDir,
     [string]$LoaderZip,
+    [switch]$LocalRuntime,
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 can bind script parameters before PSScriptRoot is
 # available when the executable is invoked with -File by the launcher.
+if (!$View -and $LocalRuntime) { $View = Join-Path $PSScriptRoot 'LocalPlay' }
 if (!$View) { $View = Join-Path $PSScriptRoot 'Play' }
 if (!$LoaderZip) { $LoaderZip = Join-Path $PSScriptRoot 'ue.zip' }
 if ($CheckOnly -and $Action -notin 'Mount','Unmount') { throw '-CheckOnly applies to Mount and Unmount.' }
@@ -44,6 +46,15 @@ function Get-ModFiles([string]$Folder) {
     }
 }
 
+if ($LocalRuntime) {
+    if ($CheckOnly -or $ModSource -or $UserDir -or $Action -eq 'Launch' -or ($Role -and $Role -ne 'join')) {
+        throw 'Use the local runtime only with the private campaign launcher.'
+    }
+    if ($Action -ne 'Prepare') {
+        & "$PSScriptRoot\LocalRuntime.ps1" -Action $Action -View $View
+        return
+    }
+}
 if ($Action -eq 'Prepare') {
     if (!$Role) { throw 'Prepare requires -Role host or join.' }
     if (!$Game) {
@@ -69,6 +80,10 @@ if ($Action -eq 'Prepare') {
     if ((Test-Path -LiteralPath $View) -or $View.StartsWith("$Game\",[StringComparison]::OrdinalIgnoreCase) -or
         $View -match '[\[\]"]|[. ](\\|$)' -or $View.Substring(2).Contains(':')) {
         throw 'Choose a new -View outside the Steam game folder. For an existing view use Mount.'
+    }
+    if ($LocalRuntime) {
+        & "$PSScriptRoot\LocalRuntime.ps1" -Action Prepare -Game $Game -View $View -LoaderZip $LoaderZip
+        return
     }
     if (!$ModSource) { $ModSource = "$Game\$paks\~mods" }
     if (!(Test-Path -LiteralPath $ModSource -PathType Container)) {

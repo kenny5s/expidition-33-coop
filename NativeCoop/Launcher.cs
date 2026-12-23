@@ -6,7 +6,7 @@ namespace NativeCoop;
 
 internal static class Launcher
 {
-    internal static ProcessStartInfo OverlayCommand(string action, string view, string? userDir = null)
+    internal static ProcessStartInfo OverlayCommand(string action, string view, string? userDir = null, bool localRuntime = false)
     {
         var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         var script = Path.Combine(AppContext.BaseDirectory, "Overlay.ps1");
@@ -21,6 +21,7 @@ internal static class Launcher
         foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
                      "-File", script, action, "-View", view })
             start.ArgumentList.Add(arg);
+        if (localRuntime) start.ArgumentList.Add("-LocalRuntime");
         if (action == "Prepare")
         {
             // The static role is used only by the legacy command line.
@@ -36,9 +37,9 @@ internal static class Launcher
         return start;
     }
 
-    static async Task Overlay(string action, string view, string? userDir = null)
+    static async Task Overlay(string action, string view, string? userDir = null, bool localRuntime = false)
     {
-        using var process = Process.Start(OverlayCommand(action, view, userDir)) ?? throw new InvalidOperationException("Cannot start Overlay.ps1");
+        using var process = Process.Start(OverlayCommand(action, view, userDir, localRuntime)) ?? throw new InvalidOperationException("Cannot start Overlay.ps1");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
@@ -105,26 +106,81 @@ internal static class Launcher
         }
     }
 
-    public static async Task Run(string? path, CancellationToken ct, string? role = null, string? source = null,
-        NetworkSimulation? simulation = null)
+    internal static ProcessStartInfo RuntimeCommand(string view, string userDir)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The Steam launcher requires Windows.");
-        var view = Path.GetFullPath(path ?? Path.Combine(AppContext.BaseDirectory, "Play"));
-        using var instance = new Semaphore(1, 1, @"Local\NativeCoop-Launcher");
-        if (!instance.WaitOne(0)) throw new InvalidOperationException("A launcher is already open.");
+        string root = Path.GetDirectoryName(view)!;
+        var profile = new DirectoryInfo(userDir);
+        if (!Path.GetFileName(view).Equals("LocalPlay", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(profile.Parent?.FullName, Path.Combine(root, "Campaigns"), StringComparison.OrdinalIgnoreCase) ||
+            !(profile.Name.StartsWith("host-", StringComparison.Ordinal) || profile.Name.StartsWith("join-", StringComparison.Ordinal)) ||
+            !Guid.TryParseExact(profile.Name[5..], "N", out _))
+            throw new InvalidDataException("Expected a private campaign profile beside LocalPlay.");
+        CampaignFiles.Ordinary(Path.Combine(userDir, "Saved"));
+        var exe = CampaignFiles.Ordinary(Path.Combine(view, "Sandfall", "Binaries", "Win64", "SandFall-Win64-Shipping.exe"));
+        var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = profile.FullName };
+        // Unreal parses the switch itself. Quote just the value, as in the dual-game launch.
+        start.Arguments = $"-UserDir=\"{profile.FullName}\" -multiprocess";
+        start.Environment["SteamAppId"] = start.Environment["SteamGameId"] = "1903340";
+        return start;
+    }
+
+    static async Task<Process> OpenGame(string view, string? userDir, bool localRuntime, CancellationToken ct)
+    {
+        if (!localRuntime)
+        {
+            await Overlay("Launch", view, userDir);
+            return Process.GetProcessesByName("SandFall-Win64-Shipping").Single();
+        }
+        if (!Listed("steam")) throw new InvalidOperationException("Sign in to Steam first.");
+        if (Listed("SandFall-Win64-Shipping") || Listed("Expedition33_Steam") || userDir == null)
+            throw new InvalidOperationException("Close other games and use a private campaign profile.");
+        var start = RuntimeCommand(view, userDir);
+        CampaignFiles.Publish(userDir, "steam_appid.txt", "1903340"u8);
+        string state = Path.Combine(Path.GetDirectoryName(start.FileName)!, "ue4ss", "Mods", "NativeCoop", "state.txt");
+        var before = File.GetLastWriteTimeUtc(state);
+        ct.ThrowIfCancellationRequested();
+        var game = Process.Start(start) ?? throw new InvalidOperationException("Cannot start the private game.");
         try
         {
-            if (!Directory.Exists(view) && path == null) await Overlay("Prepare", view);
+            for (int i = 0; i < 180; i++)
+            {
+                await Task.Delay(500, ct);
+                if (game.HasExited) throw new InvalidOperationException("Private game closed before the bridge connected.");
+                if (File.GetLastWriteTimeUtc(state) <= before) continue;
+                if (!string.Equals(game.MainModule?.FileName, start.FileName, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Unexpected game process. Close the game.");
+                Console.WriteLine("Private bridge connected. Steam's installation view is unchanged.");
+                return game;
+            }
+            throw new TimeoutException("No private bridge after 90 seconds. Close the game and check the private UE4SS.log.");
+        }
+        catch { game.Dispose(); throw; }
+    }
+
+    public static async Task Run(string? path, CancellationToken ct, string? role = null, string? source = null,
+        NetworkSimulation? simulation = null, bool localRuntime = false)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The Steam launcher requires Windows.");
+        if (localRuntime && (path != null || role is not ("host" or "join" or "solo")))
+            throw new InvalidOperationException("The private runtime is for campaigns only.");
+        var view = Path.GetFullPath(path ?? Path.Combine(AppContext.BaseDirectory, localRuntime ? "LocalPlay" : "Play"));
+        using var instance = new Semaphore(1, 1, @"Local\NativeCoop-Launcher");
+        if (!instance.WaitOne(0)) throw new InvalidOperationException("A launcher is already open.");
+        bool cleanup = false;
+        try
+        {
+            if (!Directory.Exists(view) && path == null) await Overlay("Prepare", view, localRuntime: localRuntime);
+            if (localRuntime)
+            {
+                await Overlay("Mount", view, localRuntime: true);
+                cleanup = true;
+            }
             var marker = Path.Combine(view, "NativeCoop.view.json");
             if (!File.Exists(marker)) throw new InvalidDataException("Expected a private Play folder. See START-HERE.md.");
             using var info = JsonDocument.Parse(File.ReadAllText(marker));
             var root = info.RootElement;
-            var (bridge, build) = Bridge.FromGame(view, root.GetProperty("role").GetString() == "host");
+            var (bridge, build) = Bridge.FromGame(view, root.GetProperty("role").GetString() == "host", localRuntime);
             CheckScripts(bridge.Folder);
-            string steam = root.GetProperty("game").GetString()!;
-            var mounted = Path.Combine(steam, "Sandfall", "Binaries", "Win64", "ue4ss",
-                $"NativeCoop-{root.GetProperty("id").GetString()}.view");
-            bool existing = File.Exists(mounted);
             var mailbox = new MenuMailbox(bridge.Folder);
             bool solo = role == "singleplayer";
             if (solo)
@@ -147,66 +203,72 @@ internal static class Launcher
             if (campaign?.Backup is {} saved)
                 Console.WriteLine($"Verified mode-change backup in {saved}");
             if (campaign != null) build = CampaignGame.BuildId(build);
-            await Overlay("Mount", view);
+            if (!localRuntime)
+            {
+                string steam = root.GetProperty("game").GetString()!;
+                var mounted = Path.Combine(steam, "Sandfall", "Binaries", "Win64", "ue4ss",
+                    $"NativeCoop-{root.GetProperty("id").GetString()}.view");
+                bool existing = File.Exists(mounted);
+                await Overlay("Mount", view);
+                cleanup = !existing;
+            }
+            if (solo)
+            {
+                // No lobby, private -UserDir, remote inputs or checkpoint transfer.
+                Console.WriteLine("Singleplayer uses your normal Steam saves. Load the slot you backed up. Leave this window open.");
+                using var soloGame = await OpenGame(view, null, false, ct);
+                await soloGame.WaitForExitAsync(ct);
+                return;
+            }
+            if (campaign is {Solo:true})
+            {
+                Console.WriteLine("Playing a private campaign alone. Steam saves stay separate. Keep this window open.");
+                mailbox.PublishSolo(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                using var privateGame = await OpenGame(view, campaign.UserDir, localRuntime, ct);
+                long deadline=Environment.TickCount64+120000;
+                bool loaded=false;
+                while (!privateGame.HasExited && !loaded)
+                {
+                    if (Environment.TickCount64>=deadline)
+                        throw new TimeoutException("Private solo load unconfirmed. Close the game. Your previous campaign is still current.");
+                    await Task.Delay(100,ct);
+                    mailbox.PublishSolo(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    if (!campaign.Started && campaign.Isolated) campaign.Begin(1,null);
+                    if (campaign.Started) loaded=campaign.Loaded(1);
+                }
+                if (!loaded) throw new InvalidDataException("Game closed before confirming the private campaign.");
+                Console.WriteLine("Private campaign loaded. Choose campaign host or campaign solo to continue this run.");
+                await privateGame.WaitForExitAsync(ct);
+                return;
+            }
+            await using var lobby = new Lobby(new LobbyDevices(bridge), build, campaign, simulation);
+            mailbox.Publish(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), lobby);
+            using var game = await OpenGame(view, campaign?.UserDir, localRuntime, ct);
+            Console.WriteLine("Select Singleplayer or Multiplayer in the game. Leave this window open.");
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(75));
+            while (!game.HasExited && await timer.WaitForNextTickAsync(ct))
+            {
+                long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (mailbox.Read(now, lobby.Page) is string action) await lobby.Choose(action);
+                await lobby.Advance();
+                try { mailbox.Publish(now, lobby); }
+                catch (IOException) { /* Lua reader briefly has the file open. */ }
+            }
+        }
+        finally
+        {
             try
             {
-                if (solo)
-                {
-                    // No lobby, private -UserDir, remote inputs or checkpoint transfer.
-                    Console.WriteLine("Singleplayer uses your normal Steam saves. Load the slot you backed up. Leave this window open.");
-                    await Overlay("Launch", view);
-                    using var soloGame = Process.GetProcessesByName("SandFall-Win64-Shipping").Single();
-                    await soloGame.WaitForExitAsync(ct);
-                    return;
-                }
-                if (campaign is {Solo:true})
-                {
-                    Console.WriteLine("Playing a private campaign alone. Steam saves stay separate. Keep this window open.");
-                    mailbox.PublishSolo(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                    await Overlay("Launch",view,campaign.UserDir);
-                    using var privateGame=Process.GetProcessesByName("SandFall-Win64-Shipping").Single();
-                    long deadline=Environment.TickCount64+120000;
-                    bool loaded=false;
-                    while (!privateGame.HasExited && !loaded)
-                    {
-                        if (Environment.TickCount64>=deadline)
-                            throw new TimeoutException("Private solo load unconfirmed. Close the game. Your previous campaign is still current.");
-                        await Task.Delay(100,ct);
-                        mailbox.PublishSolo(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                        if (!campaign.Started && campaign.Isolated) campaign.Begin(1,null);
-                        if (campaign.Started) loaded=campaign.Loaded(1);
-                    }
-                    if (!loaded) throw new InvalidDataException("Game closed before confirming the private campaign.");
-                    Console.WriteLine("Private campaign loaded. Choose campaign host or campaign solo to continue this run.");
-                    await privateGame.WaitForExitAsync(ct);
-                    return;
-                }
-                await using var lobby = new Lobby(new LobbyDevices(bridge), build, campaign, simulation);
-                mailbox.Publish(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), lobby);
-                await Overlay("Launch", view, campaign?.UserDir);
-                using var game = Process.GetProcessesByName("SandFall-Win64-Shipping").Single();
-                Console.WriteLine("Select Singleplayer or Multiplayer in the game. Leave this window open.");
-                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(75));
-                while (!game.HasExited && await timer.WaitForNextTickAsync(ct))
-                {
-                    long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                    if (mailbox.Read(now, lobby.Page) is string action) await lobby.Choose(action);
-                    await lobby.Advance();
-                    try { mailbox.Publish(now, lobby); }
-                    catch (IOException) { /* Lua reader briefly has the file open. */ }
-                }
-            }
-            finally
-            {
-                if (!existing)
+                if (cleanup)
                 {
                     // Do not tear down a live game's view or a user's pre-existing mount.
                     if (await WaitForShutdown(Listed))
-                        await Overlay("Unmount", view);
+                        await Overlay("Unmount", view, localRuntime: localRuntime);
+                    else if (localRuntime) Console.WriteLine(@"After game exit run .\Overlay.ps1 Unmount -LocalRuntime -View .\LocalPlay");
                     else Console.WriteLine("Game or Steam launcher is still open. After exit run Overlay.ps1 Unmount for " + view);
                 }
             }
+            finally { instance.Release(); }
         }
-        finally { instance.Release(); }
     }
 }

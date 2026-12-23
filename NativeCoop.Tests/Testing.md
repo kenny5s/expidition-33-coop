@@ -73,6 +73,18 @@ For a live test, use two PCs on the same build and a disposable private campaign
 
 For the protocol-only check, run the Release test executable without arguments. [RoomTests](RoomTests.cs) connects two, three and six endpoints using pinned TLS over loopback. The host captures one synthetic slot and index per epoch. The last guest delays world confirmation. Every other link, including the early guests, must remain unready until that last confirmation arrives. Repeat on reload with new bytes. The checks also exercise guest decisions over separate TLS streams, duplicated receipts, stale roster revisions, controller loss and a counter that has to wait for all presentation tracks. This harness uses the room protocol discriminator and simulated game adapters. Do not use the result as evidence of six-player Unreal gameplay.
 
+## Test the campaign launcher without a mount
+
+Run [Test-Overlay.ps1](Test-Overlay.ps1) with the unpacked build output and a new scratch path. The Windows fixtures exercise an ordinary private directory junction and verify refusal of a foreign destination, changed runtime, retired library and wrong launcher. The global overlay checks use `-CheckOnly`.
+
+To test an actual package, close Expedition 33, unmount old views and sign in to Steam. Use a trusted build under `dist` with the [installed co-op files](../NativeCoop/START-HERE.md#campaign-without-a-system-mount). For example, from the repository root run
+
+```powershell
+.\NativeCoop.Tests\Test-LocalLauncher.ps1 -PackageZip .\dist\authority-25\NativeCoop-overlay-win-x64-full.zip
+```
+
+This opens an empty private guest without enrolling in a lobby. It checks the exact process path, isolated profile directory, launcher probe, game-created input settings and absence of an expedition checkpoint. It requests normal exit from only the private process and checks automatic detach. Keep the runtime copy and logs under `.local` private. Use the room test below for actual save transfer.
+
 ## Automated Windows test without a mount
 
 Use [Test-LocalInstall.ps1](Test-LocalInstall.ps1) in a normal PowerShell 7.4+ session with Steam signed in, the game closed, no active overlay, the original co-op mod already installed and the pinned loader ZIP at `.local\ue.zip`. Set `$game` to the registered Steam installation and `$prior` to an existing disposable host campaign under `Campaigns`. Use only the reviewed first-trial spawn described below.

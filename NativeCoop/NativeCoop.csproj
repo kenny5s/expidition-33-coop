@@ -11,6 +11,6 @@
     <Compile Include="../RemotePlay/Controllers.cs" Link="Controllers.cs" />
     <None Include="../RemotePlay/ViGEm-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../LICENSE" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Bridge/**/*;Campaign.cmd;Singleplayer.cmd;Setup.ps1;Overlay.ps1;BindAssets.ps1;START-HERE.md;README.md;HOST.md;JOIN.md;TRANSITIONS.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Bridge/**/*;Campaign.cmd;Campaign-NoMount.cmd;LocalRuntime.ps1;Singleplayer.cmd;Setup.ps1;Overlay.ps1;BindAssets.ps1;START-HERE.md;README.md;HOST.md;JOIN.md;TRANSITIONS.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
