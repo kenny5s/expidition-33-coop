@@ -149,7 +149,7 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
                             hit[1..] != "0" && (!Number(hit[1..], out int track) || track > 255))
                             throw new InvalidDataException("Bad attack QTE observation");
                     }
-                    else if (hit[0] is not ('p' or 'd' or 'h' or 'n') ||
+                    else if (hit[0] is not ('p' or 'd' or 'h' or 'n') && !(cue=='g' && hit[0]=='j' && f.Length==13) ||
                         !Number(hit[1..], out int n) || n > count || f[3][n - 1] != 'p' ||
                         singleHero != null && hit[1..] != singleHero)
                         throw new InvalidDataException("Bad defense observation");

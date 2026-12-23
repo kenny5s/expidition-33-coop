@@ -72,6 +72,9 @@ internal static class CombatChoice
             guest.Battle is not { Cue:'g', Opening.Phase:'a' } g ||
             !h.SameOpening(g) || !h.SameCue(g) || h.Seat>layout.Total ||
             h.Acquired!=h.Targets || h.Single!="-" && !h.Targets.Split(',').Contains(h.Single)) return false;
+        bool cruler=DefensePlayback.Cruler(host.Action);
+        if (cruler && (host.Action!.Effect!=2 || h.Reactions!=string.Join(',',h.Targets.Split(',').Select(i=>"j"+i))))
+            return false;
         var declared=h.Targets.Split(',');
         var history=h.Reactions.Split(',');
         if (declared.Length is <2 or >3 || history.Length%declared.Length!=0 ||
@@ -83,7 +86,7 @@ internal static class CombatChoice
         var prefix=$"jump.{host.MapKey}.{h.Encounter}.{host.Round}.{h.Opening.Start}.{g.Opening.Start}.{h.Seat}.{beat}.";
         if (!key.StartsWith(prefix,StringComparison.Ordinal)) return false;
         foreach (var batch in history.Chunk(declared.Length))
-            if (batch.Any(x=>x[0] is not ('h' or 'd' or 'p')) ||
+            if (batch.Any(x=>x[0] is not ('h' or 'd' or 'p') && !(cruler && x[0]=='j')) ||
                 !declared.All(idx=>batch.Count(o=>o[1..]==idx)==1)) return false;
         var results=history[^declared.Length..];
         if (results.Any(o=>o[0]=='p')) return false;
@@ -91,7 +94,7 @@ internal static class CombatChoice
         int prior=0;
         foreach (string actor in requested.Split('-'))
         {
-            if (!Index(actor,h.Life.Length,out int n) || n<=prior || !results.Contains("d"+actor)) return false;
+            if (!Index(actor,h.Life.Length,out int n) || n<=prior || !results.Contains((cruler ? "j" : "d")+actor)) return false;
             prior=n;
         }
         suffix=$"{h.Opening.Start}.{g.Opening.Start}.{beat}.{requested}";

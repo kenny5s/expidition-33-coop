@@ -156,7 +156,7 @@ if ($sessionLog -and $Action -ne 'Solo') {
     if ($FullCombo) { $extra+='--combo' }
     elseif ($Response -ne 'None') { $extra+='--'+$Response.ToLowerInvariant() }
     elseif ($Action -eq 'Defense') { $extra+='--defense' }
-    elseif ($Action -eq 'Cruler') { $extra+='--cruler' }
+    elseif ($Action -eq 'Cruler') { $extra+='--cruler-replay' }
     if (Test-Path -LiteralPath "$toolchain\lake.exe") {
         $oldPath=$env:PATH
         Push-Location -LiteralPath "$root\Formal"

@@ -117,10 +117,20 @@ local function defenseTrial(config,entry,battle,move)
                 local hero=f.actors[c.ids[tonumber(s)]].object
                 selected[hero:GetAddress()]=s
             end
-            log("jump input "..math.floor(ms).." "..c.targets)
-            for _,actor in ipairs(actors) do
-                actor:TryStartJump({})
-                assert(yes(actor.IsJumping),"local jump refused")
+            if owner then
+                log("jump input "..math.floor(ms).." "..c.targets)
+                for _,actor in ipairs(actors) do
+                    actor:TryStartJump({})
+                    assert(yes(actor.IsJumping),"local jump refused")
+                end
+            end
+        end
+        if jumpers and not owner and not pressed then
+            local ready=true
+            for _,hero in ipairs(jumpers) do ready=ready and yes(hero.IsJumping) end
+            if ready then
+                pressed=true
+                log("jump replay "..math.floor(ms).." "..c.targets)
             end
         end
         if jumpers and not asked then

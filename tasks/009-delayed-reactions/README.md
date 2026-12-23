@@ -20,6 +20,8 @@ Over `4694d94`, [RoomCounter](../../NativeCoop/RoomCounter.cs) tested a real TLS
 
 The general schedule is pollable output. [The Luster adapter](../004-defense-windows/README.md#assigned-native-reactions) now drives native parry and dodge actions on the observing game. At 40/80 ms simulated delay with ±15 ms jitter, the host reported the guest parry 477 ms after the guest. The guest reported the host dodge 449 ms after the host. These are intervals between logged reactions including the deliberate spectator wait and game polling. They do not measure network RTT. Both copies confirmed the following hit. These trials establish callback order. They do not measure perceived rhythm, sound or counter presentation.
 
+Two local games now reproduce Cruler’s group jump from one player input. With 40/80 ms delay and ±15 ms jitter, the observer reported all three contacts 854 ms after guest input resolved and 718 ms after host input resolved in the reverse run. These are intervals between bridge samples. Each game reported one jump sound, counter sound, window and counter release per hero. The [recording checker](../../Formal/CheckTransitions.lean) also compared the three native counter damage paths and shared critical rolls. The hooks see sound requests, not the end of audible playback. Presentation timing for other moves still requires native integration.
+
 Record beat timestamps, visible waits, audio and time to counter. Compare host viewing guest, guest viewing host and simulated guest-to-guest cases. Confirm that visual delay never delays a required gameplay effect.
 
 ## Relevant files

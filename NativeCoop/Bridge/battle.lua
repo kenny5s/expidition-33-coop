@@ -26,6 +26,7 @@ local function recordHit(run,context,simulated,counter,hit,dodge,parry)
     if not slot or truth(simulated:get()) or truth(counter:get()) then return end
     if #run.hits>=128 then run.invalid=true return end
     local kind=truth(parry:get()) and "p" or truth(dodge:get()) and "d" or truth(hit:get()) and "h" or "n"
+    if kind=="d" and run.jump and run.jump.cruler and run.jump.windows[slot] and run.jump.windows[slot].landed() then kind="j" end
     run.hits[#run.hits+1]=kind..slot
 end
 
@@ -142,6 +143,7 @@ local function releaseCue()
     -- Once a viewer accepted an order, losing the original camera before
     -- its native callback cannot count as a completed defense.
     if solo and solo.play and solo.play.grant then failed=true end
+    if group and group.jump and group.jump.grant and not group.jump.agreed then failed=true end
     if jump then jump.clear(group) end
     endReaction(true)
     resume(slow)
@@ -843,12 +845,19 @@ function Battle.controls(frame,settings,controller,tick,instance)
         local ok,waiting=pcall(function()
             jump=jump or require("jump")
             local world=frame.world
+            if reaction then
+                assert(reaction.run==g,"changed Party defense hold")
+                holdWorld(reaction,world)
+            end
             return jump.poll(g,frame,settings,tick,require("transitions"),
                 function() assert(g==group and not failed) guardContact(g,world) end,
-                function() endReaction(false) end,abort)
+                function() endReaction(false) end,abort,clockMs)
         end)
         if not ok then abort(waiting) return false end
-        if waiting then Battle.hint="Confirming Party jump counter" end
+        if waiting then
+            Battle.hint=g.jump and g.jump.cruler and not g.jump.agreed and
+                "Waiting for Party jump results" or "Confirming Party jump counter"
+        end
     end
 end
 

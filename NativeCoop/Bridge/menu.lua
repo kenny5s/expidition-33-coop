@@ -166,9 +166,17 @@ function Menu.read(folder)
                     end
                     if text:sub(1,1)=="B" then
                         local start,peer,target,seat,beat,code,tail=text:match(
-                            "^B([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([123])%.([123])%.([phda]) (W0%.0%.0 R.+)$")
+                            "^B([1-9]%d*)%.([1-9]%d*)%.([1-9][%d,]*)%.([123])%.([123])%.([phdaj]) (W0%.0%.0 R.+)$")
                         if not defense.campaign or not start or #start>10 or #peer>10 or
-                            tonumber(target)>32 or tonumber(seat)>defense.total then return nil end
+                            #target>8 or tonumber(seat)>defense.total then return nil end
+                        local ids={}
+                        for id in target:gmatch("%d+") do
+                            if id:sub(1,1)=="0" or tonumber(id)>32 or ids[id] then return nil end
+                            ids[id]=true
+                            ids[#ids+1]=id
+                        end
+                        if #ids>3 or target~=table.concat(ids,",") or (#ids==1 and code=="j") or
+                            (#ids>1 and (beat~="1" or code=="p" or code=="d")) then return nil end
                         defense.response={start=tonumber(start),peer=tonumber(peer),target=target,
                             seat=tonumber(seat),beat=tonumber(beat),code=code}
                         text=tail

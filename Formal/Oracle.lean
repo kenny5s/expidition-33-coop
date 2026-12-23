@@ -234,6 +234,21 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
         let pending := buffer hit hit.next (some hit) edge 0
         let play := (consume pending hit.next delta).1 && pulse delta (delta+elapsed)
         out.putStrLn s!"T {bit edge} {delta} {elapsed} {bit play}"
+  let contacts : List (String × List (Nat × Bool)) :=
+    [("j2,j3",[(2,true),(3,true)]),("j3,j2",[(3,true),(2,true)]),
+     ("j2,j2",[(2,true),(2,true)]),("d2,d3",[(2,false),(3,false)]),
+     ("j2,h3",[(2,true),(3,false)]),("j2",[(2,true)])]
+  for host in [true,false] do
+    for seat in [1,2] do
+      for opening in [true,false] do
+        for damage in [true,false] do
+          for here in [0,1,2] do
+            for peer in [1,2] do
+              for (codes,seen) in contacts do
+                let r : JumpWindow.Party.Replay :=
+                  ⟨host == (seat == 1),opening,damage,here < 2,peer == 2,false,[2,3],seen⟩
+                let ok := JumpWindow.Party.permitted r
+                out.putStrLn s!"JL {bit host} {seat} {bit opening} {bit damage} {here} {peer} {codes} {bit ok}"
   for tutorial in [true,false] do
     for enabled in [true,false] do
       for ally in [true,false] do

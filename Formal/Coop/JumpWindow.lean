@@ -171,5 +171,44 @@ theorem different_reports_blocked (r q : Report) (asked : List Nat) (hero : Nat)
 #guard !(covered ⟨[2,3],[(2,true),(2,true)],11,12,1,1⟩ [2])
 #guard !(covered ⟨[2,3],[(2,true),(3,false)],11,12,1,1⟩ [3])
 
+-- Cruler has one reviewed jump beat. Here true means a native jump
+-- window *and* DodgeSuccess, never DodgeSuccess alone. The adapter binds
+-- the enemy, load, opening, roster and damage prefix before replay.
+structure Replay where
+  assignedHere : Bool
+  sameOpening : Bool
+  sameDamage : Bool
+  beforeContact : Bool
+  peerAtContact : Bool
+  spent : Bool
+  heroes : List Nat
+  contacts : List (Nat × Bool)
+  deriving DecidableEq
+
+def permitted (s : Replay) : Bool :=
+  !s.assignedHere && s.sameOpening && s.sameDamage && s.beforeContact &&
+  s.peerAtContact && !s.spent && decide (2 ≤ s.heroes.length ∧
+    s.heroes.length ≤ 3 ∧ s.heroes.Nodup ∧ s.contacts = s.heroes.map (·,true))
+
+def replay (s : Replay) : Replay × List Nat :=
+  if permitted s then ({s with spent := true},s.heroes) else (s,[])
+
+theorem only_observer (s : Replay) (h : (replay s).2 ≠ []) :
+    s.assignedHere = false ∧ s.sameOpening = true ∧ s.sameDamage = true ∧
+    s.beforeContact = true ∧ s.peerAtContact = true ∧ s.spent = false ∧
+    s.heroes.Nodup ∧ s.contacts = s.heroes.map (·,true) ∧ (replay s).2 = s.heroes := by
+  by_cases gate : permitted s = true
+  · simp only [replay, if_pos gate]
+    simp [permitted] at gate
+    grind
+  · simp [replay, gate] at h
+
+theorem duplicate_silent (s : Replay) :
+    (replay (replay s).1).2 = [] := by
+  by_cases gate : permitted s = true
+  · simp [replay, gate]
+    simp [permitted]
+  · simp [replay, gate]
+
 end Party
 end Coop.JumpWindow

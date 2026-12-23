@@ -6,11 +6,15 @@ Make the assigned controller's local defense decisive for each supported enemy b
 
 ## Acceptance checks
 
-- [ ] Bind the attack, declared targets, beat, roster revision and required responders before opening input. Verify both host-owned and guest-owned roles.
-- [ ] Cover parry, dodge, jump, failed input and expiry. Deliver a valid success after the host's local window closes. Preserve that success and leave absent evidence pending.
-- [ ] On a multi-character jump, prevent a follow-up attack from shortening another player's window. Resolve Party once per beat and individual defense once per required role.
+- [x] Bind the attack, declared targets, beat, roster revision and required responders before opening input. Verify both host-owned and guest-owned roles.
+- [x] Cover parry, dodge, jump, failed input and expiry. Deliver a valid success after the host's local window closes. Preserve that success and leave absent evidence pending.
+- [x] On a multi-character jump, prevent a follow-up attack from shortening another player's window. Resolve Party once per beat and individual defense once per required role.
 
 ## Verification
+
+**Checked scope** — The Party controller alone defended Cruler's three-target jump with P2 assigned and then with P1 assigned. The automatic P1 run on turn 21 used a 3,169 ms input and a 3,174 ms replay on the guest’s local clock. In both directions the [Lean checker](../../Formal/CheckTransitions.lean) found three completed counter damage objects from distinct local sources against one opponent per game. It compared shared draws, critical thresholds, outcomes and callback phases. It did not compare final HP amounts. Each run began by downloading the two host files. The observer stayed silent when tested without an owner report.
+
+Luster and Cruler are the native examples. The separate-response test covers individual defense with simulated actors and real TLS connections, including a last-millisecond jump. Individual group jumps in the player launcher still mirror input. Mixed results on the reviewed Party move stop safely. These checks do not establish universal move coverage or physical input timing.
 
 [DefenseBeat](../../NativeCoop/DefenseBeat.cs) freezes the encounter, action, declared targets, affected roles, owners, beat and local timing before input. [RoomTests](../../NativeCoop.Tests/RoomTests.cs) repeats decisions over two, three and six local TLS peers. Party uses one winner per beat. A valid reply at 449 ms of a 200–450 ms window survives delivery after another controller has closed. Tests include parry, gradient, dodge, jump, an early failed press and explicit expiry. A pending second jump blocks the counter. Contradictory reports stop the room.
 
@@ -77,6 +81,14 @@ The [trace checker](../../Formal/CheckTransitions.lean) with `--approach` checke
 After routing Gault on build 23765773, both games chose attack two on turn 20 and Cruler's group jump on turn 23. The private test started jumps at 3,200 and 3,163 ms. Both games reported `d7,d5,d6` on effect two. Lean verified the shared prefix and matching group evades with `--evade`. The polling test did not see all three jump-counter windows together. It supplied jump input separately on both copies, so this trial does not demonstrate replay from a single controller.
 
 A further run on turn 21 used the native window callback to capture each counter request. With 40/80 ms simulated delays and 15 ms jitter, the two games started jumps at 3,206 and 3,187 ms. Each reported three successful jumps. Only P1 requested the counters. Both bridges verified the same beat and released each hero once. Lean checked the four transitions, three success sounds, three windows and three counter sounds and releases per game with `--cruler`. This run still supplied separate local jumps.
+
+### One input for the Cruler jump
+
+[DefensePlayback](../../NativeCoop/DefensePlayback.cs) accepts one full report in the agreed target order for the same opening and unchanged damage history. Each `j` requires both the native jump window and the successful contact. A normal dodge cannot substitute. The viewer waits at 3,000 ms of its own camera clock and starts the native jump at or after 3,160 ms, strictly before 3,400 ms. The owner waits for native results on the other game before requesting the counter. Expiration stops the attempt. The 1,500 ms watchdog is a failure bound.
+
+[JumpWindow.Party](../../Formal/Coop/JumpWindow.lean) proves observer-only grant, contact coverage in declared order and silence on duplicate consumption. The comparison with C# covers 576 report combinations. [JumpGroupTests](../../NativeCoop.Tests/JumpGroupTests.cs) tests reordered targets, a stale counter approval and receipt of the current counter in place of a coalesced acknowledgment.
+
+On Steam 23765773 with 40/80 ms and ±15 ms jitter, P2 alone jumped at 3,175 ms on turn 21. The host replayed at 3,166 ms on its delayed local clock. Both games recorded `j7,j5,j6` and released one native counter per hero. The Lean checker required a single owner input, a viewer replay, matching sounds, callback and release counts, four agreed transitions and both host save files. The automated test uses local engine calls and no physical pads.
 
 ## Relevant files
 

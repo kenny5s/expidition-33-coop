@@ -88,6 +88,22 @@ internal static class LeanDecisions
             }
             switch (p[0], p.Length)
             {
+                case ("JL", 9):
+                {
+                    State Frame(bool local)
+                    {
+                        string role=B(1)==local ? "H" : "G";
+                        string stamp=local ? "10.11" : B(3) ? "11.10" : "11.12";
+                        string damage=local || B(4) ? "" : "#000";
+                        string codes=local ? "-" : p[7];
+                        int effect=N(local ? 5 : 6);
+                        return State.Parse($"A@1 B 1 act:BP_EnemyBattle_Cruler_C.1:Seq.SEQ_Cruler_JumpAOE:{effect} " +
+                            $"!{role}:1:18:epp:aaa:000:2,3:2,3:2:-{damage}:g{p[2]}:{codes}:a{stamp} " +
+                            "BP_EnemyBattle_Cruler_C.1:1:0:0:0 Hero:1:0:0:0 Other:1:0:0:0");
+                    }
+                    Expect(DefensePlayback.Signal(Frame(true),Frame(false),PadLayout.Pair)?.Contains(".j ")==true,8);
+                    break;
+                }
                 case ("CR", 7):
                     var cruler=script.Globals.Get("rolls").Table.Get("cruler");
                     if (script.Call(cruler,B(1),B(2),B(3),(double)uint.Parse(p[4]),(double)uint.Parse(p[5])).Number!=N(6))
@@ -252,13 +268,13 @@ internal static class LeanDecisions
             counts.GetValueOrDefault("FR") != 192 || counts.GetValueOrDefault("QT") != 98 || counts.GetValueOrDefault("HI") != 360 ||
             counts.GetValueOrDefault("VA") != 96 || counts.GetValueOrDefault("VR") != 96 ||
             counts.GetValueOrDefault("J") != 360 || counts.GetValueOrDefault("QH") != 360 ||
-            counts.GetValueOrDefault("CR") != 128 || counts.GetValueOrDefault("UT") != 480 || counts.GetValueOrDefault("U") != 1200 || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
+            counts.GetValueOrDefault("JL") != 576 || counts.GetValueOrDefault("CR") != 128 || counts.GetValueOrDefault("UT") != 480 || counts.GetValueOrDefault("U") != 1200 || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
             counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("CA") != 254 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
             counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
             throw new InvalidDataException("Incomplete Lean decision set");
         Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["CA"]} profile checks, {counts["P"]} layouts, " +
-            $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["J"]} zone checks, {counts["QH"]} QTE histories, {counts["VA"]+counts["VR"]} victory checks, {counts["U"]} control grants, {counts["UT"]} timed turn grants, {counts["CR"]} Cruler moves, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
+            $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["J"]} zone checks, {counts["QH"]} QTE histories, {counts["VA"]+counts["VR"]} victory checks, {counts["U"]} control grants, {counts["UT"]} timed turn grants, {counts["CR"]} Cruler moves, {counts["JL"]} group jump grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
             $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes, {counts["W"]} windup pairs, {counts["H"]} damage pairs, {counts["G"]} shared rolls, " +
             $"{counts["FR"]} forced ranks, {counts["QT"]} timeline deadlines, {counts["HI"]} host impacts).");
     }

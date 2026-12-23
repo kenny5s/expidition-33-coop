@@ -239,14 +239,11 @@ private def history (observed : List (Nat × Bool)) : Option String :=
 #guard (history [(6,false),(1,true)]).isNone
 
 open Coop.Combat.Live in
-private def firstTurn (folder : System.FilePath) (hits : String) :
-    IO (List Contact × List String) := do
+private def auditHits (folder : System.FilePath) : IO (Audit × Links × List String) := do
   let files := (← folder.readDir).toList.filter fun f => f.fileName.endsWith ".e33trace"
   let [file] := files | throw (IO.userError "Expected exactly one private combat recording")
   let text := (← IO.FS.readFile file.path).replace "\r" ""
   let "E33TRACE 2 23765773" :: rows := text.splitOn "\n" | throw (IO.userError "Unexpected build")
-  -- These runs stop at turn two. Check the completed attack prefix
-  -- without claiming to have observed the rest of the battle.
   let mut audit : Audit := {}
   let mut links : Links := {}
   let mut events := []
@@ -258,6 +255,14 @@ private def firstTurn (folder : System.FilePath) (hits : String) :
     audit ← IO.ofExcept (observe audit r.toRow)
     if ["sequence.start","notify","sequence.effect","sequence.end","turn.manager"].contains r.tag then
       events := r.tag :: events
+  return (audit,links,events)
+
+open Coop.Combat.Live in
+private def firstTurn (folder : System.FilePath) (hits : String) :
+    IO (List Contact × List String) := do
+  -- These runs stop at turn two. Check the completed attack prefix
+  -- without claiming to have observed the rest of the battle.
+  let (audit,links,events) ← auditHits folder
   let contacts := links.contacts.toList
   let some code := history (contacts.map fun c => (c.reason,c.critical))
     | throw (IO.userError "Unexpected Follow Up critical path")
@@ -752,9 +757,24 @@ private def checkEvade (path : String) (keys rows : List String) : IO Unit := do
   unless h == g do throw (IO.userError "Different Cruler jump or targets")
   IO.println s!"Verified paired group evades on turn {h.1}. No counter inferred."
 
+-- The local trace object IDs can differ across games. Check the shape
+-- on each side and compare the shared draws, outcomes and effect paths.
+open Coop.Combat.Live in
+private def counterReceipts (folder : System.FilePath) (count : Nat) : IO (List Contact) := do
+  let (audit,links,_) ← auditHits folder
+  let hits := links.contacts.toList.filter (·.reason == 11)
+  let first :: _ := hits | throw (IO.userError "No completed counters")
+  let actors := hits.map Contact.source
+  unless audit.pending.isEmpty && links.pending.isEmpty && links.locked.isEmpty &&
+      hits.length == count && actors.eraseDups == actors && !actors.contains 0 &&
+      first.target > 0 && !actors.contains first.target && hits.all (·.target == first.target) do
+    throw (IO.userError "Expected a completed counter per attacker against one opponent")
+  return hits.map fun hit => { hit with source := 0, target := 0 }
+
 -- The Cruler driver uses the normal third-stage trial, native jump
--- inputs on both games and one manual counter request on the owner.
-private def checkCruler (path : String) (keys rows : List String) : IO Unit := do
+-- inputs on both games in the older recordings. New recordings must
+-- distinguish an assigned input from the spectator's observed replay.
+private def checkCruler (path : String) (keys rows : List String) (replay : Bool) : IO Unit := do
   let [arrive,trial,battle,jump] := keys | throw (IO.userError "Unexpected Cruler route")
   let ["jump",_,_,turn,_,_,seat,"1",targets] := jump.splitOn "." | throw (IO.userError "No first-beat jump")
   let heroes := targets.splitOn "-"
@@ -766,14 +786,16 @@ private def checkCruler (path : String) (keys rows : List String) : IO Unit := d
   for (who,role) in [("Host","host"),("Guest","join")] do
     let text ← IO.FS.readFile (base ++ "/" ++ role ++ "-mail/defense.txt")
     let parts := (text.replace "\r" "").splitOn "\n"
-    let [input] := parts.filter (·.startsWith "jump input ") | throw (IO.userError "Expected one jump input")
-    let ["jump","input",time,ids] := input.splitOn " " | throw (IO.userError "Malformed jump input")
+    let [input] := parts.filter (fun s => s.startsWith "jump input " || s.startsWith "jump replay ")
+      | throw (IO.userError "Expected exactly one jump observation")
+    let ["jump",source,time,ids] := input.splitOn " " | throw (IO.userError "Malformed jump input")
     unless ["success sound ","window ","counter sound ","released "].all
         (fun prefixText => onceEach parts prefixText heroes) do
       throw (IO.userError s!"Missing or repeated jump window, sound or native release on {who}")
     let owner := (who == "Host") == (seat == "1")
     let requests := parts.filter (·.startsWith "counter request ")
-    unless time.toNat?.any (fun n => 3160 ≤ n && n < 3400) &&
+    unless source == (if replay && !owner then "replay" else "input") &&
+        time.toNat?.any (fun n => 3160 ≤ n && n < 3400) &&
         (ids.splitOn ",").length == heroes.length && heroes.all (ids.splitOn ",").contains &&
         requests == (if owner then [s!"counter request {heroes.length}"] else []) &&
         !parts.any (·.startsWith "FAIL") do throw (IO.userError s!"Wrong Cruler input on {who}")
@@ -782,9 +804,14 @@ private def checkCruler (path : String) (keys rows : List String) : IO Unit := d
       let evades := results.splitOn ","
       return peer == who && n == turn && enemy.startsWith "BP_EnemyBattle_Cruler_C." &&
         seq == "Seq.SEQ_Cruler_JumpAOE" && control == "g" ++ seat &&
-        evades.length == heroes.length && heroes.all (fun i => evades.contains ("d" ++ i)) &&
+        evades.length == heroes.length && heroes.all (fun i => evades.contains ((if replay then "j" else "d") ++ i)) &&
         tail.dropWhile (· != "script") == ["script","4","p",jump]
     unless valid do throw (IO.userError s!"Missing live group contacts on {who}")
+  if replay then
+    let h ← counterReceipts (base ++ "/host-mail") heroes.length
+    let g ← counterReceipts (base ++ "/join-mail") heroes.length
+    unless h == g do throw (IO.userError "Different counter rolls, thresholds or effect paths")
+    IO.println s!"Verified {h.length} matching counter completions and rolls per game."
   IO.println "Both games confirmed Cruler's jump contacts and one verified Party counter decision."
 
 def main (args : List String) : IO Unit := do
@@ -792,7 +819,7 @@ def main (args : List String) : IO Unit := do
   let evade := flags == ["--evade"]
   let approach := flags == ["--approach"]
   let hexga := flags == ["--hexga"]
-  let cruler := flags == ["--cruler"]
+  let cruler := flags == ["--cruler"] || flags == ["--cruler-replay"]
   let roles := flags == ["--roles"] || flags == ["--roles-available"]
   let inventory := roles || flags == ["--inventory"]
   let effect := flags == ["--effect"]
@@ -872,7 +899,7 @@ def main (args : List String) : IO Unit := do
   else if hexga then
     checkHexga path keys.reverse rows
   else if cruler then
-    checkCruler path keys.reverse rows
+    checkCruler path keys.reverse rows (flags == ["--cruler-replay"])
   else if jump then
     checkJump path keys.reverse rows (flags == ["--jump-pair"])
   else if !flags.isEmpty then

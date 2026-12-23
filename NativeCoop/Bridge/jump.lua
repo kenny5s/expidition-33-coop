@@ -52,6 +52,7 @@ function Jump.bind(opening,hero,attacker,skill,current,identity)
         end
         confirmed=true
     end
+    function window.landed() return confirmed end
     function window.accept(ticket)
         assert(ticket==opening and confirmed and live() and blocked(hero.CanDoJumpCounterAttack))
         requested=true
@@ -147,6 +148,8 @@ local function start(group,frame,settings,abort)
     local attacker=c.source.object
     local w=group.windup
     local people={}
+    j.people=people
+    j.cruler=frame.action:match("^act:BP_EnemyBattle_Cruler_C%.[%w_.]+:Seq%.SEQ_Cruler_JumpAOE:0$")~=nil
     j.hits=group.hits
     j.h,j.g=w.start,w.peer
     if not settings.host then j.h,j.g=j.g,j.h end
@@ -192,7 +195,7 @@ local function allContacts(j,hits)
         results={}
         for row=1,width do
             local token=hits[(turn-1)*width+row]
-            local code,n=token:match("^([dhp])(%d+)$")
+            local code,n=token:match("^([dhpj])(%d+)$")
             local i=tonumber(n)
             if not i or results[i] or not j.windows[i] or turn==j.beat and code=="p" then return end
             results[i]=code
@@ -201,13 +204,65 @@ local function allContacts(j,hits)
     return results
 end
 
-function Jump.poll(group,frame,settings,tick,tx,hold,release,abort)
+-- The assigned game judges the jump normally. The observer holds just
+-- before the tested jump time. One complete native report permits one
+-- local attempt per actor. Never replay a dodge as a jump or set HP.
+local function playback(j,w,frame,settings,hold,release,clockMs,order)
+    if not j.cruler or j.agreed then return end
+    local effect=tonumber(frame.action:match("^act:BP_EnemyBattle_Cruler_C%.[%w_.]+:Seq%.SEQ_Cruler_JumpAOE:(%d+)$"))
+    assert(effect and effect<=2,"changed Cruler action")
+    local o=settings.response
+    local code
+    if o and o.start==w.start and o.peer==w.peer and o.target==j.targets and
+        o.seat==j.seat and o.beat==1 then code=o.code end
+    if #j.hits>0 then
+        local results=allContacts(j,j.hits)
+        if not results then hold() return true end
+        local result=results[j.slots[1]]
+        assert(result=="j" or result=="h","unrecognized Cruler contact")
+        for _,i in ipairs(j.slots) do
+            assert(results[i]==result and (result~="j" or j.windows[i].landed()),"mixed Cruler contacts")
+        end
+        assert(j.owner or j.grant==result,"unapproved Cruler defense")
+        -- A fresh, matching counter preparation proves that the owner
+        -- saw our reply, even if the intermediate ack coalesced.
+        if code~="a" and not (result=="j" and order) then hold() return true end
+        j.agreed=true
+        release()
+        return
+    end
+    if j.owner or j.pressed or j.grant=="h" then return end
+    local ms=clockMs(w.ticket.player)
+    if ms<3000 then return end
+    assert(ms<3400 and effect<2,"missed Cruler replay gate")
+    if not j.grant then
+        if code~="j" and code~="h" then hold() return true end
+        j.grant=code
+        release()
+    end
+    if j.grant=="h" or ms<3160 then return end
+    j.pressed=true
+    for n in j.targets:gmatch("%d+") do
+        local hero=j.people[tonumber(n)]
+        assert(valid(hero) and not enabled(hero.IsJumping),"unexpected local jump")
+        hero:TryStartJump({})
+        assert(enabled(hero.IsJumping),"Cruler replay refused")
+    end
+end
+
+function Jump.poll(group,frame,settings,tick,tx,hold,release,abort,clockMs)
     if not settings.campaign or not group.windup or group.windup.phase~="a" then return end
     local j=group.jump or start(group,frame,settings,abort)
-    if not j or j.closed or not j.captured then return end
+    if not j or j.closed or not (j.cruler or j.captured) then return end
     local c=frame.combat
     assert(j==active and j.targets==c.targets and j.targets==c.heroes and j.seat==settings.seat and
         j.encounter==c.encounter and j.round==frame.round,"changed jump group")
+    local order=not j.owner and settings.jump
+    if order and (not tx.accepts(order.serial) or not tx.current(order.tick,tick,order.tick) or
+        order.load~=tonumber(frame.map:match("@(%d+)$")) or order.h~=j.h or order.g~=j.g or
+        order.beat~=j.beat) then order=nil end
+    if playback(j,group.windup,frame,settings,hold,release,clockMs,order) then return true end
+    if not j.captured then return end
     local results=allContacts(j,group.hits)
     if j.pending then
         assert(results and j.action==frame.action,"lost jump confirmation")
@@ -224,15 +279,13 @@ function Jump.poll(group,frame,settings,tick,tx,hold,release,abort)
         end
         if #wanted==0 then return end
     else
-        local o=settings.jump
-        if not o or not tx.accepts(o.serial) or not tx.current(o.tick,tick,o.tick) or
-            o.load~=tonumber(frame.map:match("@(%d+)$")) or o.h~=j.h or o.g~=j.g or o.beat~=j.beat then return end
-        for n in o.heroes:gmatch("%d+") do table.insert(wanted,tonumber(n)) end
+        if not order then return end
+        for n in order.heroes:gmatch("%d+") do table.insert(wanted,tonumber(n)) end
         assert(#wanted>0 and #wanted<=#j.slots)
     end
     for _,i in ipairs(wanted) do
         local window=j.windows[i]
-        assert(window and results[i]=="d","no native jump response")
+        assert(window and results[i]==(j.cruler and "j" or "d"),"no native jump response")
         if not j.owner then window.accept(group.windup) end
         assert(window.ready(),"jump window expired")
     end

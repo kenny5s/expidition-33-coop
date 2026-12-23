@@ -5,10 +5,11 @@ using NativeCoop;
 // expose the guarded callbacks in the order checked by the native probe.
 internal static class JumpGroupTests
 {
-    static Script Game(bool host, int seat)
+    static Script Game(bool host, int seat,bool cruler)
     {
         var s=BattleTests.Named(host,false);
         s.Globals["party"]=seat;
+        s.Globals["cruler"]=cruler;
         s.DoString("""
             campaign.poll=function() end
             beforeLoad() afterLoad()
@@ -18,9 +19,20 @@ internal static class JumpGroupTests
                 lobby=lobby:gsub(" paired ",role=="host" and " campaignhost " or " campaignjoin ")
                 lobby=lobby:gsub(" R132"," S12345678 "..s.."R132")
             end
+            if cruler then
+                function boss:GetClass() return object(14,"BP_EnemyBattle_Cruler_C") end
+                clock=0 presses=0
+                function seq:GetCurrentTime()
+                    return {Time={FrameNumber={Value=clock},SubFrame=0},Rate={Numerator=1000,Denominator=1}}
+                end
+            end
             ticket("W0.0.0 ") tick() tick()
             if role=="join" then tick() tick() end
-            boss.CurrentBattleSkill=object(912,"JumpWave")
+            if cruler then
+                function boss.CurrentComboSequence.LevelSequenceActor:GetSequence()
+                    return object(500,"SEQ_Cruler_JumpAOE")
+                end
+            else boss.CurrentBattleSkill=object(912,"JumpWave") end
             bs.IsCurrentAttackJumpable=false
             groupAim()
             tick()
@@ -29,6 +41,7 @@ internal static class JumpGroupTests
             effects=0
             local function add(o)
                 o.SD_JumpSuccess=sound
+                function o:TryStartJump() presses=presses+1 self.IsJumping=true end
                 function o:TryTriggerJumpCounterAttack()
                     if self.CanDoJumpCounterAttack then
                         self.CanDoJumpCounterAttack=false
@@ -61,11 +74,11 @@ internal static class JumpGroupTests
         return BattleTests.Read(s);
     }
 
-    static (Script,Script) Pair(bool host)
+    static (Script,Script) Pair(bool host,bool cruler=false)
     {
         int seat=host ? 1 : 2;
-        var h=Game(true,seat);
-        var g=Game(false,seat);
+        var h=Game(true,seat,cruler);
+        var g=Game(false,seat,cruler);
         var a=BattleTests.Read(h);
         var b=BattleTests.Read(g);
         a=Poll(h,a.WindupSignal(b)!);
@@ -104,6 +117,70 @@ internal static class JumpGroupTests
 
     internal static void Run(Action<bool,string> check)
     {
+        foreach (bool host in new[]{true,false})
+        {
+            var (h,g)=Pair(host,true);
+            var (owner,viewer)=host ? (h,g) : (g,h);
+            viewer.DoString("clock=3050 boss.CurrentActionEffectNumber=1 tick()");
+            var waiting=Snapshot(viewer);
+            check(DefensePlayback.Eligible(waiting) && viewer.DoString("return paused and presses==0").Boolean,
+                "Cruler observer waits before the jump window");
+            owner.DoString("boss.CurrentActionEffectNumber=2 evade(hero,hs,true) evade(ally,as,true) tick()");
+            var landed=Snapshot(owner);
+            var order=DefensePlayback.Signal(waiting,landed,PadLayout.Pair);
+            check(order!=null && order.Contains(".j ") && landed.Script==null &&
+                owner.DoString("return paused and effects==0").Boolean,
+                "owner reports full native jumps before proposing a counter");
+            foreach (var variant in new[]{landed.Text.Replace("j2","d2"),landed.Text.Replace("j2","j3"),
+                landed.Text.Replace("j3","d3"),landed.Text.Replace("Cruler_JumpAOE","Another")})
+                check(DefensePlayback.Signal(waiting,State.Parse(variant),PadLayout.Pair)==null,
+                    "ordinary dodges, duplicate heroes and different skills never grant a jump");
+            Poll(viewer,order!.Replace(".2,3.",".3,2."));
+            check(viewer.DoString("return paused and presses==0").Boolean,"no replay from a reordered target list");
+            Poll(viewer,order);
+            viewer.DoString("clock=3200 tick() tick()");
+            check(viewer.DoString("return not paused and presses==2 and effects==0").Boolean,
+                "one native jump per hero on the spectator despite repeated orders");
+            viewer.DoString("boss.CurrentActionEffectNumber=2 evade(hero,hs,false) evade(ally,as,false) tick()");
+            var matched=Snapshot(viewer);
+            Poll(viewer,"Y1.3.1."+matched.Battle!.Opening!.Start+"."+landed.Battle!.Opening!.Start+".1.2-3 W0.0.0 ");
+            check(viewer.DoString("return paused and effects==0").Boolean,"stale counter cannot acknowledge replay");
+            if (!host) Poll(viewer,DefensePlayback.Signal(matched,landed,PadLayout.Pair)!);
+            Poll(owner,DefensePlayback.Signal(landed,matched,PadLayout.Pair)!);
+            if (host)
+            {
+                var current=Snapshot(viewer);
+                string coalesced=CombatChoice.Prepare(false,PadLayout.Pair,current,Snapshot(owner),Snapshot(owner).Script!)!;
+                Poll(viewer,coalesced+"W0.0.0 ");
+                check(Snapshot(viewer).Script?.Key==Snapshot(owner).Script?.Key,"a current counter carries a coalesced replay acknowledgment");
+            }
+            check(Snapshot(owner).Script is {} proposal && host==viewer.DoString("return paused").Boolean &&
+                CombatChoice.Agree(PadLayout.Pair,Snapshot(h),Snapshot(g),proposal.Key),
+                "both native contact sets allow the matching owner counter");
+        }
+        foreach (bool interrupt in new[]{false,true})
+        {
+            var (owner,viewer)=Pair(true,true);
+            viewer.DoString("clock=3100 boss.CurrentActionEffectNumber=1 tick()");
+            if (interrupt)
+            {
+                viewer.DoString("hitWatchdog() tick()");
+                check(BattleTests.Read(viewer).Conflict && viewer.DoString("return not paused and presses==0").Boolean,
+                    "an absent group defense times out without inferring a miss");
+                continue;
+            }
+            owner.DoString("boss.CurrentActionEffectNumber=2 receive(hs,true,false,false) receive(as,true,false,false) tick()");
+            var missed=Snapshot(owner);
+            check(DefensePlayback.Signal(Snapshot(viewer),missed,PadLayout.Pair)==null,
+                "group hit tags alone cannot release the observer");
+            var evidence=State.Parse(missed.Text.Replace(":-:g1:h2,h3",":-#010010:g1:h2,h3"));
+            string grant=DefensePlayback.Signal(Snapshot(viewer),evidence,PadLayout.Pair)!;
+            check(grant?.Contains(".h ")==true && missed.Script==null,"group damage history permits native contact");
+            Poll(viewer,grant!);
+            viewer.DoString("clock=3210 tick()");
+            check(viewer.DoString("return not paused and presses==0 and effects==0").Boolean,
+                "matching misses inject neither a jump nor a counter");
+        }
         foreach (var negative in new[]{"duplicate","timeout","lost","expired","reload"})
         {
             var (owner,viewer)=Pair(true);
