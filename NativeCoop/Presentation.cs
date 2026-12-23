@@ -6,7 +6,18 @@ internal enum Feedback { Dodge, Parry, Jump, Hit, Shield, Heal, Death, Revive }
 internal readonly record struct Reaction(int Serial,int Beat,ControlRole Hero,Feedback Kind,
     int Owner,int AtMs,int ArrivedMs);
 internal readonly record struct Playback(Reaction Event,int AtMs,bool Deferred);
-internal sealed record PlaybackPlan(int LeadMs,int RecoveryMs,int CounterMs,Playback[] Cues);
+internal sealed record PlaybackPlan(int LeadMs,int RecoveryMs,int CounterMs,Playback[] Cues)
+{
+    internal int RecoveryStart { get; init; }
+    internal int OriginalRecovery { get; init; }
+
+    // For a presentation-only clock. Never change the rate of combat,
+    // active prompts or the following action. Zero recovery needs no edit.
+    internal double RecoveryRate(int elapsed,bool inputOpen) =>
+        !inputOpen && elapsed>=RecoveryStart && elapsed-RecoveryStart<RecoveryMs &&
+        OriginalRecovery>0 && RecoveryMs>OriginalRecovery
+            ? Math.Max(0.5,(double)OriginalRecovery/RecoveryMs) : 1;
+}
 
 internal sealed class ReactionTrack
 {
@@ -21,13 +32,13 @@ internal sealed class ReactionTrack
     public int Jitter => samples.Count==0 ? 0 : P90-samples.Order().ElementAt((samples.Count-1)/2);
 }
 
-// The estimate is frozen before opening. Late arrivals only move the
-// unplayed suffix of the corresponding hero into the recovery phase.
+// Freeze the estimate before opening. A late remote report defers the
+// whole still-unplayed remote beat and its suffix. Local input stays live.
 internal sealed class Presentation
 {
-    readonly HashSet<ControlRole> deferred=[];
+    int? deferFrom;
     readonly Dictionary<int,Reaction> delivered=[];
-    readonly List<(Reaction Event,bool Deferred)> beats=[];
+    readonly List<Reaction> beats=[];
     readonly int viewer,forecast,lead;
     int lastReceipt;
     PlaybackPlan? plan;
@@ -51,14 +62,14 @@ internal sealed class Presentation
             cue.Owner is <0 or >5 || (cue.Owner==viewer && cue.ArrivedMs>cue.AtMs)) throw new InvalidDataException("Unknown or out-of-order reaction");
         if (beats.Count!=0)
         {
-            var previous=beats[^1].Event;
+            var previous=beats[^1];
             if (cue.Beat<previous.Beat || cue.AtMs<previous.AtMs ||
                 (cue.Beat==previous.Beat && cue.AtMs!=previous.AtMs))
                 throw new InvalidDataException("Different beat timing");
         }
-        if (cue.Owner!=viewer && (forecast>120 || cue.ArrivedMs>checked(cue.AtMs+lead))) deferred.Add(cue.Hero);
+        if (cue.Owner!=viewer && (forecast>120 || cue.ArrivedMs>checked(cue.AtMs+lead))) deferFrom??=cue.Beat;
         delivered.Add(cue.Serial,cue);
-        beats.Add((cue,deferred.Contains(cue.Hero)));
+        beats.Add(cue);
         lastReceipt=Math.Max(lastReceipt,cue.ArrivedMs);
         return true;
     }
@@ -67,21 +78,23 @@ internal sealed class Presentation
     {
         if (inputOpen || beats.Count!=expected) return null;
         if (plan!=null) return plan;
-        if (windowMs<=0 || recoveryMs<0 || fitMs<=0 || beats.Any(b=>b.Event.AtMs>windowMs))
+        if (windowMs<=0 || recoveryMs<0 || fitMs<=0 || beats.Any(b=>b.AtMs>windowMs))
             throw new ArgumentException("Invalid recovery timing");
         checked
         {
             int recovery=Math.Max(recoveryMs,Math.Min(2*recoveryMs,forecast));
             int start=Math.Max(windowMs+lead+recovery,lastReceipt);
-            int duration=beats.Any(b=>b.Deferred) ? Math.Min(windowMs,fitMs??windowMs) : 0;
-            Playback Map((Reaction Event,bool Deferred) b)
+            int duration=deferFrom!=null ? Math.Min(windowMs,fitMs??windowMs) : 0;
+            Playback Map(Reaction b)
             {
-                int offset=b.Event.AtMs;
-                int at=b.Deferred ? start+(int)((long)offset*duration/windowMs) : offset+lead;
-                return new Playback(b.Event,at,b.Deferred);
+                bool delayed=b.Owner!=viewer && b.Beat>=deferFrom;
+                int at=delayed ? start+(int)((long)b.AtMs*duration/windowMs) :
+                    b.Owner==viewer ? b.AtMs : b.AtMs+lead;
+                return new Playback(b,at,delayed);
             }
             return plan=new(lead,recovery,start+duration,beats.Select(Map)
-                .OrderBy(b=>b.AtMs).ThenBy(b=>b.Event.Serial).ToArray());
+                .OrderBy(b=>b.AtMs).ThenBy(b=>b.Event.Serial).ToArray())
+                {RecoveryStart=windowMs+lead,OriginalRecovery=recoveryMs};
         }
     }
 }

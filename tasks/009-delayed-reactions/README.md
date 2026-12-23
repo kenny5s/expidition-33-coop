@@ -7,10 +7,14 @@ Keep parry and dodge timing predictable for the responding player. Allow spectat
 ## Acceptance checks
 
 - [x] Measure recent latency and jitter before a sequence. Pick an on-time or delayed presentation for each remote track. Test a sudden spike after a prompt opens.
-- [ ] Replay late parries, dodges, jumps and impacts in beat order. Align reactions to the same hit across characters. Compare original speed with fitting to a configurable playback duration.
-- [ ] Test recovery slowdown only outside active input windows. Release a synchronized counter after outcomes settle and required presentation completes. Verify a death or revive appears once.
+- [x] Replay late parries, dodges, jumps and impacts in beat order. Align reactions to the same hit across characters. Compare original speed with fitting to a configurable playback duration.
+- [x] Test recovery slowdown only outside active input windows. Release a synchronized counter after outcomes settle and required presentation completes. Verify a death or revive appears once.
 
 ## Verification
+
+**Scope of the checks** — In the presentation simulator, the first late remote cue defers its entire remote beat and the following remote beats. An on-time teammate's hit and a late parry now stay together. A local jumper still acts at 100 ms. With the last receipt at 640 ms, remote cues appeared at 740 and 840 ms at original speed, or 690 and 740 ms when fitted to 200 ms. The recovery rate was 2/3 only from 400 through 474 ms and returned to full speed if input reopened. [Lean](../../Formal/Coop/Presentation.lean) checks local timing, shared remote offsets and the recovery interval. All 1,385 checks passed, including once-only death and revival, sound and picture completion and host-authorized counter release over TLS.
+
+The rate and fit settings are simulator parameters. Actual gameplay uses native timing for the reviewed Luster reactions and Cruler jump and does not expose a global playback-speed setting or guarantee every animation or sound has finished.
 
 Over `4694d94`, [RoomCounter](../../NativeCoop/RoomCounter.cs) tested a real TLS exchange between two, three and six endpoints on one PC. [RoomTests](../../NativeCoop.Tests/RoomTests.cs) used simulated game adapters. Two jump cues share one time on each screen. With 780 ms sampled RTT, a 500 ms window and 125 ms base recovery, the spectator plan waits 120 ms before playback and extends recovery to 250 ms. At normal speed both delayed jumps appear at 1,120 ms. With playback fitted to 250 ms they appear at 995 ms. On the defending computer both appear at 250 ms. The final simulated sound completed 100 ms beyond the scheduled counter time. Every peer waited. Only a host-earned counter released, exactly once.
 

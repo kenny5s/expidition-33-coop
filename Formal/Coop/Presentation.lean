@@ -117,6 +117,31 @@ uses short cues when high compression cannot fit a full animation. -/
 def scaled (normal : Nat) (speed : Speed) (atMs : Nat) : Nat :=
   atMs * duration normal speed / normal
 
+/-- Keep every remote reaction on an affected beat together, including
+those received before a late teammate. The cut is frozen before dispatch. -/
+def groupTime (firstLate : Option Nat) (localOwner : Bool)
+    (beat atMs lead start normal : Nat) (speed : Speed) :=
+  if localOwner then atMs
+  else if firstLate.any (· ≤ beat) then start + scaled normal speed atMs
+  else atMs + lead
+
+theorem local_time_unchanged (cut beat atMs lead start normal speed) :
+    groupTime cut true beat atMs lead start normal speed = atMs := by simp [groupTime]
+
+theorem remote_beat_together (cut beat atMs lead start normal speed) (late : cut ≤ beat) :
+    groupTime (some cut) false beat atMs lead start normal speed =
+      start + scaled normal speed atMs := by simp [groupTime,late]
+
+def stretch (inputOpen : Bool) (elapsed start base forecast : Nat) : Bool :=
+  !inputOpen && decide (start ≤ elapsed ∧ elapsed < start + recovery base forecast ∧
+    0 < base ∧ base < recovery base forecast)
+
+theorem only_in_recovery {inputOpen elapsed start base forecast}
+    (h : stretch inputOpen elapsed start base forecast = true) :
+    inputOpen = false ∧ start ≤ elapsed ∧ elapsed < start + recovery base forecast ∧
+    0 < base ∧ base < recovery base forecast := by
+  simpa [stretch] using h
+
 theorem recovery_bound (base forecast : Nat) :
     base ≤ recovery base forecast ∧ recovery base forecast ≤ 2*base := by
   unfold recovery

@@ -23,6 +23,27 @@ internal static class PresentationTests
             spike.Cues.Select(c=>c.AtMs).SequenceEqual([100,300,990,1090]) &&
             spike.Cues.Select(c=>c.Event.Serial).SequenceEqual([1,4,2,3]),"latency spike defers only the remote suffix, never an owner's rhythm");
         bad(()=>fast.Record(local with {Kind=Feedback.Hit}),"contradiction cannot replace a scheduled reaction");
+        var modest=new ReactionTrack();
+        modest.Observe(150);
+        foreach(int? cap in new int?[]{null,200})
+        {
+            var mixed=new Presentation(0,true,modest);
+            mixed.Record(new(1,1,ControlRole.Verso,Feedback.Parry,1,50,40));
+            mixed.Record(new(2,2,ControlRole.Verso,Feedback.Hit,1,100,95));
+            mixed.Record(new(3,2,ControlRole.Lune,Feedback.Parry,2,100,640));
+            mixed.Record(new(4,2,ControlRole.Sciel,Feedback.Jump,0,100,100));
+            mixed.Record(new(5,3,ControlRole.Verso,Feedback.Dodge,1,200,190));
+            var p=mixed.Finish(5,400,50,cap,false)!;
+            int step=cap.HasValue ? 50 : 100;
+            check(p.Cues.Select(c=>c.Event.Serial).SequenceEqual([1,4,2,3,5]) &&
+                p.Cues.Select(c=>c.AtMs).SequenceEqual([50,100,640+step,640+step,640+2*step]) &&
+                p.Cues.Skip(2).All(c=>c.Deferred) && p.CounterMs==640+4*step,
+                "a late parry keeps all remote heroes on the same beat without delaying the local jumper");
+            check(p.RecoveryRate(399,false)==1 && p.RecoveryRate(400,true)==1 &&
+                p.RecoveryRate(400,false)==2d/3 && p.RecoveryRate(474,false)==2d/3 &&
+                p.RecoveryRate(475,false)==1 && p.RecoveryRate(640,false)==1,
+                "stretch only the closed recovery interval, restoring full rate before playback");
+        }
         foreach(var (viewer,owner) in new[]{(0,1),(1,0),(2,1)})
         {
             var heroes=Enum.GetValues<ControlRole>().Skip(1).ToArray();
@@ -50,7 +71,9 @@ internal static class PresentationTests
                 !cursor.Finished(1400) && cursor.Confirm(1,PresentationPart.Sound,1440) && !cursor.Finished(1439) &&
                 cursor.Finished(1440) && !cursor.Confirm(1,PresentationPart.Sound,1441),
                 "a single late sound blocks the counter past the nominal deadline until actual completion");
-            check(compact.LeadMs==120 && compact.RecoveryMs==300 && compact.CounterMs==1320 &&
+            check(compact.RecoveryRate(719,false)==1 && compact.RecoveryRate(720,false)==0.5 &&
+                compact.RecoveryRate(721,true)==1 && compact.RecoveryRate(1020,false)==1 &&
+                compact.LeadMs==120 && compact.RecoveryMs==300 && compact.CounterMs==1320 &&
                 original.CounterMs==1620 && compact.Cues.All(c=>c.Deferred) &&
                 compact.Cues.Select(c=>c.AtMs).Distinct().SequenceEqual([1020,1095,1170,1245]) &&
                 original.Cues.Select(c=>c.AtMs).Distinct().SequenceEqual([1020,1170,1320,1470]) &&

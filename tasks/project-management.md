@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next offline** — [T009](009-delayed-reactions/README.md) checks delayed playback and recovery. [T012](012-multiple-clients/README.md) extends multi-peer agreements. **Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers.
+**Next offline** — [T012](012-multiple-clients/README.md) extends multi-peer agreements. **Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers.
 
 ## Design declarations
 
@@ -54,7 +54,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | [T006 · Bind remaining random choices to combat events](006-combat-randomness/README.md) | Done | R03 | I02, I03, I05 | [T003](003-host-combat-events/README.md) |
 | [T007 · Find and gate the next scripted transition](007-scripted-transitions/README.md) | Done | R02 | I02, I03, I07 | — |
 | [T008 · Synchronize shared menu selection and confirmation](008-shared-menus/README.md) | Done | R02 | I02, I03, I07 | — |
-| [T009 · Present late reactions without visible rollback](009-delayed-reactions/README.md) | Active | R05 | I04, I05, I06 | [T004](004-defense-windows/README.md), [T005](005-effect-order/README.md) |
+| [T009 · Present late reactions without visible rollback](009-delayed-reactions/README.md) | Done | R05 | I04, I05, I06 | [T004](004-defense-windows/README.md), [T005](005-effect-order/README.md) |
 | [T010 · Verify save isolation and mode changes](010-campaign-saves/README.md) | Done | R01 | I01, I07 | — |
 | [T011 · Assign named controllers to characters and Party](011-controller-grants/README.md) | Done | R06 | I02, I04, I07 | — |
 | [T012 · Extend the session to six connected PCs](012-multiple-clients/README.md) | Active | R07 | I01, I02, I03, I04, I07 | [T003](003-host-combat-events/README.md), [T011](011-controller-grants/README.md) |
