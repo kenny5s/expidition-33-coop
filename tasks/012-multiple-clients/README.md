@@ -12,7 +12,7 @@ Scale the host from one guest connection to multiple authenticated clients. The 
 
 ## Verification
 
-### Campaign room in the player launcher
+### Campaign room in the player launcher at `7b89975`
 
 [Host Room](../../NativeCoop/START-HERE.md#campaign-rooms-for-two-to-six-pcs) uses a separate v6 invitation. [RoomLobby](../../NativeCoop/RoomLobby.cs) enrolls every authenticated PC and confirms its private profile before the host captures anything. [RoomPlay](../../NativeCoop/RoomPlay.cs) shares one capture per load and one controller sample per poll. [RoomGate](../../NativeCoop/RoomGate.cs) checks each channel's latest decision before publishing a single host command. A missing reply holds the decision. A lost connection stops all links. Start a new room from the host campaign to recover.
 

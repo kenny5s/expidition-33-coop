@@ -2,6 +2,14 @@
 
 The host decides travel, encounters, shared menus and story progression. A guest owns assigned attack timing and defensive responses only while both games agree on the combat context. Position interpolation never authorizes an interaction. Both computers run their own game code. Use separate private saves and the same campaign build.
 
+## Campaign rooms
+
+[RoomLobby](RoomLobby.cs) admits the full roster before enabling a checkpoint. The host captures one private image. Each guest acknowledges installation and world entry on its own connection. The final completion header stays off every link until the slowest game confirms. A disconnect closes the room. Recreate it from the host checkpoint.
+
+[RoomPlay](RoomPlay.cs) evaluates one read-only [view](RoomView.cs) per guest against the same host sample. [RoomGate](RoomGate.cs) publishes at most one command per poll. A prepared response from an owner can reach observers before the commit. Committing, verifying and retiring a queue head require the corresponding receipt from every stream. The [room evidence checks](RoomEvidence.cs) account for the different positions of the two games during a menu or tower transition. On battle arrival the host waits for the same action and turn before comparing the roster and stats. Continuously advancing initiative is excluded.
+
+The [room plan](RoomPlan.cs) identifies a controller by PC and local port. On an observing guest, virtual P1 replays a remote owner's response. Windup and hit tickets retain each game's original local start. The guest pulse permits a turn, opening or late reaction release only after host agreement. Each game still needs its own matching local ticket. [The Lean checks](../Formal/Coop/RoomQueue.lean) assume correct capture, projection and authenticated channel identities. They do not certify Unreal's native callbacks.
+
 ## One ordered queue
 
 1. The [bridge](Bridge/transitions.lua) records a local event. A key includes the operation, origin map and load number, and local details. For example, a tower choice includes the encounter number, zero-based row and unlocked count. The serial increases throughout a campaign, including travel. Only local adapters can queue executable callbacks.

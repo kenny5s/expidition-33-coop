@@ -4,6 +4,8 @@
 
 Use the [private campaign guide](START-HERE.md#host-owned-campaign) with the same overlay ZIP on both PCs. Open **Campaign.cmd**, then choose **2** to import a slot or **1** to resume from this folder. Select **Multiplayer → Host**, choose your controllers and players, then **Open Lobby → Copy Invite**. Send it privately to a trusted guest. Connecting automatically shares your selected private checkpoint and matching index. The index can include metadata about other slots. Wait for **Live** before moving.
 
+For [two to six PCs](START-HERE.md#campaign-rooms-for-two-to-six-pcs), use **Multiplayer → Controllers and Rooms → Host Room** in a private campaign. Choose the exact PC count and layout. Assign roles by connection order, then select **Open Room → Copy Invite**. Everyone admitted receives the selected save and index. Wait for every guest to connect and complete the download.
+
 ## Manual installation with separate saves
 
 The remaining steps install the loader in Steam. For separate saves with the overlay ZIP, use the [in-game menu guide](START-HERE.md#in-game-menu).

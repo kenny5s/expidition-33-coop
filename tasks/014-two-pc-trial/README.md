@@ -12,6 +12,10 @@ Validate the current supported campaign on two physical PCs. Use the same build,
 
 ## Verification
 
+The [full trial check](../../NativeCoop/START-HERE.md#check-a-complete-two-pc-trial) compares the two private reports offline. [TrialCheck](../../NativeCoop/TrialCheck.cs) requires a single session and an uninterrupted sequence through the two world grants. [Test reports](../../NativeCoop.Tests/TrialReportTests.cs) cover a synthetic complete trial, mismatched fingerprints, reuse of a save in another session and missing phases. The comparison checks observable records only. Two physical machines, actual controller behavior, game file restoration and original saves still need independent confirmation.
+
+A second run with version 2 reports confirmed a single private download and five transitions. The reports had the same lobby tag and every detail line matched. The traces agreed on both damage notifications and the next turn's stats. Both processes closed normally and the local test detached the content junction. The partial run passed `check-loads` and failed `check-trial` as intended because victory, exploration and reload were missing.
+
 The [room path](../012-multiple-clients/README.md) also ran two real games on one PC with the private December checkpoint and a guest-owned Follow Up. The two reports confirmed the host download and five consecutive events. Both choices had equal stats and neither report listed a conflict or stall. Recent RTT p90 was 187 ms on the host and 188 ms on the guest. The run stopped at turn two. It used automated inputs and provides no evidence about two physical controllers or another computer.
 
 The private two-instance harness runs [Test-TrialReports.ps1](../../NativeCoop.Tests/Test-TrialReports.ps1) after closing both processes and detaching the temporary files. A successful local comparison cannot identify two physical PCs.

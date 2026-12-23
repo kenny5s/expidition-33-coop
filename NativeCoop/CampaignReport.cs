@@ -1,11 +1,16 @@
 using System.Text;
+using System.Security.Cryptography;
 
 namespace NativeCoop;
 
 // Bounded local evidence, collected inside Session's lock. No network IO,
 // raw game snapshots, file paths, player labels or invite data in the file.
-internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout)
+internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout,byte[] sessionPin)
 {
+    // Each lobby uses a fresh certificate. Record a separate comparison
+    // tag so two runs with the same save cannot be mistaken for one run.
+    readonly string session=Convert.ToHexString(SHA256.HashData((byte[])[.. "trial-v2"u8,..sessionPin]));
+    static string Fingerprint(string s) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(s)));
     readonly List<string> rows=[];
     readonly ReactionTrack timing=new();
     int loaded,verified,grants,matched,disagreements,stalls;
@@ -27,6 +32,7 @@ internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout)
         if (epoch==loaded+1 && digest.Length==64 && digest.All(char.IsAsciiHexDigitUpper))
         {
             loaded=epoch;
+            returnSeen=false;
             Note($"LOAD {epoch} {digest}");
         }
         else firstConflict??="load sequence";
@@ -55,7 +61,7 @@ internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout)
             if (kind=="grade" && fields.Length==9 && int.TryParse(fields[6],out int seat) &&
                 seat>=1 && seat<=layout.Total && fields[8].Length>0 && fields[8][0] is 'p' or 's' or 'f' or 'm')
                 kind+=$" {(seat<=layout.Host?"host":"guest")} {fields[8][0]}";
-            Note($"EVENT {serial} {kind}");
+            Note($"EVENT {serial} {kind} {Fingerprint(t.Key)}");
         }
         if (!synced) return;
         if (approved && a.Position!=null)
@@ -64,7 +70,7 @@ internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout)
             if (!returnSeen && a.Outcome is {Result:>0} o && b.Outcome==o)
             {
                 returnSeen=true;
-                Note($"RETURN {loaded} {o.Encounter} {o.LastTurn} {o.Result}");
+                Note($"RETURN {loaded} {o.Encounter} {o.LastTurn} {o.Result} {Fingerprint(o.Damage)}");
             }
         }
         if (a.Battle is not {} battle || b.Battle==null) return;
@@ -74,7 +80,8 @@ internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout)
             if (cue!=lastDefense)
             {
                 lastDefense=cue;
-                Note($"DEFENSE {loaded} {battle.Encounter} {a.Round} P{battle.Seat} {battle.Reactions[0]}");
+                string contact=string.Join('|',a.Action!.Owner,a.Action.Skill,battle.Targets,battle.Reactions);
+                Note($"DEFENSE {loaded} {battle.Encounter} {a.Round} P{battle.Seat} {battle.Reactions.Split(',')[^1][0]} {Fingerprint(contact)}");
             }
         }
         var turn=(loaded,battle.Encounter,a.Round);
@@ -85,7 +92,9 @@ internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout)
         bool exact=battle.Damage==b.Battle.Damage && battle.SameLife(b.Battle) &&
             Vitals(a).SequenceEqual(Vitals(b));
         if (exact) matched++; else disagreements++;
-        Note($"CHOICE {loaded} {battle.Encounter} {a.Round} {(exact?"equal":"different")}");
+        string stats=string.Join('|',a.Context,a.Action.Owner,battle.Damage,battle.Life,battle.Events,
+            string.Join(' ',Vitals(a).Select(v=>$"{v.Item1}:{v.Item2}:{v.Item3}")));
+        Note($"CHOICE {loaded} {battle.Encounter} {a.Round} {(exact?"equal":"different")} {Fingerprint(stats)}");
     }
 
     static IEnumerable<(string,string,string)> Vitals(State s)
@@ -98,45 +107,17 @@ internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout)
     }
 
     internal string Text() => string.Join('\n',new[]{
-        "NativeCoop trial 1",host ? "ROLE host" : "ROLE join",
+        "NativeCoop trial 2",host ? "ROLE host" : "ROLE join",
         "BUILD "+Convert.ToHexString(build),
         $"PADS {layout.Host} {layout.Guest} {(layout.Shared?"shared":"separate")}",
         $"RTT samples {samples} recent-p90-ms {timing.P90} peak-ms {peak} stalls {stalls}",
         $"OBSERVED loads {loaded} verified-through {verified} equal-choices {matched} differing-choices {disagreements}",
-        $"CONFLICT {firstConflict??"none observed"}",truncated ? "DETAILS truncated" : "DETAILS recorded"
+        $"CONFLICT {firstConflict??"none observed"}",truncated ? "DETAILS truncated" : "DETAILS recorded",
+        "SESSION "+session
     }.Concat(rows))+"\n";
 
-    // Offline comparison of player-supplied reports. It only covers the
-    // observed loads. It cannot establish authenticity or physical PCs.
-    internal static int CheckLoads(string hostFile,string guestFile)
-    {
-        static string[] Read(string path,string role)
-        {
-            using var file=File.OpenRead(CampaignFiles.Ordinary(path));
-            if (file.Length is <=0 or >65536) throw new InvalidDataException("Unexpected trial file size");
-            byte[] bytes=new byte[file.Length];
-            file.ReadExactly(bytes);
-            var lines=Encoding.ASCII.GetString(bytes).Replace("\r\n","\n").Split('\n');
-            if (lines.Length<10 || lines[0]!="NativeCoop trial 1" || lines[1]!="ROLE "+role ||
-                !lines[2].StartsWith("BUILD ") || lines[2].Length!=70 || !lines[2][6..].All(char.IsAsciiHexDigitUpper) ||
-                !lines[3].StartsWith("PADS ") || lines[7]!="DETAILS recorded")
-                throw new InvalidDataException($"Expected a complete {role} trial report");
-            var receipts=lines.Where(s=>s.StartsWith("LOAD ")).ToArray();
-            if (receipts.Length==0 || !lines[5].StartsWith($"OBSERVED loads {receipts.Length} "))
-                throw new InvalidDataException("Missing load confirmations");
-            for(int i=0;i<receipts.Length;i++)
-            {
-                var fields=receipts[i].Split(' ');
-                if (fields.Length!=3 || fields[1]!=(i+1).ToString() || fields[2].Length!=64 ||
-                    !fields[2].All(char.IsAsciiHexDigitUpper)) throw new InvalidDataException("Invalid load receipt");
-            }
-            return [lines[2],lines[3],..receipts];
-        }
-        var left=Read(hostFile,"host");
-        if (!left.SequenceEqual(Read(guestFile,"join")))
-            throw new InvalidDataException("Different builds, controller layouts or checkpoint receipts");
-        return left.Length-2;
-    }
+    internal static int CheckLoads(string hostFile,string guestFile) =>
+        TrialCheck.Compare(hostFile,guestFile,false);
 
     internal void Save(string userDir)
     {

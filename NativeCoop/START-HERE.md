@@ -97,6 +97,18 @@ The command compares the build, controller layout and ordered load checksums. It
 
 If **Check private profiles, players and campaign builds** appears, verify you extracted the same build and Steam is signed into the expected account on each PC. If you switched accounts, quit and start again. If the connection drops after loading, restart both launchers and use **1** on the host and **3** on the guest. If the game cannot confirm a load, the relay stays paused. A campaign load can take up to two minutes before the companion disconnects.
 
+### Check a complete two-PC trial
+
+For a private tower test, start a fresh two-PC campaign and wait for **Live** on both machines. Choose one trial on the host, make a normal attack choice, have the guest respond to a timed attack for their hero, and record a defense. Finish the fight with a victory. Return to exploration, wait for **Live**, then have the host press **F7** once. Wait for shared control again before quitting normally.
+
+Use the two reports saved by this build in the same folder as above. Run
+
+```powershell
+.\NativeCoop.exe check-trial .\host-trial.txt .\guest-trial.txt
+```
+
+The check compares lobby tags, controller layout, both transfers, ordered decisions, guest QTE and defense evidence, observed life history, damage, HP and AP at choices, victory, exit and fresh control. It prints both latency summaries. Missing observations leave the trial unconfirmed. Older reports still work with `check-loads`. Neither check authenticates the files, identifies physical PCs, compares the contents of loot, or verifies restoration of the normal installation. Confirm the physical controllers, normal saves and overlay cleanup on both machines separately.
+
 ### Who controls a private campaign
 
 **P1 on the host** leads exploration, opens the game menu, picks encounters and selects actions and targets for the party. Use a controller. Wait for **Live** or **Host navigating shared screen** before making the next selection. Avoid START handoffs, independent keyboard input and mouse clicks on the guest.

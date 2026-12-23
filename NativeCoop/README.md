@@ -6,6 +6,8 @@ To farm while recording battles on your usual Steam profile, use [Singleplayer.c
 
 **Experimental. Use disposable checkpoints.** Each PC runs its own copy of Expedition 33. Both games can autosave and their progress can diverge. In [host-owned campaign mode](START-HERE.md#host-owned-campaign), open **Campaign.cmd** on both PCs. The guest automatically receives one checkpoint and its save index in a fresh private profile after joining. Share invitations only with trusted guests. Manual setup and ordinary menu sessions still use independent saves.
 
+For a fixed roster of two to six PCs, use the [campaign room menu](START-HERE.md#campaign-rooms-for-two-to-six-pcs) on the same overlay build. The host shares the private checkpoint and index with every admitted guest. Larger sessions have been tested with simulated games. The default **Host** button still opens a two-PC lobby.
+
 | Your role | What you do | Manual installation |
 | --- | --- | --- |
 | Host | Choose the controller layout, start the server, send a private invitation and supply the reference game state. | [HOST.md](HOST.md) |

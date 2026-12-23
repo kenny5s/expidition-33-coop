@@ -4,6 +4,12 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
+if (args is ["--trial-check"])
+{
+    TrialReportTests.Run((ok,name)=>{ if (!ok) throw new Exception(name); Console.WriteLine("PASS "+name); });
+    return;
+}
+
 if (args is ["--room-lobby"])
 {
     await CampaignTests.RoomLobbies((ok,message)=>{
@@ -818,6 +824,7 @@ JumpGroupTests.Run(Check);
 Check(TraceTests.Capture().Contains("D.BP_LU_Feint"), "read-only combat trace, nested hits, late hooks and loss detection");
 await CampaignTests.Run(Check);
 await CampaignTests.RoomLobbies(Check);
+TrialReportTests.Run(Check);
 await NetworkSimulationTests.Run(Check, Bad);
 Console.WriteLine($"Passed {count} checks.");
 

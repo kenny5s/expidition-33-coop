@@ -4,6 +4,8 @@
 
 Use the [private campaign guide](START-HERE.md#host-owned-campaign) with the same overlay ZIP as your host. Unplug your controllers and open **Campaign.cmd → 3**. Choose **Multiplayer → Join → Paste Invite**. Connect your controllers when prompted, finish the player setup and choose **Connect**. Your game downloads the host’s checkpoint and index into a new private folder, then loads automatically. Wait for **Live**. Leave your normal Steam saves alone. You do not need F8.
 
+For a [campaign room](START-HERE.md#campaign-rooms-for-two-to-six-pcs), paste the `e33-v6` invite inside the game's Join menu. Connect when the host calls your PC number. Set local names, then copy the passphrase separately and choose **Passphrase** if the room is locked. Choose **Connect**. The automatic download starts once everyone has joined.
+
 ## Manual installation with separate saves
 
 The remaining steps install the loader in Steam. For separate saves with the overlay ZIP, use the [in-game menu guide](START-HERE.md#in-game-menu).

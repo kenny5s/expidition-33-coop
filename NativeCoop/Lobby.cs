@@ -472,13 +472,14 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             {
                 await enrolling;
                 enrolling=null;
+                var invitation=campaign!.Host ? server!.Invite : pendingInvite!;
                 server?.Dispose();
                 server=null;
                 message=null;
                 testing=0;
                 Defender=room!.Defender;
                 Page=campaign!.Page;
-                report=new(campaign.Host,RoomAdmission.Build(build),player!.Layout);
+                report=new(campaign.Host,RoomAdmission.Build(build),player!.Layout,invitation.Pin);
                 play=room.Start(campaign,player,s=>link=s,report,stop!.Token);
                 return;
             }
@@ -493,7 +494,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                     ? new CampaignRoom(campaign,roster!.Bind([],Defender)).Pair()
                     : new CampaignLink(campaign);
                 campaign?.Connected();
-                if (campaign!=null) report=new(campaign.Host,build,player!.Layout);
+                if (campaign!=null) report=new(campaign.Host,build,player!.Layout,
+                    campaign.Host ? server!.Invite.Pin : pendingInvite!.Pin);
                 play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink, Defender, roster!.Heroes,report).Run(peer, stop!.Token);
                 return;
             }
