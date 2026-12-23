@@ -107,6 +107,8 @@ Use the two reports saved by this build in the same folder as above. Run
 .\NativeCoop.exe check-trial .\host-trial.txt .\guest-trial.txt
 ```
 
+A **DEFENSE** line records a reaction both games saw, even during a pause for damage agreement. It does not by itself confirm the resulting HP. A reload can include **EVENT travel** from the previous world. Wait for **EVENT map** and **CONTROL 2** before quitting.
+
 The check compares lobby tags, controller layout, both transfers, ordered decisions, guest QTE and defense evidence, observed life history, damage, HP and AP at choices, victory, exit and fresh control. It prints both latency summaries. Missing observations leave the trial unconfirmed. Older reports still work with `check-loads`. Neither check authenticates the files, identifies physical PCs, compares the contents of loot, or verifies restoration of the normal installation. Confirm the physical controllers, normal saves and overlay cleanup on both machines separately.
 
 ### Who controls a private campaign

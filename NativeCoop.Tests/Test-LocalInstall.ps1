@@ -8,6 +8,7 @@ param(
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
     [switch]$RoomLobby,
+    [switch]$CompleteTrial,
     [switch]$FullCombo,
     [switch]$JumpProbe,
     [switch]$NestedJumpProbe,
@@ -18,6 +19,7 @@ param(
     [int]$Seed=33
 )
 $ErrorActionPreference='Stop'
+if ($CompleteTrial -and (!$RoomLobby -or $Press -ne 'p')) {throw 'CompleteTrial requires RoomLobby and Press p.'}
 if ($FullCombo -and $Action -ne 'Defense') {throw 'FullCombo requires Defense.'}
 if ($JumpProbe -and $Action -ne 'Trial') {throw 'Use JumpProbe only with Trial.'}
 if ($NestedJumpProbe -and !$JumpProbe) {throw 'NestedJumpProbe requires JumpProbe.'}
@@ -122,6 +124,7 @@ if ($PrivateCampaign) {
     $options.Press=$Press
     $options.GuestOwner=$GuestOwner
     $options.RoomLobby=$RoomLobby
+    if ($CompleteTrial) { $options.CompleteTrial=$true; $options.TimeoutSeconds=420 }
     $options.FollowUp=$FollowUp
     $options.StopAtChoice=$Action -eq 'Trial'
     $options.JumpProbe=$JumpProbe
@@ -149,11 +152,12 @@ try {
 # Run the trace checker after cleanup so a failed proof never leaves
 # either game or the private Content junction attached.
 if ($sessionLog -and $Action -ne 'Solo') {
-    & "$PSScriptRoot\Test-TrialReports.ps1" -SessionLog $sessionLog
+    & "$PSScriptRoot\Test-TrialReports.ps1" -SessionLog $sessionLog -Full:$CompleteTrial
     $pin=(Get-Content -Raw -LiteralPath "$root\Formal\lean-toolchain").Trim().Split(':')[-1].TrimStart('v')
     $toolchain="$root\.local\lean-toolchain\lean-$pin-windows\bin"
     $extra=@()
-    if ($Action -eq 'FollowUpSkill') { $extra+='--effect' }
+    if ($CompleteTrial) { $extra+='--tower-reload' }
+    elseif ($Action -eq 'FollowUpSkill') { $extra+='--effect' }
     if ($Action -eq 'Inventory') { $extra+='--roles-available' }
     if ($NestedJumpProbe) { $extra+='--jump-pair' }
     elseif ($JumpProbe) { $extra+='--jump' }

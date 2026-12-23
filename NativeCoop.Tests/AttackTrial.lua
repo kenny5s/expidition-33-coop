@@ -1,6 +1,6 @@
 -- Private test only. Simulate the same menu choice in both games. The
 -- host alone confirms. Guest approval and execution use the live bridge.
-local function attackTrial(config,entry,skillName,press,guestOwner,followUp)
+local function attackTrial(config,entry,skillName,press,guestOwner,followUp,skipProbe)
     local step=entry.step
     local since,selected,secondary,done
     local watch,pressed
@@ -155,7 +155,7 @@ local function attackTrial(config,entry,skillName,press,guestOwner,followUp)
         if tick-selected<15 or not yes(target["TargetingEnabled?"]) or yes(target.IsPretargeting) or #target.TargetedCharacters==0 then return end
         assert(m.SelectedAction==(skillName and 5 or 1) and
             m.SelectedSecondaryAction:ToString()==(skillName or "Attack"),"unexpected targeting skill")
-        if skillName and followUp=="none" then observeKeys(m.CurrentCharacter:GetAddress(),tx) end
+        if skillName and followUp=="none" and not skipProbe then observeKeys(m.CurrentCharacter:GetAddress(),tx) end
         if skillName and press and press~="m" and guest==guestOwner then
             local path="/Game/Gameplay/Battle/SkillCombos/BP_BattleSequenceTimeline.BP_BattleSequenceTimeline_C:OnSkillComboWindowPreReached"
             local a,b=RegisterHook(path,function(ctx)

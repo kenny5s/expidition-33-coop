@@ -125,7 +125,38 @@ internal static partial class CampaignTests
                 for(int j=0;j<15;j++) await Step();
                 check(menus.All(m=>!m.RoomReady) && all.All(i=>Player(i).Outputs==default),
                     "last loader holds every virtual pad neutral on load "+epoch);
-                engines[^1].Enter();
+                if (epoch==2)
+                {
+                    const string route="travel.Zone@1.Zone.Level.SpawnPoint.Generic.Dynamic";
+                    void Report(int pc,int id,int stamp,char phase,string label)
+                    {
+                        Player(pc).Scene=State.Parse($"Zone@2 W Hero 0 0 0 0 0 0 0 0 +{stamp}|{id}:{phase}:{stamp}:{label}");
+                    }
+                    foreach(int i in all) Report(i,2,19,'p',route);
+                    engines[^1].Enter();
+                    foreach(var (id,label,tick) in new[]{(2,route,19),(3,"map.Zone@2.arrive",23)})
+                    {
+                        await Wait("reload commit",()=>host.WindupSettings.StartsWith($"X{id}.{tick}.c "));
+                        Report(0,id,tick+1,'c',label);
+                        await Wait("reload apply",()=>guests.All(i=>menus[i].WindupSettings.StartsWith($"X{id}.{tick}.d ")));
+                        foreach(int i in guests) Report(i,id,tick+1,'d',label);
+                        await Wait("reload verify",()=>host.WindupSettings.StartsWith($"X{id}.{tick+1}.v "));
+                        Report(0,id,tick+2,'v',label);
+                        await Wait("reload guests",()=>guests.All(i=>menus[i].WindupSettings.StartsWith($"X{id}.{tick+1}.v ")));
+                        foreach(int i in guests) Report(i,id,tick+2,'v',label);
+                        await Wait("reload retire",()=>host.WindupSettings.StartsWith($"X{id}.{tick+2}.r "));
+                        check(all.All(i=>Player(i).Outputs==default),"reload proof keeps pads neutral at "+label);
+                        void Next(int i)
+                        {
+                            if (id==2) Report(i,3,23,'p',"map.Zone@2.arrive");
+                            else Player(i).Scene=State.Parse("Zone@2 W Hero 0 0 0 0 0 0 0 0 +27");
+                        }
+                        Next(0);
+                        await Wait("reload guest retire",()=>guests.All(i=>menus[i].WindupSettings.StartsWith($"X{id}.{tick+2}.r ")));
+                        foreach(int i in guests) Next(i);
+                    }
+                }
+                else engines[^1].Enter();
                 await Wait("controls",()=>menus.All(m=>m.RoomReady) && guests.All(i=>Player(i).Output==pad) &&
                     host.WindupSettings.StartsWith("L"+epoch+"."));
                 check(Player(0).Outputs==default && menus.All(m=>m.Note.Contains($"PC{count} ")) &&
@@ -194,24 +225,24 @@ internal static partial class CampaignTests
             string action=choosing ? $"1 choose:{role}:-:0" : "0 wait:-:-:0";
             string cue=choosing ? ":t1:-" : "";
             player(i).Scene=State.Parse($"Zone@2 B {action} !{(i==0?'H':'G')}:1:{stamp}:ep:aa:00:-:-:-:-{cue} Boss:40:2:0:{i} {role}:50:3:1:2"+
-                (phase==null ? "" : $"|2:{phase}:{stamp}:battle.Zone@2.1"));
+                (phase==null ? "" : $"|4:{phase}:{stamp}:battle.Zone@2.1"));
         }
         Arrive(0,true,29,'p');
         foreach(int i in guests) Arrive(i,i!=guests[^1],30,'p');
         await wait("arrival delay",()=>menus.All(m=>m.Status?.Phase=="script"));
         await Task.Delay(80);
-        check(!host.WindupSettings.StartsWith("X2.") && menus.All(m=>m.RoomReady),
+        check(!host.WindupSettings.StartsWith("X4.") && menus.All(m=>m.RoomReady),
             "initializing guest holds battle arrival without disconnecting");
         Arrive(guests[^1],true,31,'p');
-        await wait("battle c",()=>host.WindupSettings.StartsWith("X2.29.c "));
+        await wait("battle c",()=>host.WindupSettings.StartsWith("X4.29.c "));
         Arrive(0,true,32,'c');
         await wait("battle d",()=>guests.All(i=>menus[i].WindupSettings.Contains(".d ")));
         foreach(var i in guests) Arrive(i,true,33,'d');
-        await wait("battle v",()=>host.WindupSettings.StartsWith("X2.32.v "));
+        await wait("battle v",()=>host.WindupSettings.StartsWith("X4.32.v "));
         Arrive(0,true,34,'v');
         await wait("battle guest v",()=>guests.All(i=>menus[i].WindupSettings.Contains(".v ")));
         foreach(var i in guests) Arrive(i,true,35,'v');
-        await wait("battle r",()=>host.WindupSettings.StartsWith("X2.34.r "));
+        await wait("battle r",()=>host.WindupSettings.StartsWith("X4.34.r "));
         Arrive(0,true,36,null);
         await wait("battle guest r",()=>guests.All(i=>menus[i].WindupSettings.Contains(".r ")));
         foreach(var i in guests) Arrive(i,true,37,null);
@@ -231,7 +262,7 @@ internal static partial class CampaignTests
             bool graded=i==owner.Pc && phase!=null || phase=='v';
             string reaction=graded?"p0":"-";
             string raw=$"Zone@2 B 1 act:{role}:Follow:0 !{(i==0?'H':'G')}:1:{stamp}:ep:aa:00:1:-:1:-:q{plan.Seat(i,role)}:{reaction}:{stage}{Ticket(i)}.{(bound?Other(i):0)} Boss:40:2:0:1 {role}:50:3:1:2";
-            player(i).Scene=State.Parse(raw+(phase==null ? "" : $"|3:{phase}:{stamp}:{Key(i)}"));
+            player(i).Scene=State.Parse(raw+(phase==null ? "" : $"|5:{phase}:{stamp}:{Key(i)}"));
         }
         Cue(0,'w',false);
         foreach(var i in guests) Cue(i,'w',false);
@@ -271,7 +302,7 @@ internal static partial class CampaignTests
             check(!host.WindupSettings.StartsWith('X'),"guest grade is prepared on each observer before host commit");
             foreach(int i in observers) Cue(i,'a',phase:'p');
         }
-        bool Command(int i,char op)=>menus[i].WindupSettings.StartsWith($"X3.{Ticket(i)+ticks[i]}.{op} ");
+        bool Command(int i,char op)=>menus[i].WindupSettings.StartsWith($"X5.{Ticket(i)+ticks[i]}.{op} ");
         await wait("grade c",()=>Command(0,'c'));
         Cue(0,'a',phase:'c');
         await wait("grade d",()=>guests.All(i=>Command(i,'d')));

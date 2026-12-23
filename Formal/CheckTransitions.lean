@@ -109,7 +109,25 @@ private def returned (keys : List String) (host guest : List String) : Bool :=
       decisions (turn.toNat?.getD 0) ((keys.drop 3).take (keys.length-7))
   | _ => false
 
+private def nextTower := "Level_Side_CleasTower@2"
+private def reloadTravel := s!"travel.{tower}.Level_Side_CleasTower.Level.SpawnPoint.Generic.Dynamic"
+
+-- A new arrival needs both a completed first trial and two independent
+-- observations of the new exploration world after the command cleared.
+private def reloaded (keys h g h₂ g₂ : List String) : Bool :=
+  keys.getLast? == some s!"map.{nextTower}.arrive" && keys.dropLast.getLast? == some reloadTravel &&
+    returned keys.dropLast.dropLast h g &&
+    h₂.length == 3 && h₂ == g₂ && h₂.take 2 == [nextTower, "W"]
+
 private def exampleWorld := [tower,"W","Hero","last","turn","8","hits","14"]
+private def nextWorld := [nextTower,"W","Hero"]
+private def reloadRoute := victoryRoute "8" ++ [reloadTravel,s!"map.{nextTower}.arrive"]
+#guard reloaded reloadRoute exampleWorld exampleWorld nextWorld nextWorld
+#guard !reloaded reloadRoute exampleWorld exampleWorld nextWorld []
+#guard !reloaded reloadRoute exampleWorld exampleWorld exampleWorld exampleWorld
+#guard !reloaded (reloadRoute.drop 1) exampleWorld exampleWorld nextWorld nextWorld
+#guard !reloaded reloadRoute exampleWorld [] nextWorld nextWorld
+#guard !reloaded (victoryRoute "8") exampleWorld exampleWorld nextWorld nextWorld
 #guard returned (victoryRoute "8") exampleWorld exampleWorld
 #guard !returned ((victoryRoute "8").take 6) exampleWorld exampleWorld
 #guard !returned (victoryRoute "8") exampleWorld [tower,"M","conflict"]
@@ -826,11 +844,14 @@ def main (args : List String) : IO Unit := do
   let jump := flags == ["--jump"] || flags == ["--jump-pair"]
   let move := if flags == ["--parry"] then "p" else if flags == ["--dodge"] then "d" else ""
   let defense := flags == ["--defense"] || flags == ["--combo"] || !move.isEmpty
-  unless flags == [] || flags == ["--tower-victory"] || inventory || effect || defense || jump || cruler || hexga || approach || evade do throw (IO.userError "Unknown option")
+  let reload := flags == ["--tower-reload"]
+  unless flags == [] || reload || flags == ["--tower-victory"] || inventory || effect || defense || jump || cruler || hexga || approach || evade do throw (IO.userError "Unknown option")
   let mut head : Head := {}
   let mut keys := []
   let mut host := []
   let mut guest := []
+  let mut hostAfter := []
+  let mut guestAfter := []
   let mut observedHost := ""
   let mut observedGuest := ""
   let mut matched := false
@@ -858,7 +879,10 @@ def main (args : List String) : IO Unit := do
         throw (IO.userError "Early or mismatched Follow Up effect")
       if who == "Host" then observedHost := count else observedGuest := count
     let "script" :: rest := fields.dropWhile (· != "script") | do
-      if head.complete && (head.key == s!"towerexit.{tower}.1.0.25.1" ||
+      if reload && head.complete && head.key == s!"map.{nextTower}.arrive" then
+        if who == "Host" then hostAfter := fields else guestAfter := fields
+      else if head.complete && ((head.key == s!"towerexit.{tower}.1.0.25.1" &&
+          (!reload || fields.take 2 == [tower, "W"])) ||
           (inventory && head.key.startsWith (menuKey "back.row."))) then
         if who == "Host" then host := fields else guest := fields
       continue
@@ -902,6 +926,10 @@ def main (args : List String) : IO Unit := do
     checkCruler path keys.reverse rows (flags == ["--cruler-replay"])
   else if jump then
     checkJump path keys.reverse rows (flags == ["--jump-pair"])
+  else if reload then
+    unless reloaded keys.reverse host guest hostAfter guestAfter do
+      throw (IO.userError "Missing first trial victory, matching return or second exploration world")
+    IO.println "Both bridges confirmed victory, returned to exploration and entered the second world."
   else if !flags.isEmpty then
     unless returned keys.reverse host guest do
       throw (IO.userError "Missing first trial victory or matching return to exploration")

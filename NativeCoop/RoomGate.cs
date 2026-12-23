@@ -7,7 +7,8 @@ internal sealed class RoomGate(RoomPlan plan,RoomView[] views)
 {
     internal const byte Control=1, Open=2, Resume=4, Stop=8;
     int opening,beat;
-    string? map;
+    string? map,grantedWorld;
+    (int Serial,string Map,string Key)? crossing;
     int encounter;
     internal byte Flags { get; private set; }
     internal int Source { get; private set; }
@@ -34,6 +35,19 @@ internal sealed class RoomGate(RoomPlan plan,RoomView[] views)
             "stalled" or "waiting" or "controllers" or "verify" or "standby" or "peer"))
             return status;
 
+        // Travel is only a notification. Hold all controls until the next
+        // agreed head commits arrival, even if every game drops the queue.
+        if (crossing is {} prior)
+        {
+            if (local.Script is not {} current) return status with {Phase="script"};
+            if (local.MapKey!=prior.Map || !(current.Serial==prior.Serial && current.Key==prior.Key ||
+                current.Serial==prior.Serial+1 && current.Key==$"map.{prior.Map}.arrive"))
+            {
+                Failed=true;
+                Flags=Stop;
+                return new("conflict",null,FirstConflict:"Expected checkpoint map arrival");
+            }
+        }
         string? permit=chosen.Permission,signal=chosen.Windup;
         if (!string.IsNullOrEmpty(permit))
         {
@@ -51,14 +65,22 @@ internal sealed class RoomGate(RoomPlan plan,RoomView[] views)
                 // still constructing the battle. Keep its queue held.
                 if (t.Key.StartsWith("battle.",StringComparison.Ordinal) &&
                     guests.Any(g=>g?.Round!=local.Round || g.Action!=local.Action)) return status;
-                if (guests.Any(g=>g==null || !RoomEvidence.Prepared(local,g)))
+                bool reload=t.Key.StartsWith("travel.",StringComparison.Ordinal) &&
+                    !t.Key.StartsWith($"travel.{local.MapKey}.",StringComparison.Ordinal);
+                if (guests.Any(g=>g==null || !RoomEvidence.Prepared(local,g,grantedWorld)))
                 {
                     Failed=true;
                     Flags=Stop;
                     return new("conflict",null,FirstConflict:$"Room evidence differs at event {t.Serial}");
                 }
+                crossing=reload ? (t.Serial,local.MapKey,t.Key) : null;
+                if (!reload && t.Key.StartsWith("map.",StringComparison.Ordinal)) grantedWorld=null;
             }
-            if (permit[0] is 'L' or 'U') Flags|=Control;
+            if (permit[0] is 'L' or 'U')
+            {
+                Flags|=Control;
+                if (permit[0]=='L') grantedWorld=local.MapKey;
+            }
             return status with {Permission=permit};
         }
 

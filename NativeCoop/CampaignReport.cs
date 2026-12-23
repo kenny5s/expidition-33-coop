@@ -10,7 +10,7 @@ internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout,byt
     // Each lobby uses a fresh certificate. Record a separate comparison
     // tag so two runs with the same save cannot be mistaken for one run.
     readonly string session=Convert.ToHexString(SHA256.HashData((byte[])[.. "trial-v2"u8,..sessionPin]));
-    static string Fingerprint(string s) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(s)));
+    internal static string Fingerprint(string s) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(s)));
     readonly List<string> rows=[];
     readonly ReactionTrack timing=new();
     int loaded,verified,grants,matched,disagreements,stalls;
@@ -63,6 +63,21 @@ internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout,byt
                 kind+=$" {(seat<=layout.Host?"host":"guest")} {fields[8][0]}";
             Note($"EVENT {serial} {kind} {Fingerprint(t.Key)}");
         }
+        // Agreement on a reaction is observable during the hit barrier,
+        // before normal inputs resume. A fast camera can disappear on the
+        // host before the guest's release comes back over the network.
+        // Never treat this observation as a control grant or a settled HP.
+        if (a.Battle is {Cue:'s' or 'g',Reactions:not "-",Opening:not null} contact &&
+            a.LoadNumber==loaded && a.Round>0 && HitReceipt.SameContext(a,b))
+        {
+            string cue=$"{loaded} {contact.Encounter} {a.Round} {contact.Opening.Start} {contact.Seat} {contact.Reactions}";
+            if (cue!=lastDefense)
+            {
+                lastDefense=cue;
+                string detail=string.Join('|',a.Action!.Owner,a.Action.Skill,contact.Targets,contact.Reactions);
+                Note($"DEFENSE {loaded} {contact.Encounter} {a.Round} P{contact.Seat} {contact.Reactions.Split(',')[^1][0]} {Fingerprint(detail)}");
+            }
+        }
         if (!synced) return;
         if (approved && a.Position!=null)
         {
@@ -74,16 +89,6 @@ internal sealed class CampaignReport(bool host,byte[] build,PadLayout layout,byt
             }
         }
         if (a.Battle is not {} battle || b.Battle==null) return;
-        if (battle.Cue is 's' or 'g' && battle.Reactions!="-" && battle.SameCue(b.Battle))
-        {
-            string cue=$"{loaded} {battle.Encounter} {a.Round} {battle.Seat} {battle.Reactions}";
-            if (cue!=lastDefense)
-            {
-                lastDefense=cue;
-                string contact=string.Join('|',a.Action!.Owner,a.Action.Skill,battle.Targets,battle.Reactions);
-                Note($"DEFENSE {loaded} {battle.Encounter} {a.Round} P{battle.Seat} {battle.Reactions.Split(',')[^1][0]} {Fingerprint(contact)}");
-            }
-        }
         var turn=(loaded,battle.Encounter,a.Round);
         if (!approved || a.Action?.Phase!="choose" || turn==lastTurn) return;
         lastTurn=turn;

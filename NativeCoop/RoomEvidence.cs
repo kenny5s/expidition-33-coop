@@ -10,11 +10,23 @@ internal static class RoomEvidence
     // A guest can have the local continuation prepared while the host
     // has already entered the destination. Check each side at its actual
     // stage. Battle arrival is a separate unanimous event.
-    internal static bool Prepared(State host,State guest)
+    internal static bool Prepared(State host,State guest,string? priorWorld=null)
     {
         if (host.Script is not {Phase:'p'} h || guest.Script is not {Phase:'p'} g ||
             h.Serial!=g.Serial || h.Key!=g.Key || host.MapKey!=guest.MapKey ||
             host.LoadNumber==0 || guest.Paused || host.Paused) return false;
+        // ForceLoadLastSave dispatches ChangeMapByName from the departing
+        // world. Only the new, already loaded world can report that receipt.
+        // Bind it to the last granted world and the exact next destination.
+        if (h.Key.StartsWith("travel.",StringComparison.Ordinal) &&
+            !h.Key.StartsWith($"travel.{host.MapKey}.",StringComparison.Ordinal))
+        {
+            var destination=host.MapKey.Split('@')[0];
+            return host.LoadNumber>1 && priorWorld==$"{destination}@{host.LoadNumber-1}" &&
+                host.Position!=null && guest.Position!=null && host.Context==guest.Context &&
+                host.Outcome==null && guest.Outcome==null &&
+                h.Key==$"travel.{priorWorld}.{destination}.Level.SpawnPoint.Generic.Dynamic";
+        }
         if (h.Key.StartsWith("tower.") && guest.Position!=null)
             return Transitions.Proposed(host,'T') && TowerTrial.Follow(guest,host)!=null;
         if (h.Key.StartsWith("enemy.") && guest.Position!=null)

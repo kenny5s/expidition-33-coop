@@ -12,6 +12,8 @@ Start every private campaign with the host's current checkpoint. Disclose automa
 
 ## Verification
 
+A [complete automated private trial](../014-two-pc-trial/README.md#complete-automated-trial-on-one-pc) checked both the initial transfer and a different post-victory save. The host's normal reload handler ran after synchronized exploration. The guest read both newly installed files back from its private profile, and both reports agreed through the second control grant. The [room gate](../../NativeCoop/RoomGate.cs) recognizes the same-map reload notification from the last granted world only at the immediately following load. Each guest must agree on the original source, destination and spawn tag. The next scripted event must confirm the new map before controls can resume.
+
 [CampaignReport](../../NativeCoop/CampaignReport.cs) records the validated envelope digest only on a transition to joint readiness. The offline `check-loads` comparison verifies the build, controller layout and consecutive confirmed loads. Both real games reported the same transfer for a guest-owned Follow Up trial. The lobby regression verifies different digests for the first checkpoint and changed host reload, with agreement across PCs on both. The negative tests cover missing, duplicate, changed, wrong-role and truncated reports.
 
 In [RoomTests](../../NativeCoop.Tests/RoomTests.cs), the third TLS endpoint disconnected during transfer. Neither guest installed a partial checkpoint. Fresh enrollment installed both files for each guest from the same preserved host snapshot. One guest then reported a different critical result under the same victory key. No game was allowed to commit. A new enrollment downloaded both files again.

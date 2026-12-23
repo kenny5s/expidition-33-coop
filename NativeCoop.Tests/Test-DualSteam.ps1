@@ -23,6 +23,7 @@ param(
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
     [switch]$RoomLobby,
+    [switch]$CompleteTrial,
     [ValidateSet('None','Queue','Auto')][string]$FollowUp='None',
     [switch]$SoloLoad,
     [string]$PrivateCampaign,
@@ -31,7 +32,7 @@ param(
     [ValidateRange(0,2147483647)][int]$Seed=33,
     [ValidateSet('Host','Guest','Both')][string]$GamepadSide='Host',
     [ValidateRange(0,900)][int]$MenuTestSeconds=0,
-    [ValidateRange(30,180)][int]$TimeoutSeconds=90
+    [ValidateRange(30,600)][int]$TimeoutSeconds=90
 )
 $ErrorActionPreference='Stop'
 if ($Cruler -and (!$DefenseTest -or $FullCombo -or $Response -ne 'None')) {throw 'Use Cruler only on a separate defense trial.'}
@@ -105,6 +106,7 @@ $timedSkill=$RecoveryTest -or $FollowUpSkill
 if ($timedSkill -and (!$AttackTest -or ($RecoveryTest -and $FollowUpSkill))) {throw 'Select one skill in a private attack test.'}
 if (!$RecoveryTest -and $FollowUp -ne 'None') {throw 'Forced follow-up requires a private Recovery test.'}
 if ($DefenseTest -and (!$privateTree -or !$FirstTrial -or $AttackTest -or $StopAtChoice)) {throw 'Defense test requires a separate private first trial.'}
+if ($CompleteTrial -and (!$RoomLobby -or $Press -ne 'p' -or $FollowUp -ne 'None')) {throw 'Expected the private room Perfect fixture.'}
 if ($RoomLobby -and (!$FollowUpSkill -or !$GuestOwner)) {throw 'RoomLobby requires the guest Follow Up fixture.'}
 if (!$timedSkill -and ($Press -ne 'm' -or ($GuestOwner -and !$DefenseTest))) {throw 'Select a timed skill or a defense owner.'}
 if ($InventoryTest -and (!$privateTree -or !$PrivateCampaign -or $FirstTrial -or $SoloLoad -or $Action -ne 'Run')) {
@@ -177,7 +179,13 @@ if ($FirstTrial -or $InventoryTest) {
     if ($AttackTest) {
         $code=[IO.File]::ReadAllText("$PSScriptRoot\AttackTrial.lua")+"`n"+$code
         $skill=if ($FollowUpSkill) {'"FollowUp"'} elseif ($RecoveryTest) {'"PerfectRecovery"'} else {'nil'}
-        $attach+=' attackTrial(Config,Entry,'+$skill+',"'+$Press.ToLowerInvariant()+'",'+$GuestOwner.ToString().ToLowerInvariant()+',"'+$FollowUp.ToLowerInvariant()+'")'
+        $attach+=' attackTrial(Config,Entry,'+$skill+',"'+$Press.ToLowerInvariant()+'",'+$GuestOwner.ToString().ToLowerInvariant()+',"'+$FollowUp.ToLowerInvariant()+'",'+$CompleteTrial.ToString().ToLowerInvariant()+')'
+    }
+    if ($CompleteTrial) {
+        if (!$code.Contains('local function requestReload()')) { throw 'Review the host reload guard.' }
+        $code=[IO.File]::ReadAllText("$PSScriptRoot\CompleteTrial.lua")+"`n"+$code
+        $code=[IO.File]::ReadAllText("$PSScriptRoot\DefenseTrial.lua")+"`n"+$code
+        $attach+=' completeTrial(Config,Entry,requestReload,defenseTrial(Config,Entry,Battle,"p",true))'
     }
     if ($DefenseTest) {
         $code=[IO.File]::ReadAllText("$PSScriptRoot\DefenseTrial.lua")+"`n"+$code
@@ -248,7 +256,9 @@ foreach ($role in 'host','join') {
         $mail="$session\$role-mail"
         Assert-TestDirectory $dir
         Assert-TestDirectory $mail
-        [IO.File]::WriteAllText("$mail\combat-control.txt","$key auto passives`nstats.TryParryHitFromCharacter`ndamage.GetCriticalRollToBeat`ndamage.RollCriticalHit`n")
+        if (!$CompleteTrial) {
+            [IO.File]::WriteAllText("$mail\combat-control.txt","$key auto passives`nstats.TryParryHitFromCharacter`ndamage.GetCriticalRollToBeat`ndamage.RollCriticalHit`n")
+        }
     }
     $tag=if ($role -eq 'host') {'HOST'} else {'GUEST'}
     $wrapper=$wrapper.Replace($tag+'_ID',$key).Replace($tag+'_MAIL',$mail)
@@ -438,7 +448,7 @@ try {
         }
     }
     if ($driver) {
-        $play=if ($RoomLobby) {'room-guest'} elseif ($InventoryTest) {'inventory'} elseif ($Cruler) {if ($GuestOwner) {'cruler-guest'} else {'cruler'}} elseif ($DefenseTest) {if ($GuestOwner) {'defense-guest'} else {'defense-host'}} elseif ($GuestOwner) {'guest-owner'} else {'start'}
+        $play=if ($CompleteTrial) {'room-full'} elseif ($RoomLobby) {'room-guest'} elseif ($InventoryTest) {'inventory'} elseif ($Cruler) {if ($GuestOwner) {'cruler-guest'} else {'cruler'}} elseif ($DefenseTest) {if ($GuestOwner) {'defense-guest'} else {'defense-host'}} elseif ($GuestOwner) {'guest-owner'} else {'start'}
         [IO.File]::WriteAllText("$session\play",$play)
         $repairs=@(0,0)
         $choiceLimit=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
@@ -480,7 +490,27 @@ try {
                 }
                 if ([datetime]::UtcNow -gt $choiceLimit) {throw "Inventory test timed out. $reports"}
             }
-            if ($AttackTest) {
+            if ($CompleteTrial) {
+                $log=Get-Content -LiteralPath "$session.log" -Tail 400
+                if ($log -match '\b(conflict|scriptError)\b') {throw 'Full trial conflict. Check both bridge logs.'}
+                foreach ($p in $profiles) {
+                    foreach ($name in 'attack.txt','trial-drive.txt','defense.txt') {
+                        $path="$($p.Mail)\$name"
+                        if ((Test-Path -LiteralPath $path) -and (Get-Content -LiteralPath $path) -match '^(FAIL|probe error)') {
+                            throw "Trial stopped on $($p.Role). See $name."
+                        }
+                    }
+                }
+                $grant="$session\host-mail\trial-drive.txt"
+                if ((Test-Path -LiteralPath $grant) -and (Get-Content -LiteralPath $grant -Tail 1) -ceq 'PASS fresh exploration grant' -and
+                    ($log -match 'campaignhost \w+ / campaignjoin \w+' | Select-Object -Last 1) -match 'campaignhost live / campaignjoin live') {
+                    $matched=$true
+                    'Both games are live after a host reload. Checking the final reports after shutdown.'
+                    break
+                }
+                if ([datetime]::UtcNow -gt $choiceLimit) {throw 'Full trial deadline exceeded.'}
+            }
+            elseif ($AttackTest) {
                 $log=Get-Content -LiteralPath "$session.log" -Tail 400
                 if ($log -match '\b(conflict|scriptError)\b') {throw 'Private attack conflict.'}
                 foreach ($p in $profiles) {

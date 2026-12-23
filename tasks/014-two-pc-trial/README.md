@@ -12,6 +12,16 @@ Validate the current supported campaign on two physical PCs. Use the same build,
 
 ## Verification
 
+### Complete automated trial on one PC
+
+The [private fixture](../../NativeCoop.Tests/Testing.md#campaign-room) used two real games on loopback with 40 ms outbound, 80 ms return, ±15 ms jitter and seed 42 for the network simulator. The combat seed still came from the host. An empty guest received both private host files before the first grant. The host entered trial one. The guest earned Perfect on Verso's Follow Up. The driver then skipped matching player turns until an enemy attack and used ordinary attacks afterward. Both copies observed the parry, a lethal Smash, queued revival and return to life. The fight ended in victory on turn 23 with 18 damage notifications.
+
+Both reports recorded 20 matching choices, four matching defense entries, zero differing choices and zero recorded stalls. Recent RTT p90 measured 188 ms on the host and 172 ms on the guest. The host invoked the F7 handler in synchronized exploration. The new transfer fingerprint differed from startup. An independent readback at the second guest load matched the host slot and index. Both reports confirmed fresh control and passed `check-trial`. [Lean](../../Formal/CheckTransitions.lean) accepted 19 consecutive transitions including the outgoing travel notification and the new map arrival.
+
+The harness closed both games, verified restoration of the private bridge and detached the junction. One earlier attempt crashed in UE4SS during Luster's third camera. Its cause remains unknown. Another attempt stopped when the games chose different Ramasseur moves. The passing run used the shared first choice and native alternation. The simulation uses test pads and automatic menu inputs. It does not establish behavior on another computer, a real network or physical controllers.
+
+### Scope and earlier runs
+
 The [full trial check](../../NativeCoop/START-HERE.md#check-a-complete-two-pc-trial) compares the two private reports offline. [TrialCheck](../../NativeCoop/TrialCheck.cs) requires a single session and an uninterrupted sequence through the two world grants. [Test reports](../../NativeCoop.Tests/TrialReportTests.cs) cover a synthetic complete trial, mismatched fingerprints, reuse of a save in another session and missing phases. The comparison checks observable records only. Two physical machines, actual controller behavior, game file restoration and original saves still need independent confirmation.
 
 A second run with version 2 reports confirmed a single private download and five transitions. The reports had the same lobby tag and every detail line matched. The traces agreed on both damage notifications and the next turn's stats. Both processes closed normally and the local test detached the content junction. The partial run passed `check-loads` and failed `check-trial` as intended because victory, exploration and reload were missing.

@@ -6,6 +6,12 @@ Run `dotnet run --project NativeCoop.Tests -c Release -- --room-lobby` from the 
 
 For an automated two-instance check, add `-RoomLobby` to the [private game test](Test-LocalInstall.ps1) with `-Action FollowUpSkill -GuestOwner -Press p -Latency 40/80 -Jitter 15 -Seed 42`. Use the existing disposable private campaign fixture described below. This uses the room path with one guest. It checks the actual private download, tower, attack choice, QTE outcome and next turn. The test uses simulated input and cannot establish physical controller or two-machine behavior.
 
+Add `-CompleteTrial` to that command for a longer run. Use the private trial-one fixture only. The games automatically use the first painting, Verso's Follow Up and a guest Perfect attempt. Both games then skip matching turns with host approval until an enemy attacks. The local owner tries a native parry on the first recognized Luster camera. After that opening the driver selects ordinary attacks. No save, grade, damage, enemy move or victory is forced.
+
+Both private games dismiss their results after the result agreement. Only the host closes the painting and calls the F7 handler, after control returns in exploration. Watch for two confirmed transfers, the separate disk readback of the guest slot and index at the second load, agreement on both trial reports, and Lean's `--tower-reload` check of travel, arrival and the new world. The long test omits the extra tracing and timeline probes. Use the shorter tests for callback evidence.
+
+The launcher never requests an elevated mount. It uses the same private runtime and temporary Content junction as the shorter tests. It closes both games normally, verifies the restored bridge and detaches the private junction before the report and Lean checks. Both PCs in a real trial still need their own game, account and controller.
+
 ## Repeatable two-process test
 
 From the checkout root with the .NET 10 SDK, run
@@ -84,6 +90,7 @@ dotnet build NativeCoop.Tests -c Release
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Recovery -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Recovery -PrivateCampaign $prior -GuestOwner -Press p -Latency 40/80 -Jitter 15 -Seed 42
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action FollowUpSkill -PrivateCampaign $prior -GuestOwner -Press p -Latency 40/80 -Jitter 15 -Seed 42
+.\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action FollowUpSkill -PrivateCampaign $prior -RoomLobby -GuestOwner -Press p -CompleteTrial -Latency 40/80 -Jitter 15 -Seed 42
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Inventory -PrivateCampaign $prior
 .\NativeCoop.Tests\Test-LocalInstall.ps1 -Game $game -Action Solo -PrivateCampaign $prior
 ```

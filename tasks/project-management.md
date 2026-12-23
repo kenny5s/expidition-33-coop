@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers. The [room implementation](012-multiple-clients/README.md) has passed the two-instance opening and simulated larger sessions.
+**Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers. The [room implementation](012-multiple-clients/README.md) has passed a complete trial through victory and reload with two game instances on one PC. Larger rooms passed simulated sessions.
 
 ## Design declarations
 
@@ -38,7 +38,7 @@ The current baseline is the pushed build `bfb7476`. The task list distinguishes 
 | R05 | Keep defense rhythm under jitter and show late reactions before the counter. | Two local games reproduced assigned Luster parries and dodges and the Party jump and counter on Cruler. Other moves and broader presentation timing need coverage. | [T009](009-delayed-reactions/README.md) |
 | R06 | Name players, assign characters and Party, and see current control and latency. | In the standard two-PC lobby the host can edit character and Party assignments on the Team overview. The host can limit edits to available heroes. Shared P2 passed the connection tests with simulated pads. Physical controller validation remains in T014. | [T011](011-controller-grants/README.md) |
 | R07 | Play across up to six PCs, with multiple local controllers. | The [room menu](../NativeCoop/START-HERE.md#campaign-rooms-for-two-to-six-pcs) binds named players, Party and hero ownership for the session. Two, three and six TLS endpoints passed simulated load, reload, attack, defense and disconnect checks. Two local Unreal games reached turn two. | [T012](012-multiple-clients/README.md) |
-| R08 | Recover from stalls and complete a private session without losing the host checkpoint. | Synthetic sessions cover interruption and conflicting results. A complete two-PC trial with the current guards needs live evidence. | [T013](013-conflict-recovery/README.md) · [T014](014-two-pc-trial/README.md) |
+| R08 | Recover from stalls and complete a private session without losing the host checkpoint. | Two real games on one PC completed a 23-turn trial, verified a changed checkpoint and regained control. Two physical PCs with real controllers remain to be tested. | [T013](013-conflict-recovery/README.md) · [T014](014-two-pc-trial/README.md) |
 
 ## Task list
 

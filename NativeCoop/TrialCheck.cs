@@ -75,7 +75,7 @@ internal static class TrialCheck
             max<rtt || !Number(stalled,out _)) throw new InvalidDataException("Missing latency evidence");
 
         int load=0,arrivals=0,control=0,serial=0,choices=0,turn=0;
-        bool tower=false,battle=false,pick=false,grade=false,defense=false,victory=false,rewards=false,
+        bool travel=false,tower=false,battle=false,pick=false,grade=false,defense=false,victory=false,rewards=false,
             result=false,exit=false,returned=false;
         for(int i=9;i<lines.Length;i++)
         {
@@ -99,6 +99,14 @@ internal static class TrialCheck
                     serial++;
                     Require(kind=="grade" ? f is [_,_,_,"host" or "guest","p" or "s" or "f" or "m",_] :
                         f.Length==4,"Malformed decision");
+                    if (kind=="travel")
+                    {
+                        const string route="travel.Level_Side_CleasTower@1.Level_Side_CleasTower.Level.SpawnPoint.Generic.Dynamic";
+                        Require(load==2 && returned && arrivals==1 && !travel &&
+                            f[^1]==CampaignReport.Fingerprint(route),"Unexpected checkpoint travel");
+                        travel=true;
+                        break;
+                    }
                     if (kind=="map")
                     {
                         Require(arrivals+1==load,"Repeated or misplaced map arrival");

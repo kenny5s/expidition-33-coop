@@ -259,6 +259,11 @@ internal static partial class CampaignTests
         check(DualLive.GuestLoadIssued(orders,"test") && !DualLive.GuestLoadIssued(orders,"wrong"),
             "an atomic guest load order survives a temporary reader and stays bound to this profile");
 
+        check(!DualLive.GuestLoadIssued(orders,"test",2),"the initial guest load cannot count as a reload");
+        CampaignFiles.Publish(orders,"campaign.txt","test join load 2 0\n"u8);
+        check(DualLive.GuestLoadIssued(orders,"test",2) && !DualLive.GuestLoadIssued(orders,"test"),
+            "the second guest load order names a different epoch");
+
         var guestBridge = Directory.CreateDirectory(Path.Combine(folder, "guest-bridge")).FullName;
         var guestId = Guid.NewGuid().ToString("N");
         var fresh = await CampaignGame.Prepare(root, guestBridge, guestId, account, "join", null, default);

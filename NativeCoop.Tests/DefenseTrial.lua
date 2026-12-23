@@ -1,7 +1,7 @@
 -- Only staged in a fresh local two-process test at tower trial one or seven.
 -- The driver publishes the exact matching choice to both mailboxes.
 -- No file supplies an actor, an engine function or a defense result.
-local function defenseTrial(config,entry,battle,move)
+local function defenseTrial(config,entry,battle,move,afterFirst)
     local step,controls=entry.step,battle.controls
     local stopped,skipped,enemy,last,proposed,ready
     local function yes(v) return v==true or v==1 end
@@ -24,7 +24,7 @@ local function defenseTrial(config,entry,battle,move)
             not settings.campaign or tx.pending() or tx.turnHeld() then return end
         assert(f.map=="Level_Side_CleasTower@1" and f.combat.encounter==1,"different battle")
         local hero=f.action:match("^choose:([%w_.]+):%-:0$")
-        if not hero or skipped==f.round or enemy then return end
+        if not hero or skipped==f.round or enemy or afterFirst and f.round==1 then return end
         local row=f.actors[hero]
         if not row or yes(row.object["Enemy?"]) then return end
         local key=f.round.." "..hero
@@ -182,13 +182,13 @@ local function defenseTrial(config,entry,battle,move)
     end
     local noClock,firstEnemy,round,admitted
     local function observe(f,tick,settings)
-        if not f or f.mode~="B" or not f.combat then return end
+        if not f or f.mode~="B" or not f.combat or afterFirst and enemy and f.round>enemy then return end
         local c=f.combat
         if not c.source or not yes(c.source.object["Enemy?"]) then return end
         if round~=f.round then round,firstEnemy,admitted=f.round,tick,false end
         if c.opening and c.opening.phase=="a" then admitted=true end
         assert(admitted or tick-firstEnemy<160,"enemy did not start an agreed attack")
-        if not noClock and c.opening and c.source.object.CurrentComboSequence then
+        if not noClock and (not afterFirst or not enemy or not pressed) and c.opening and c.source.object.CurrentComboSequence then
             local ok,seq,ms=pcall(clock,c.source.object,tick)
             if not ok then
                 noClock=true
@@ -216,4 +216,5 @@ local function defenseTrial(config,entry,battle,move)
         if result~=false then guard(observe,frame,tick,settings) end
         return result
     end
+    return function() return enemy~=nil end
 end

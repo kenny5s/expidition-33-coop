@@ -176,4 +176,75 @@ theorem assigned_guest {hostPads owner port pc : Nat}
   simp only [gameSeat, remote, guest, false_or, if_false]
   split <;> omega
 
+-- A host checkpoint reload can publish its outgoing travel notification
+-- only after the new world exists. The gate retains the old grant until
+-- the adjacent map arrival commits. Repeated observations of the same
+-- head are allowed while the game's FIFO waits for acknowledgement.
+namespace Reload
+
+structure World where
+  name : String
+  epoch : Nat
+  deriving DecidableEq
+
+structure Crossing where
+  serial : Nat
+  source : World
+  target : World
+  deriving DecidableEq
+
+def accepts (grant : Option World) (q : Crossing) : Bool :=
+  decide (grant = some q.source ∧ q.source.epoch > 0 ∧
+    q.target = ⟨q.source.name, q.source.epoch + 1⟩)
+
+theorem fresh {grant q} (ok : accepts grant q = true) :
+    grant = some q.source ∧ q.target.name = q.source.name ∧
+      q.target.epoch = q.source.epoch + 1 := by
+  have h := of_decide_eq_true ok
+  exact ⟨h.1, by rw [h.2.2], by rw [h.2.2]⟩
+
+-- Each input below is an agreed local readback. RoomGate recomputes
+-- source, destination, spawn tag and exploration identity on every view.
+-- Script verification and the checkpoint bytes are separate obligations.
+inductive Event
+  | travel (q : Crossing)
+  | arrive (serial : Nat) (world : World)
+  | control (world : World)
+  | other
+  deriving DecidableEq
+
+def opens (q : Crossing) : List Event → Bool
+  | [] => false
+  | .travel next :: rest => decide (q = next) && opens q rest
+  | .arrive n w :: _ => decide (n = q.serial + 1 ∧ w = q.target)
+  | _ => false
+
+theorem only_after_arrival {q : Crossing} {events : List Event}
+    (ok : opens q events = true) :
+    ∃ repeats tail, events = List.replicate repeats (.travel q) ++
+      .arrive (q.serial + 1) q.target :: tail := by
+  induction events with
+  | nil => simp [opens] at ok
+  | cons event rest ih =>
+    cases event with
+    | travel next =>
+      simp only [opens, Bool.and_eq_true, decide_eq_true_eq] at ok
+      obtain ⟨k,t,h⟩ := ih ok.2
+      exact ⟨k+1,t,by simp [List.replicate_succ, h, ← ok.1]⟩
+    | arrive n w =>
+      simp only [opens,decide_eq_true_eq] at ok
+      exact ⟨0,rest,by simp [ok.1,ok.2]⟩
+    | _ => simp [opens] at ok
+
+private def turn : Crossing := ⟨17,⟨"Tower",1⟩,⟨"Tower",2⟩⟩
+#guard accepts (some turn.source) turn
+#guard !accepts none turn
+#guard !accepts (some turn.target) turn
+#guard opens turn [.travel turn,.arrive 18 turn.target,.control turn.target]
+#guard !opens turn [.control turn.target,.arrive 18 turn.target]
+#guard !opens turn [.arrive 18 turn.source]
+#guard !opens turn [.arrive 19 turn.target]
+
+end Reload
+
 end Coop.RoomQueue

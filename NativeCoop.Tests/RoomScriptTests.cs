@@ -108,6 +108,32 @@ internal static class RoomScriptTests
                 $"{size} streams compare local evidence and retire {kind} {detail} once");
         }
         static State View(string state,string key) => State.Parse(state.Replace("TICK","40").Replace("ROLE","H")+"|1:p:40:"+key);
+        const string arrival="Forest@2 W Hero 0 0 0 0 0 0 0 0 +TICK";
+        const string travel="travel.Forest@1.Forest.Level.SpawnPoint.Generic.Dynamic";
+        var loaded=View(arrival,travel);
+        check(RoomEvidence.Prepared(loaded,loaded,"Forest@1") &&
+            !RoomEvidence.Prepared(loaded,loaded,null) && !RoomEvidence.Prepared(loaded,loaded,"Forest@2") &&
+            !RoomEvidence.Prepared(loaded,loaded,"Camp@1") &&
+            !RoomEvidence.Prepared(loaded,View(arrival.Replace("Hero","Other"),travel),"Forest@1"),
+            "reload requires a previous grant and matching fresh exploration");
+        foreach(var bad in new[]{travel.Replace("1","3"),travel.Replace(".Forest.Level",".Camp.Level"),travel+".Extra"})
+            check(!RoomEvidence.Prepared(View(arrival,bad),View(arrival,bad),"Forest@1"),"reject wrong reload receipt "+bad);
+        var plan=new RoomPlan(2,PadLayout.Pair);
+        var view=new RoomView(1,plan,()=>{});
+        var gate=new RoomGate(plan,[view]);
+        LinkStatus Decide(State s,string permission)
+        {
+            view.Status=new("live",10,Permission:permission);
+            return gate.Decide(s,[s]);
+        }
+        var again=State.Parse(arrival.Replace("TICK","44"));
+        check(Decide(State.Parse(again.Text.Replace("@2","@1")),"L1.44 ").Permission!=null &&
+            Decide(loaded,"X1.40.c ").Permission!=null && Decide(loaded,"X1.40.c ").Permission!=null &&
+            Decide(again,"L2.44 ").Permission==null && gate.Flags==0,
+            "travel readbacks repeat but cannot restore control before arrival");
+        var wrongNext=State.Parse(again.Text+"|2:p:44:zone.Forest@2.Other");
+        check(Decide(wrongNext,"X2.44.c ").Phase=="conflict" && gate.Failed &&
+            Decide(again,"L2.44 ").Permission==null,"an unrelated next event cannot release reload");
         var final=View(victory,"verdict.Forest@2.1.3.1");
         string expected=RoomEvidence.Identity(final,true,2);
         check(expected!=RoomEvidence.Identity(View(victory.Replace("010","011"),final.Script!.Key),true,2),

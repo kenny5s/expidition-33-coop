@@ -59,7 +59,7 @@ internal static class DualLive
             ? Ticket : throw new InvalidDataException("Local invitations only.");
     }
 
-    internal static bool GuestLoadIssued(string folder,string id)
+    internal static bool GuestLoadIssued(string folder,string id,int epoch=1)
     {
         // Observe an entire old or new order without interfering with atomic
         // replacement by the companion. A busy mailbox is not load evidence.
@@ -70,7 +70,7 @@ internal static class DualLive
             if (file.Length is <1 or >128) return false;
             Span<byte> bytes=stackalloc byte[(int)file.Length];
             file.ReadExactly(bytes);
-            return System.Text.Encoding.ASCII.GetString(bytes)==$"{id} join load 1 0\n";
+            return System.Text.Encoding.ASCII.GetString(bytes)==$"{id} join load {epoch} 0\n";
         }
         catch (IOException) { return false; }
     }
@@ -161,7 +161,7 @@ internal static class DualLive
             await Pause();
         }
         // Each game must independently identify the newly created profile.
-        bool room=mode=="room-guest";
+        bool room=mode is "room-guest" or "room-full";
         bool guestOwner=room || mode is "guest-owner" or "defense-guest" or "cruler-guest";
         bool defense=mode is "defense-host" or "defense-guest" or "cruler" or "cruler-guest";
         if (room)
@@ -197,7 +197,7 @@ internal static class DualLive
         string destination=PrivateSave(gc);
         if (File.Exists(Path.Combine(destination,Checkpoint.FileName(0))))
             throw new InvalidDataException("Expected an empty guest slot before joining.");
-        bool installed=false;
+        bool installed=false,checkedReload=false;
         await Choose(h,"open","copy");
         gd.Ticket=hd.Ticket;
         await Choose(g,"multi","join","paste","connect");
@@ -235,6 +235,8 @@ internal static class DualLive
             foreach (var dir in new[]{hf,gf})
                 CampaignFiles.Publish(dir,"choice-skip.txt",System.Text.Encoding.ASCII.GetBytes(key));
         }
+        (int Turn,int HostHits,int GuestHits)? mismatch=null;
+        long changedAt=0;
         deadline.CancelAfter(Timeout.Infinite);
         try
         {
@@ -249,9 +251,25 @@ internal static class DualLive
                     installed=true;
                     Console.WriteLine("PASS Automatic guest download matched both private host files.");
                 }
+                if (installed && !checkedReload && GuestLoadIssued(gf,gm.Id,2))
+                {
+                    // Re-read both files on disk at the guest load order. The
+                    // host can autosave again before the games are closed.
+                    var receipt=Checkpoint.Receipt(CampaignFiles.Read(destination,0).Encode());
+                    CampaignFiles.Publish(root,"guest-reload.txt",System.Text.Encoding.ASCII.GetBytes($"LOAD 2 {receipt}"));
+                    checkedReload=true;
+                    Console.WriteLine("Observed both guest files at the second load order.");
+                }
                 if (!installed && (h.Status?.Phase=="live" || g.Status?.Phase=="live"))
                     throw new InvalidDataException("Gameplay resumed before verification of the initial download.");
-                if (defense && installed) SkipIfAgreed();
+                if (mode=="room-full" && installed)
+                {
+                    var detail=monitor.DifferentDamage;
+                    if (detail!=mismatch) (mismatch,changedAt)=(detail,Environment.TickCount64);
+                    else if (detail is {} d && Environment.TickCount64-changedAt>3000)
+                        throw new InvalidDataException($"Different damage history at turn {d.Turn}, host {d.HostHits} hits and guest {d.GuestHits}.");
+                }
+                if ((defense || mode=="room-full") && installed) SkipIfAgreed();
             }
         }
         finally

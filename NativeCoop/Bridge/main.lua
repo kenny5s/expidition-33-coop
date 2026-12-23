@@ -223,6 +223,20 @@ local function publish(data)
     file:close()
 end
 
+local function requestReload()
+    if armed and launcher and launcher.page=="campaignhost" and not loading and valid(controller)
+        and name(controller:GetClass())=="BP_jRPG_Controller_World_C" then
+        if not Tx.pending() and launcher.defense and launcher.defense.reload==loads and launcher.defense.approved and
+            launcher.defense.approved<=tick and tick-launcher.defense.approved<=6 and
+            not controller:IsAnyMenuVisible() and not controller.BP_DialogueSystemComponent:HasActiveDialogue() and
+            controller:IsInBattle()==false and not controller:IsInBattleBeginTransition() then
+            Campaign.reload()
+        else
+            print("[NativeCoop] F7 needs both players in synchronized exploration.\n")
+        end
+    end
+end
+
 local function update()
     tick = tick + 1
     if tick==1 or tick%2==0 or Battle.waiting() or Tx.pending() or Tx.gradeHeld() then
@@ -385,19 +399,7 @@ if RegisterLoadMapPreHook and RegisterLoadMapPostHook then
 end
 
 if Key.F7 then RegisterKeyBind(Key.F7, function()
-    ExecuteInGameThread(function()
-        if armed and launcher and launcher.page=="campaignhost" and not loading and valid(controller)
-            and name(controller:GetClass())=="BP_jRPG_Controller_World_C" then
-            if not Tx.pending() and launcher.defense and launcher.defense.reload==loads and launcher.defense.approved and
-                launcher.defense.approved<=tick and tick-launcher.defense.approved<=6 and
-                not controller:IsAnyMenuVisible() and not controller.BP_DialogueSystemComponent:HasActiveDialogue() and
-                controller:IsInBattle()==false and not controller:IsInBattleBeginTransition() then
-                Campaign.reload()
-            else
-                print("[NativeCoop] F7 needs both players in synchronized exploration.\n")
-            end
-        end
-    end)
+    ExecuteInGameThread(requestReload)
 end) end
 
 RegisterKeyBind(Key.F8, function()

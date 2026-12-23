@@ -12,6 +12,23 @@ internal sealed class DualMonitor(Action<string> log)
     int stage;
     string? proposal, response, outcome;
     public int Confirmed { get; private set; }
+    // Report the first stable disagreement to the unattended trial. Do
+    // not infer a desync while one game is finishing the previous move.
+    public (int Turn,int HostHits,int GuestHits)? DifferentDamage
+    {
+        get
+        {
+            lock (gate)
+            {
+                if (host is not {Script:null, Battle:{Host:true,Cue:'t'} a, Action.Phase:"choose"} ||
+                    guest is not {Script:null, Battle:{Host:false,Cue:'t'} b, Action.Phase:"choose"} ||
+                    host.MapKey!=guest.MapKey || host.Round!=guest.Round || host.Action!=guest.Action ||
+                    !a.SameBattle(b) || a.Damage==b.Damage) return null;
+                return (host.Round,a.Damage.Length/3,b.Damage.Length/3);
+            }
+        }
+    }
+
     public State? Choice
     {
         get

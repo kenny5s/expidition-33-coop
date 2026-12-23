@@ -13,6 +13,12 @@ internal static class EncounterTests
     public static void Run(Action<bool,string> check,Action<Action,string> bad)
     {
         var world=State.Parse(Map+" W Hero 0 0 0 0 0 0 0 0");
+        var monitor=new DualMonitor(_=>{});
+        monitor.Observe(true,Host);
+        monitor.Observe(false,State.Parse(Guest.Text.Replace(":-:t1",":-#010:t1")));
+        check(monitor.DifferentDamage==(1,0,1),"private trial distinguishes unequal damage at a common choice");
+        monitor.Observe(false,State.Parse(Guest.Text.Replace(":-:t1",":-#010:t1").Replace(" B 1 "," B 2 ")));
+        check(monitor.DifferentDamage==null,"a different active turn cannot count as settled damage disagreement");
         var wrong=State.Parse(Guest.Text.Replace("^24.33","^1.33"));
         check(Host.Matches(Guest) && Guest.CanInstall(Host) && !Host.Matches(wrong) &&
             !wrong.CanInstall(Host) && new CombatAgreement().Blocked(Host,wrong),
@@ -146,6 +152,7 @@ internal static class EncounterTests
             vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"BridgeFixture.lua")));
             vm.Globals["firstTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"TowerTrial.lua"))+"\nreturn firstTrial");
             vm.Globals["attackTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"AttackTrial.lua"))+"\nreturn attackTrial");
+            vm.Globals["completeTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"CompleteTrial.lua"))+"\nreturn completeTrial");
             vm.Globals["defenseTrial"]=vm.DoString(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"DefenseTrial.lua"))+"\nreturn defenseTrial");
             vm.DoString("""
                 local function wrap(v) return {get=function() return v end} end
@@ -367,6 +374,50 @@ internal static class EncounterTests
             simulate(false)
             return #log==4 and log[2]=="guest waiting for target approval" and log[4]=="host confirming target"
             ""","isolated attack test selects once after approval and never confirms on the guest");
+        Lua("""
+            local steps={}
+            io.open=function()
+                return {write=function(_,text) table.insert(steps,text) end,close=function() end}
+            end
+            local pending=false
+            local tx={pending=function() return pending end,
+                turnHeld=function() return false end,gradeHeld=function() return false end}
+            local continues,reloads=0,0
+            local panel=object(50,"panel")
+            function panel:GetClass() return object(51,"WBP_HUD_GM_EndBattle_Panel_C") end
+            function panel:IsVisible() return true end
+            local prompt=object(52,"prompt")
+            function prompt:IsVisible() return true end
+            function prompt:GetIsEnabled() return true end
+            panel.WBP_GM_PromptGeneric_Continue=prompt
+            local key="BndEvt__WBP_HUD_GM_EndBattle_Panel_WBP_GM_PromptGeneric_Continue_K2Node_ComponentBoundEvent_0_OnPressed__DelegateSignature"
+            panel[key]=function(_,widget) assert(widget==prompt) continues=continues+1 end
+            pc.AC_jRPG_BattleManager.BattleEndScreenReference=panel
+            for _,guest in ipairs({true,false}) do
+                local driver={step=function() return true end}
+                completeTrial({folder=""},driver,function() reloads=reloads+1 end,function() return true end)
+                local function drive(t,rev)
+                    driver.step(pc,w,{campaign=true,reload=1,approved=rev or t-1},guest,t,tx)
+                end
+                w.mode,w.screen,w.outcome="V","result.1","!1:20:010:1"
+                pending=true
+                drive(1)
+                drive(151)
+                pending=false
+                drive(152)
+                assert(continues==(guest and 0 or 1))
+                drive(253)
+                drive(254)
+                w.mode,w.screen="W",nil
+                drive(255)
+                drive(320,260)
+                assert(reloads==0)
+                drive(321)
+                drive(322)
+                assert(reloads==(guest and 0 or 1))
+            end
+            return continues==2 and table.concat(steps,"/")=="continue results/continue results/request reload"
+            ""","private trial advances victory once per game and only a freshly approved host can request reload");
         Lua("""
             local order,skipped,ready,failed=nil,0
             io.open=function(path,mode)
