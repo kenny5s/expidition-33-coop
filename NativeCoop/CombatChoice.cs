@@ -72,14 +72,21 @@ internal static class CombatChoice
             guest.Battle is not { Cue:'g', Opening.Phase:'a' } g ||
             !h.SameOpening(g) || !h.SameCue(g) || h.Seat>layout.Total ||
             h.Acquired!=h.Targets || h.Single!="-" && !h.Targets.Split(',').Contains(h.Single)) return false;
-        var prefix=$"jump.{host.MapKey}.{h.Encounter}.{host.Round}.{h.Opening.Start}.{g.Opening.Start}.{h.Seat}.";
-        if (!key.StartsWith(prefix,StringComparison.Ordinal)) return false;
         var declared=h.Targets.Split(',');
-        var results=h.Reactions.Split(',');
-        if (declared.Length is <2 or >3 || results.Length!=declared.Length ||
-            declared.Distinct().Count()!=declared.Length || results.Any(x=>x[0] is not ('h' or 'd')) ||
-            !declared.All(idx=>Index(idx,h.Life.Length,out int n) && n>0 && h.Life[n-1]=='a' &&
-                results.Count(o=>o[1..]==idx)==1)) return false;
+        var history=h.Reactions.Split(',');
+        if (declared.Length is <2 or >3 || history.Length%declared.Length!=0 ||
+            declared.Distinct().Count()!=declared.Length ||
+            !declared.All(idx=>Index(idx,h.Life.Length,out int n) && n>0 && h.Life[n-1]=='a')) return false;
+        // An opening can contain several complete sets. An earlier evade
+        // never certifies a later jumper who was actually hit.
+        int beat=history.Length/declared.Length;
+        var prefix=$"jump.{host.MapKey}.{h.Encounter}.{host.Round}.{h.Opening.Start}.{g.Opening.Start}.{h.Seat}.{beat}.";
+        if (!key.StartsWith(prefix,StringComparison.Ordinal)) return false;
+        foreach (var batch in history.Chunk(declared.Length))
+            if (batch.Any(x=>x[0] is not ('h' or 'd' or 'p')) ||
+                !declared.All(idx=>batch.Count(o=>o[1..]==idx)==1)) return false;
+        var results=history[^declared.Length..];
+        if (results.Any(o=>o[0]=='p')) return false;
         var requested=key[prefix.Length..];
         int prior=0;
         foreach (string actor in requested.Split('-'))
@@ -87,7 +94,7 @@ internal static class CombatChoice
             if (!Index(actor,h.Life.Length,out int n) || n<=prior || !results.Contains("d"+actor)) return false;
             prior=n;
         }
-        suffix=$"{h.Opening.Start}.{g.Opening.Start}.{requested}";
+        suffix=$"{h.Opening.Start}.{g.Opening.Start}.{beat}.{requested}";
         return true;
     }
 

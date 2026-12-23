@@ -897,6 +897,22 @@ end
 
 local function impact(h,ctx,...)
     local tag=h.tag
+    if tag=="sequence.effect" then
+        -- ActivateActionEffect dispatches to the manager at 1404. Only
+        -- after damage returns does the owning actor increment at 1509.
+        -- A poll seeing a new number without this exact return is unsafe.
+        if not hold then return end
+        local hit=hold.hit
+        local actor=ctx:get()
+        if not valid(actor) or byActor[actor:GetAddress()]~=hit.source then return end
+        local prefix,n=hit.action:match("^(act:.-:)(%d+)$")
+        local turn,action=stream.action(byActor)
+        assert(prefix and hit.finished and not hit.returned and not hold.stable and
+            hold.index==#damage and turn==hit.turn and action==prefix..(tonumber(n)+1),
+            "unexpected enemy action effect return")
+        hit.returned=action
+        return
+    end
     if h.mode=="stats" then
         if hold then
             local stats=ctx:get()
@@ -1013,8 +1029,8 @@ local function checkpoint(frame,settings,tick)
     local player=c.source and sequence(c.source.object)
     assert(valid(player) and valid(h.player) and player:GetAddress()==h.player:GetAddress() and
         player:IsPlaying() and math.abs(player:GetPlayRate()-h.rate)<0.0001)
-    assert(hit.finished and frame.action==hit.action and frame.round==hit.turn and
-        hit.run.ids==table.concat(c.ids," ") and h.index==#damage)
+    assert(hit.finished and frame.action==(hit.returned or hit.action) and frame.round==hit.turn and
+        hit.run.ids==table.concat(c.ids," ") and h.index==#damage,"impact changed after damage")
     Battle.hint="Syncing hit "..h.serial.." with host"
     local vitals,shields={},{}
     local src,dst

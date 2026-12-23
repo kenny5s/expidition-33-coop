@@ -6,6 +6,12 @@ local function same(a,b) return valid(a) and valid(b) and a:GetAddress()==b:GetA
 local function enabled(v) return v==true or v==1 end
 local function blocked(v) return v==false or v==0 end
 
+local function success(hero,handle)
+    local own=hero.SD_JumpSuccess
+    return own and handle and same(own.DataTable,handle.DataTable) and
+        own.RowName:ToString()==handle.RowName:ToString()
+end
+
 function Jump.bind(opening,hero,attacker,skill,current,identity)
     assert(opening and valid(hero) and valid(attacker) and valid(skill))
     identity=identity or function() return attacker.CurrentBattleSkill end
@@ -21,9 +27,7 @@ function Jump.bind(opening,hero,attacker,skill,current,identity)
     -- counter sound or a callback for another hero must never disarm it.
     function window.sound(handle,who)
         if not same(who,hero) or spent or expired then return end
-        local own=hero.SD_JumpSuccess
-        if not own or not handle or not same(own.DataTable,handle.DataTable)
-            or own.RowName:ToString()~=handle.RowName:ToString() then return end
+        if not success(hero,handle) then return end
         if not live() or not enabled(hero.CanDoJumpCounterAttack) then return end
         hero.CanDoJumpCounterAttack=false
         assert(blocked(hero.CanDoJumpCounterAttack),"jump veto rejected")
@@ -102,7 +106,19 @@ local function bindHooks()
         -- PerformStandardHitOnCharacter writes CanBeJumped at offset 19
         -- and calls ReceiveDamage at 161 in the same script invocation.
         -- Check it here. Polling between frames can miss the entire flag.
-        if w and enabled(j.source.IsCurrentAttackJumpable) and w.sound(handle:get(),hero) then j.captured=true end
+        if not w or not enabled(j.source.IsCurrentAttackJumpable) or not success(hero,handle:get()) then return end
+        -- The synchronous sound precedes this hero's ReceiveDamage post hook.
+        -- A prior beat can be complete before the next bridge poll.
+        local beat=math.floor(#j.hits/#j.slots)+1
+        if beat~=j.beat then
+            if j.pending then
+                hero.CanDoJumpCounterAttack=false
+                error("another jump during counter agreement")
+            end
+            j.arm(beat)
+            w=receiver(j,hero)
+        end
+        if w.sound(handle:get(),hero) then j.captured=true end
     end)
     hook(actor,"TryTriggerJumpCounterAttack",function(j,context)
         local hero=context:get()
@@ -130,22 +146,31 @@ local function start(group,frame,settings,abort)
         owner=(settings.seat<=settings.hosts)==settings.host,round=frame.round,encounter=c.encounter}
     local attacker=c.source.object
     local w=group.windup
+    local people={}
+    j.hits=group.hits
     j.h,j.g=w.start,w.peer
     if not settings.host then j.h,j.g=j.g,j.h end
     for n in declared:gmatch("%d+") do
         local i=tonumber(n)
-        if c.kinds[i]~="p" or c.life[i]~="a" or j.windows[i] then return end
-        local hero=frame.actors[c.ids[i]].object
-        local function current(key)
-            return active==j and not j.closed and key==w and group.windup==w and w.phase=="a"
-        end
-        local window=Jump.bind(w,hero,attacker,frame.skill,current,function() return skillOf(attacker) end)
-        j.windows[i]=window
-        j.receivers[hero:GetAddress()]=window
+        if c.kinds[i]~="p" or c.life[i]~="a" or people[i] then return end
+        people[i]=frame.actors[c.ids[i]].object
         table.insert(j.slots,i)
     end
-    if #j.slots<2 or #j.slots>3 or c.single~="-" and not j.windows[tonumber(c.single)] then return end
+    if #j.slots<2 or #j.slots>3 or c.single~="-" and not people[tonumber(c.single)] then return end
     table.sort(j.slots)
+    function j.arm(beat)
+        for _,old in pairs(j.windows) do old.cancel() end
+        j.beat,j.captured=beat,false
+        local function current(key)
+            return active==j and not j.closed and j.beat==beat and key==w and group.windup==w and w.phase=="a"
+        end
+        for i,hero in pairs(people) do
+            local window=Jump.bind(w,hero,attacker,frame.skill,current,function() return skillOf(attacker) end)
+            j.windows[i]=window
+            j.receivers[hero:GetAddress()]=window
+        end
+    end
+    j.arm(1)
     bindHooks()
     assert(not active,"overlapping group jumps")
     group.jump,active=j,j
@@ -160,13 +185,18 @@ function Jump.clear(group)
 end
 
 local function allContacts(j,hits)
-    if #hits~=#j.slots then return end
-    local results={}
-    for _,token in ipairs(hits) do
-        local code,n=token:match("^([dh])(%d+)$")
-        local i=tonumber(n)
-        if not i or results[i] or not j.windows[i] then return end
-        results[i]=code
+    local width=#j.slots
+    if #hits~=width*j.beat then return end
+    local results
+    for turn=1,j.beat do
+        results={}
+        for row=1,width do
+            local token=hits[(turn-1)*width+row]
+            local code,n=token:match("^([dhp])(%d+)$")
+            local i=tonumber(n)
+            if not i or results[i] or not j.windows[i] or turn==j.beat and code=="p" then return end
+            results[i]=code
+        end
     end
     return results
 end
@@ -196,7 +226,7 @@ function Jump.poll(group,frame,settings,tick,tx,hold,release,abort)
     else
         local o=settings.jump
         if not o or not tx.accepts(o.serial) or not tx.current(o.tick,tick,o.tick) or
-            o.load~=tonumber(frame.map:match("@(%d+)$")) or o.h~=j.h or o.g~=j.g then return end
+            o.load~=tonumber(frame.map:match("@(%d+)$")) or o.h~=j.h or o.g~=j.g or o.beat~=j.beat then return end
         for n in o.heroes:gmatch("%d+") do table.insert(wanted,tonumber(n)) end
         assert(#wanted>0 and #wanted<=#j.slots)
     end
@@ -208,7 +238,7 @@ function Jump.poll(group,frame,settings,tick,tx,hold,release,abort)
     end
     hold()
     j.pending,j.action=true,frame.action
-    local detail=table.concat({j.encounter,j.round,j.h,j.g,j.seat,table.concat(wanted,"-")},".")
+    local detail=table.concat({j.encounter,j.round,j.h,j.g,j.seat,j.beat,table.concat(wanted,"-")},".")
     tx.request("jump",detail,nil,function()
         assert(active==j and j.pending and not j.closed and allContacts(j,group.hits),"expired jump")
         hold()
@@ -217,7 +247,8 @@ function Jump.poll(group,frame,settings,tick,tx,hold,release,abort)
         -- invocation per selected hero. Never retry a partial release.
         j.pending=false
         for _,i in ipairs(wanted) do assert(j.windows[i].release(group.windup),"jump declined") end
-        j.closed=true
+        for _,window in pairs(j.windows) do window.cancel() end
+        j.captured=false
         release()
     end)
     return true

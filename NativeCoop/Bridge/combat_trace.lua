@@ -256,7 +256,7 @@ end
 function Trace.watchImpact(callback)
     for i,h in ipairs(hooks) do
         if (i<=core and h.tag~="modifier") or h.tag=="cancel" or
-            h.tag=="Resurrect" or h.tag=="ResurrectInternal" then
+            h.tag=="Resurrect" or h.tag=="ResurrectInternal" or h.tag=="sequence.effect" then
             if not bind(h) then return false end
             h.impact=true
         end

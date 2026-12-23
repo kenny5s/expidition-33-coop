@@ -42,6 +42,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Kismet extraction failed. Check the two private atlas caches.' }
         & lake env lean -DwarningAsError=true .lake/KismetProof.lean
         if ($LASTEXITCODE -ne 0) { throw 'Kismet certificate verification failed.' }
+        & python -I -X utf8 TestEffectReturn.py $cache
+        if ($LASTEXITCODE -ne 0) { throw 'Native action effect return changed.' }
         & python -I -X utf8 TestJump.py $cache .lake/JumpProof.lean
         if ($LASTEXITCODE -ne 0) { throw 'Jump counter projection failed.' }
         & python -I -X utf8 TestLuster.py $cache

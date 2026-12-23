@@ -52,6 +52,14 @@ The two copies originally chose different Luster skills on the same turn. [TestL
 
 On Steam 23765773 over `ac8da44`, two private games used 40/80 ms simulated delay, ±15 ms jitter, seed 42. Each run installed the private host checkpoint on an empty guest and matched twelve skipped turns. The only scripted parry came from P2 on Monoco in the first Fury camera. Both games reported the parry and the second camera took Sciel from 6,121 to 5,279 HP on both sides. In another run only P1 issued a dodge on Verso during Simple melee. Both reported the dodge and the next hit took Verso from 8,102 to 6,863 HP. Lean accepted both logs and rejected the parry log in dodge mode. The fixture also checks all three Party assignments and individual mode. These runs used native methods on one PC without physical controller input. The third Fury camera, jump counter and cases where the defense itself triggers additional damage still need live coverage.
 
+### Synchronous effects and repeated jump windows
+
+On changes over `5707074`, the two private Steam games entered trial 7 at 40/80 ms delay, ±15 ms jitter. The first run stopped on Hexga's first hit. [The script projection](../../Formal/TestEffectReturn.py) checks the owner branch, dispatch to the actions manager at 1404 and increment after the damage callback at 1509, plus six negative controls. [HostImpact.EffectReturn](../../Formal/Coop/HostImpact.lean) proves that a changed effect requires one qualified return in the model. The live bridge checks the actor, turn, skill, damage index and increment. A later poll alone cannot authorize that change.
+
+After the fix the guest first selected slot 7, then adopted slot 6 before admission. Both games observed effects 0, 1, 2, 3. Hits on 1 and 3 reduced Sciel from 6,121 to 4,463 and then to 2,805 HP on both copies. Lean checked the private host download, twelve skips, the agreed target, the intervening non-damage effect, both proposal pairs, guest echoes, reciprocal releases and return from Hexga's action with `--hexga`. The test driver expired while checking the end of the animation. It now tracks admission separately for each enemy turn. A subsequent attempt exited during map load after the download. Neither result is evidence for Cruler's counter.
+
+Each group jump now includes a one-based beat in the proposal and ticket. The bridge requires one distinct contact per declared target for every preceding beat and the current one. The two-game fixture covers a repeat jump in one opening, an earlier evade followed by a hit, replay of an older ticket with a fresh serial and either player owning the group. The 1,237 regression checks passed.
+
 ## Relevant files
 
 - [Formal/Coop/Prompts.lean](../../Formal/Coop/Prompts.lean)

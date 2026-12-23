@@ -14,6 +14,7 @@ param(
     [switch]$InventoryTest,
     [switch]$AttackTest,
     [switch]$DefenseTest,
+    [switch]$Cruler,
     [switch]$FullCombo,
     [ValidateSet('None','Parry','Dodge')][string]$Response='None',
     [switch]$RecoveryTest,
@@ -32,6 +33,7 @@ param(
     [ValidateRange(30,180)][int]$TimeoutSeconds=90
 )
 $ErrorActionPreference='Stop'
+if ($Cruler -and (!$DefenseTest -or $FullCombo -or $Response -ne 'None')) {throw 'Use Cruler only on a separate defense trial.'}
 if ($FullCombo -and !$DefenseTest) {throw 'FullCombo requires a defense test.'}
 if ($Response -ne 'None' -and ($FullCombo -or !$DefenseTest)) {throw 'Use a timed response only on a dedicated defense test.'}
 $View=(Resolve-Path -LiteralPath $View).ProviderPath.TrimEnd('\')
@@ -163,7 +165,7 @@ if ($FirstTrial -or $InventoryTest) {
     $code=$trial+"`n"+$code
     $point='Entry=Entry or require("encounter")'
     if (!$code.Contains($point)) {throw 'Review changed encounter entry point'}
-    $attach='firstTrial(Config,Entry)'
+    $attach=if ($Cruler) {'firstTrial(Config,Entry,true)'} else {'firstTrial(Config,Entry)'}
     if ($JumpProbe) {
         $jump=[IO.File]::ReadAllText("$source\jump.lua")
         $probe=[IO.File]::ReadAllText("$PSScriptRoot\JumpTrial.lua")
@@ -177,7 +179,7 @@ if ($FirstTrial -or $InventoryTest) {
     }
     if ($DefenseTest) {
         $code=[IO.File]::ReadAllText("$PSScriptRoot\DefenseTrial.lua")+"`n"+$code
-        $move=if ($Response -eq 'Parry') {'"p"'} elseif ($Response -eq 'Dodge') {'"d"'} else {'nil'}
+        $move=if ($Cruler) {'"j"'} elseif ($Response -eq 'Parry') {'"p"'} elseif ($Response -eq 'Dodge') {'"d"'} else {'nil'}
         $attach+=' defenseTrial(Config,Entry,Battle,'+$move+')'
     }
     $code=$code.Replace($point,'if not Entry then Entry=require("encounter") '+$attach+' end')
@@ -520,6 +522,17 @@ try {
                     }
                 }
                 $seat=if ($GuestOwner) {2} else {1}
+                if ($Cruler) {
+                    $counter=' script \d+ v jump\.Level_Side_CleasTower@1\.1\.\d+\.\d+\.\d+\.'+$seat+'\.1\.\d+-\d+'
+                    if ($log -match " Host .+$counter" -and $log -match " Guest .+$counter") {
+                        $matched=$true
+                        'PASS Both games verified the Cruler group jump.'
+                        break
+                    }
+                    if ($log -match ' BP_EnemyBattle_Cruler_C\.\S+ Seq\.SEQ_Cruler(Combo2Hit|_ApplyShield) ') {throw 'Cruler chose a different native move.'}
+                    if ([datetime]::UtcNow -gt $choiceLimit) {throw 'No verified Cruler jump before deadline.'}
+                    continue
+                }
                 $hit=' \d+ BP_EnemyBattle_\S+ \S+ \d+ s'+$seat+' a h\d+'
                 if ($Response -ne 'None') {
                     $kind=if ($Response -eq 'Parry') {'p'} else {'d'}

@@ -1027,6 +1027,20 @@ internal static class BattleTests
         var echo=Signal(g,HitReceipt.Signal(later,next)!);
         var stop=Signal(h,HitReceipt.Signal(next,echo)!);
         check(Signal(g,HitReceipt.Signal(echo,stop)!).Matches(stop),"second shielded impact commits once");
+        {
+            var (leftEffect,rightEffect)=Pair();
+            const string start="cameraHit=true enemyHit('hit') boss.CurrentActionEffectNumber=";
+            const string returned=" event('ActivateActionEffect',boss)";
+            foreach (var vm in new[]{leftEffect,rightEffect}) vm.DoString(start+"1"+returned+" tick() tick()");
+            check(Read(leftEffect).Battle?.Hit is {Phase:'p'} && HitReceipt.Signal(Read(rightEffect),Read(leftEffect))!=null,
+                "native action effect can increment once after damage returns on both games");
+            foreach (var ending in new[]{"1","1 event('ActivateActionEffect',ally)","2"+returned,"1"+returned+returned})
+            {
+                var (badEffect,_)=Pair();
+                badEffect.DoString(start+ending+" tick() tick()");
+                check(Read(badEffect).Conflict,"unverified effect step cannot advance the receipt "+ending);
+            }
+        }
         var (ko,revived)=Pair();
         var (silent,_)=Pair();
         silent.DoString("enemyHit('silent') tick() tick()");

@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Game,
-    [ValidateSet('Prepare','Check','Menu','Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill','Defense')][string]$Action='Check',
+    [ValidateSet('Prepare','Check','Menu','Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill','Defense','Cruler')][string]$Action='Check',
     [string]$PrivateCampaign,
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
@@ -101,15 +101,16 @@ if (Test-Path -LiteralPath $link) {throw 'Unexpected content path. Inspect the p
 "Verified $($files.Count) private runtime files. Installed mods present."
 if ($Action -in 'Prepare','Check') {return}
 if ($Action -ne 'Recovery' -and $FollowUp -ne 'None') {throw 'Only Recovery can stage a forced follow-up.'}
-if ($Action -notin 'Recovery','FollowUpSkill' -and ($Press -ne 'm' -or ($GuestOwner -and $Action -ne 'Defense'))) {throw 'Choose a timed skill for timing or a defense for owner choices.'}
-if (($Action -in 'Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill','Defense') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
+if ($Action -notin 'Recovery','FollowUpSkill' -and ($Press -ne 'm' -or ($GuestOwner -and $Action -notin 'Defense','Cruler'))) {throw 'Choose a timed skill for timing or a defense for owner choices.'}
+if (($Action -in 'Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill','Defense','Cruler') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
 $options=@{View=$view; Action='Run'; SecondLaunch='Game'; Multiprocess=$true; Compact=$true}
 $sessionLog=$null
 if ($PrivateCampaign) {
     $options.SessionLog=[ref]$sessionLog
     $options.PrivateCampaign=$PrivateCampaign
-    $options.FirstTrial=$Action -in 'Trial','Attack','Recovery','FollowUpSkill','Defense'
-    $options.DefenseTest=$Action -eq 'Defense'
+    $options.FirstTrial=$Action -in 'Trial','Attack','Recovery','FollowUpSkill','Defense','Cruler'
+    $options.DefenseTest=$Action -in 'Defense','Cruler'
+    $options.Cruler=$Action -eq 'Cruler'
     $options.FullCombo=$FullCombo
     $options.Response=$Response
     if ($options.DefenseTest) { $options.TimeoutSeconds=135 }
@@ -155,6 +156,7 @@ if ($sessionLog -and $Action -ne 'Solo') {
     if ($FullCombo) { $extra+='--combo' }
     elseif ($Response -ne 'None') { $extra+='--'+$Response.ToLowerInvariant() }
     elseif ($Action -eq 'Defense') { $extra+='--defense' }
+    elseif ($Action -eq 'Cruler') { $extra+='--cruler' }
     if (Test-Path -LiteralPath "$toolchain\lake.exe") {
         $oldPath=$env:PATH
         Push-Location -LiteralPath "$root\Formal"

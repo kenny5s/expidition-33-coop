@@ -1,4 +1,4 @@
--- Only staged in a fresh local two-process test at tower trial one.
+-- Only staged in a fresh local two-process test at tower trial one or seven.
 -- The driver publishes the exact matching choice to both mailboxes.
 -- No file supplies an actor, an engine function or a defense result.
 local function defenseTrial(config,entry,battle,move)
@@ -51,7 +51,43 @@ local function defenseTrial(config,entry,battle,move)
         manager:OnSelectSkip()
     end
     local pressed
+    local jumpers,asked
+    local function jump(f,settings,seq,ms)
+        if seq~="SEQ_Cruler_JumpAOE" then return end
+        local c=f.combat
+        if not c.opening or c.opening.phase~="a" or not c.cue or not c.cue:match("^:g[12]:") then return end
+        if not jumpers and ms>=3160 then
+            assert(ms<3400 and c.targets~="-" and c.targets==c.heroes,"missing group jump timing or targets")
+            local actors={}
+            for s in c.targets:gmatch("%d+") do
+                local i=tonumber(s)
+                assert(c.kinds[i]=="p" and c.life[i]=="a","not a living hero")
+                actors[#actors+1]=f.actors[c.ids[i]].object
+            end
+            assert(#actors>=2 and #actors<=3,"not a group")
+            jumpers=actors
+            log("jump input "..math.floor(ms).." "..c.targets)
+            for _,actor in ipairs(actors) do
+                actor:TryStartJump({})
+                assert(yes(actor.IsJumping),"local jump refused")
+            end
+        end
+        if jumpers and not asked and settings.host==(settings.seat<=settings.hosts) then
+            local ready={}
+            for _,actor in ipairs(jumpers) do
+                local source=actor.JumpAttacker
+                if source and source:IsValid() and source:GetAddress()==c.source.object:GetAddress() and
+                    not yes(actor.CanDoJumpCounterAttack) then ready[#ready+1]=actor end
+            end
+            if #ready>=2 and #ready==#jumpers then
+                asked=true
+                log("counter request "..#ready)
+                for _,actor in ipairs(ready) do actor:TryTriggerJumpCounterAttack() end
+            end
+        end
+    end
     local function attempt(f,settings,seq,ms)
+        if move=="j" then return jump(f,settings,seq,ms) end
         if pressed or not move or not settings or not settings.campaign or
             not seq then return end
         local due=({SEQ_EnemyAttack5_CloseSide_Luster_1=1420,
@@ -86,13 +122,14 @@ local function defenseTrial(config,entry,battle,move)
         write("defense-clock.txt",string.format("%d %s %.3f %.4f\n",tick,seq,ms,player:GetPlayRate()),"a")
         return seq,ms
     end
-    local noClock,firstEnemy
+    local noClock,firstEnemy,round,admitted
     local function observe(f,tick,settings)
         if not f or f.mode~="B" or not f.combat then return end
         local c=f.combat
         if not c.source or not yes(c.source.object["Enemy?"]) then return end
-        firstEnemy=firstEnemy or tick
-        assert(enemy or tick-firstEnemy<160,"enemy did not start an agreed attack")
+        if round~=f.round then round,firstEnemy,admitted=f.round,tick,false end
+        if c.opening and c.opening.phase=="a" then admitted=true end
+        assert(admitted or tick-firstEnemy<160,"enemy did not start an agreed attack")
         if not noClock and c.opening and c.source.object.CurrentComboSequence then
             local ok,seq,ms=pcall(clock,c.source.object,tick)
             if not ok then
@@ -109,7 +146,7 @@ local function defenseTrial(config,entry,battle,move)
             last=key
             log("enemy "..tick.." "..key)
         end
-        if c.opening and c.opening.phase=="a" then enemy=f.round end
+        if c.opening and c.opening.phase=="a" and (move~="j" or jumpers) then enemy=f.round end
     end
     entry.step=function(pc,f,settings,guest,tick,tx)
         local ok,hint,waiting=step(pc,f,settings,guest,tick,tx)

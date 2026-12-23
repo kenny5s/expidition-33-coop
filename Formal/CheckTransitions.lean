@@ -87,7 +87,8 @@ private def decisions (lastTurn : Nat) (keys : List String) : Bool := Id.run do
     | "forced", actor :: "skill" :: label :: allow :: targets =>
       if !slot actor || label.isEmpty || label.length > 160 || label == "None" ||
           !["0","1"].contains allow || targets.length > 32 || !targets.all slot then return false
-    | "jump", [h,g,seat,actors] =>
+    | "jump", [h,g,seat,beat,actors] =>
+      if !positive beat || !beat.toNat?.any (· ≤ 64) then return false
       let selected := actors.splitOn "-"
       let ids := selected.filterMap String.toNat?
       if !positive h || !positive g || !["1","2","3"].contains seat || selected.length > 3 ||
@@ -120,10 +121,12 @@ private def inserted (k : String) :=
 #guard returned (inserted s!"forced.{tower}.1.4.2.skill.Recovery_C.1.1") exampleWorld exampleWorld
 #guard !returned (inserted s!"forced.{tower}.1.4.2.p.0") exampleWorld exampleWorld
 #guard !returned (inserted s!"forced.{tower}.1.4.2.skill.Recovery_C.2") exampleWorld exampleWorld
-#guard returned (inserted s!"jump.{tower}.1.4.11.12.2.2-3") exampleWorld exampleWorld
-#guard !returned (inserted s!"jump.{tower}.1.4.11.12.2.3-3") exampleWorld exampleWorld
-#guard !returned (inserted s!"jump.{tower}.1.4.11.12.0.2") exampleWorld exampleWorld
-#guard !returned (inserted s!"jump.{tower}.1.4.11.12.1.1-2-3-4") exampleWorld exampleWorld
+#guard !returned (inserted s!"jump.{tower}.1.4.11.12.2.0.2-3") exampleWorld exampleWorld
+#guard !returned (inserted s!"jump.{tower}.1.4.11.12.2.65.2-3") exampleWorld exampleWorld
+#guard returned (inserted s!"jump.{tower}.1.4.11.12.2.1.2-3") exampleWorld exampleWorld
+#guard !returned (inserted s!"jump.{tower}.1.4.11.12.2.2.3-3") exampleWorld exampleWorld
+#guard !returned (inserted s!"jump.{tower}.1.4.11.12.0.1.2") exampleWorld exampleWorld
+#guard !returned (inserted s!"jump.{tower}.1.4.11.12.1.1.1-2-3-4") exampleWorld exampleWorld
 #guard returned (inserted s!"grade.{tower}.1.4.11.12.2.1.p0") exampleWorld exampleWorld
 #guard !returned (inserted s!"grade.{tower}.1.9.11.12.2.1.p0") exampleWorld exampleWorld
 #guard !returned (inserted s!"grade.{tower}.1.4.11.12.2.1.p256") exampleWorld exampleWorld
@@ -403,7 +406,7 @@ private def fullCombo (n : Nat) (events : List Opening) : Bool := Id.run do
   return c.turn == toString (n+1) && repeats c d &&
     c.action == "act:BP_EnemyBattle_Ramasseur_C.1.FB_Ramasseur:Seq.SEQ_RamasseurCombo_Simple:0"
 
-private def validateImpact (log : List String) (events : List Opening) : Bool := Id.run do
+private def validateImpact (log : List String) (events : List Opening) (trial : String := "1/25") : Bool := Id.run do
   let mut h := ""
   let mut g := ""
   let mut proposal := ""
@@ -422,8 +425,9 @@ private def validateImpact (log : List String) (events : List Opening) : Bool :=
       confirmed := (serial,pair) :: confirmed
     if !line.contains "receipt" then continue
     let _ :: who :: turn :: enemy :: skill :: effect :: seat :: phase :: reaction :: _ ::
-        "hits" :: hitCount :: "trial" :: "1/25" :: "receipt" :: seq :: decision :: ticket :: rest := line
+        "hits" :: hitCount :: "trial" :: selection :: "receipt" :: seq :: decision :: ticket :: rest := line
       | return false
+    if selection != trial then return false
     let [own,peer] := ticket.splitOn "/" | return false
     if !positive own then return false
     if decision == "r" then
@@ -560,15 +564,110 @@ private def checkJump (path : String) (keys rows : List String) (pair : Bool) : 
       throw (IO.userError s!"Missing or reordered native jump events on {role}")
     IO.println s!"Verified early veto, manual hold and expiry on {role}. Nested test = {nested}. Additional nested attempt = {auto}."
 
+-- Limit this check to Hexga's completed turn. Never certify a later
+-- Cruler jump or the whole trial on the strength of these two receipts.
+private def hexgaTrace (rows orders : List String) (seat : String) : Option (List Opening) := do
+  let actor := "BP_EnemyBattle_Hexga_C.0.SC_Hexga"
+  let action := s!"act:{actor}:Seq.SEQ_Hexga_Skill_2:"
+  let turn := toString (orders.length+1)
+  -- Prove the prefix through effect three from the local action logs.
+  -- Confirm the exit separately on the relay, which samples both worlds.
+  let observed := rows.takeWhile (fun l => match l.splitOn " " with
+    | "enemy" :: _ :: n :: move :: _ => n == turn && move.startsWith ("act:" ++ actor ++ ":")
+    | _ => !l.startsWith "FAIL ")
+  guard (skipEvidence orders observed)
+  let mut contact := []
+  let mut pending : Option String := none
+  let mut damage := "-"
+  let mut cue := "-"
+  let mut step := 0
+  for row in observed do
+    let ["enemy",_,n,move,a,b,t,response,phase,hits] := row.splitOn " " | continue
+    if phase == "-" then continue
+    guard (turn == n && move == action ++ toString step && a == t && b == t && slot t)
+    if phase == "w" then
+      guard (step == 0 && response == s!":s{seat}:-" && hits == "-")
+      pending := some t
+      continue
+    guard (phase == "a" && pending == some t)
+    if step == 1 || step == 3 then
+      let prior := if step == 1 then "-#" else damage
+      guard (hits == prior ++ "010" || hits == prior ++ "011")
+      damage := hits
+      cue := (if step == 1 then "" else cue ++ ",") ++ "h" ++ t
+      contact := Opening.mk n move seat t cue hits :: contact
+    guard (response == s!":s{seat}:{cue}" && hits == damage)
+    step := step + 1
+  guard (step == 4)
+  return contact.reverse
+
+private def checkHexga (path : String) (keys rows : List String) : IO Unit := do
+  unless path.endsWith ".log" && keys == [s!"map.{tower}.arrive", s!"tower.{tower}.1.6.25", s!"battle.{tower}.1"] &&
+      rows.contains "PASS Automatic guest download matched both private host files." do
+    throw (IO.userError "Missing host download or seventh trial")
+  let some orders := skipOrders rows | throw (IO.userError "Missing skips")
+  for peer in ["Host","Guest"] do
+    unless rows.any (fun row =>
+      let f := (row.splitOn " ").filter (· != "")
+      (f.drop 1).take 6 == [peer,toString (orders.length+1),"BP_EnemyBattle_Hexga_C.0.SC_Hexga","-","0","-0"] &&
+      (f.drop 9).take 7 == ["hits","2","trial","7/25","receipt","2","r"]) do
+      throw (IO.userError s!"Missing Hexga completion on {peer}")
+  let seat := if rows.contains "PASS P2 defends all." then "2" else "1"
+  let base := path.take (path.length - 4)
+  let read := fun (side : String) => do
+    let text ← IO.FS.readFile (base ++ "/" ++ side ++ "-mail/defense.txt")
+    let some trace := hexgaTrace ((text.replace "\r" "").splitOn "\n") orders seat
+      | throw (IO.userError s!"Missing Hexga effects on {side}")
+    return trace
+  let left ← read "host"
+  let right ← read "join"
+  unless left == right && validateImpact rows left "7/25" do
+    throw (IO.userError "Hexga contacts or receipts did not match")
+  IO.println "Hexga only. Verified native hits on effects one and three and both reciprocal releases."
+
+-- The Cruler driver uses the normal third-stage trial, native jump
+-- inputs on both games and one manual counter request on the owner.
+private def checkCruler (path : String) (keys rows : List String) : IO Unit := do
+  let [arrive,trial,battle,jump] := keys | throw (IO.userError "Unexpected Cruler route")
+  let ["jump",_,_,turn,_,_,seat,"1",targets] := jump.splitOn "." | throw (IO.userError "No first-beat jump")
+  let heroes := targets.splitOn "-"
+  unless path.endsWith ".log" && arrive == s!"map.{tower}.arrive" && trial == s!"tower.{tower}.1.6.25" &&
+      battle == s!"battle.{tower}.1" && decisions 32 [jump] && heroes.length ≥ 2 &&
+      rows.contains "PASS Automatic guest download matched both private host files." do
+    throw (IO.userError "Missing shared checkpoint or wrong group jump")
+  let base := path.take (path.length - 4)
+  for (who,role) in [("Host","host"),("Guest","join")] do
+    let text ← IO.FS.readFile (base ++ "/" ++ role ++ "-mail/defense.txt")
+    let parts := (text.replace "\r" "").splitOn "\n"
+    let [input] := parts.filter (·.startsWith "jump input ") | throw (IO.userError "Expected one jump input")
+    let ["jump","input",time,ids] := input.splitOn " " | throw (IO.userError "Malformed jump input")
+    let owner := (who == "Host") == (seat == "1")
+    let requests := parts.filter (·.startsWith "counter request ")
+    unless time.toNat?.any (fun n => 3160 ≤ n && n < 3400) &&
+        (ids.splitOn ",").length == heroes.length && heroes.all (ids.splitOn ",").contains &&
+        requests == (if owner then [s!"counter request {heroes.length}"] else []) &&
+        !parts.any (·.startsWith "FAIL") do throw (IO.userError s!"Wrong Cruler input on {who}")
+    let valid := rows.any fun line => Id.run do
+      let _ :: peer :: n :: enemy :: seq :: _ :: control :: "a" :: results :: tail := line.splitOn " " | return false
+      let evades := results.splitOn ","
+      return peer == who && n == turn && enemy.startsWith "BP_EnemyBattle_Cruler_C." &&
+        seq == "Seq.SEQ_Cruler_JumpAOE" && control == "g" ++ seat &&
+        evades.length == heroes.length && heroes.all (fun i => evades.contains ("d" ++ i)) &&
+        tail.dropWhile (· != "script") == ["script","4","p",jump]
+    unless valid do throw (IO.userError s!"Missing live group contacts on {who}")
+  IO.println "Both games confirmed Cruler's jump contacts and one verified Party counter decision."
+
 def main (args : List String) : IO Unit := do
   let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
+  let hexga := flags == ["--hexga"]
+  let cruler := flags == ["--cruler"]
   let roles := flags == ["--roles"]
   let inventory := roles || flags == ["--inventory"]
   let effect := flags == ["--effect"]
   let jump := flags == ["--jump"] || flags == ["--jump-pair"]
   let move := if flags == ["--parry"] then "p" else if flags == ["--dodge"] then "d" else ""
   let defense := flags == ["--defense"] || flags == ["--combo"] || !move.isEmpty
-  unless flags == [] || flags == ["--tower-victory"] || inventory || effect || defense || jump do throw (IO.userError "Unknown option")
+  unless flags == [] || flags == ["--tower-victory"] || inventory || effect || defense || jump || cruler || hexga do throw (IO.userError "Unknown option")
   let mut head : Head := {}
   let mut keys := []
   let mut host := []
@@ -634,6 +733,10 @@ def main (args : List String) : IO Unit := do
     checkEffects path keys.reverse observedHost observedGuest
   else if defense then
     checkDefense (flags == ["--combo"]) move path keys.reverse rows
+  else if hexga then
+    checkHexga path keys.reverse rows
+  else if cruler then
+    checkCruler path keys.reverse rows
   else if jump then
     checkJump path keys.reverse rows (flags == ["--jump-pair"])
   else if !flags.isEmpty then

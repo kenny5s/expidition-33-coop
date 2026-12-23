@@ -111,10 +111,10 @@ function Menu.read(folder)
                             defense[kind=="J" and "interact" or "pick"]={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp)}
                             text=rest
                         elseif text:sub(1,1)=="Y" then
-                            local load,serial,stamp,h,g,heroes,rest=text:match(
-                                "^Y([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([%d%-]+) (W0%.0%.0 R.+)$")
+                            local load,serial,stamp,h,g,beat,heroes,rest=text:match(
+                                "^Y([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([1-9]%d*)%.([%d%-]+) (W0%.0%.0 R.+)$")
                             if not load or #load>10 or #serial>10 or #stamp>10 or #h>10 or #g>10 or
-                                #heroes>8 or localSeat or defense.seat==0 then return nil end
+                                #heroes>8 or tonumber(beat)>64 or localSeat or defense.seat==0 then return nil end
                             local prior,count=0,0
                             for actor in (heroes.."-"):gmatch("(%d*)%-") do
                                 local n=tonumber(actor)
@@ -123,7 +123,7 @@ function Menu.read(folder)
                             end
                             if count<1 or count>3 then return nil end
                             defense.jump={load=tonumber(load),serial=tonumber(serial),tick=tonumber(stamp),
-                                h=tonumber(h),g=tonumber(g),heroes=heroes}
+                                h=tonumber(h),g=tonumber(g),beat=tonumber(beat),heroes=heroes}
                             text=rest
                         elseif text:sub(1,1)=="Q" then
                             local load,serial,stamp,h,g,n,code,track,rest=text:match(

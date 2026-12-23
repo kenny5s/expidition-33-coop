@@ -166,4 +166,35 @@ theorem grant_requires_pause_and_live_ticket {s d c expires owned}
 
 end Barrier
 
+/- The same enemy can deal damage from a latent camera or during a
+   synchronous ActivateActionEffect. Only the latter has a qualified
+   post-return increment. A different actor supplies no such evidence. -/
+namespace EffectReturn
+
+structure Call where
+  owner : Nat
+  turn : Nat
+  skill : String
+  effect : Nat
+  deriving DecidableEq
+
+def completed (c : Call) : Call := { c with effect := c.effect + 1 }
+
+def accepts (start poll : Call) (returns : List Call) (finished : Bool) : Prop :=
+  finished = true ∧ (returns = [] ∧ poll = start ∨
+    returns = [completed start] ∧ poll = completed start)
+
+theorem changed_requires_one_callback {start poll rs finished}
+    (a : accepts start poll rs finished) (changed : poll ≠ start) :
+    finished = true ∧ rs = [poll] ∧ poll.owner = start.owner ∧
+    poll.turn = start.turn ∧ poll.skill = start.skill ∧ poll.effect = start.effect + 1 := by
+  rcases a with ⟨ready, ⟨_, h⟩ | ⟨h, rfl⟩⟩
+  · exact False.elim (changed h)
+  · exact ⟨ready, h, rfl, rfl, rfl, rfl⟩
+
+theorem repeated_blocked (start poll a b : Call) (done : Bool) :
+    ¬ accepts start poll [a,b] done := by simp [accepts]
+
+end EffectReturn
+
 end Coop.HostImpact

@@ -195,6 +195,35 @@ internal static class JumpGroupTests
                 "only the verification phase authorizes the native continuation");
             check(h.DoString("return not paused and effects==2").Boolean && g.DoString("return not paused and effects==2").Boolean,
                 $"each approved jumper spends exactly one counter on both copies for P{(host?1:2)}");
+
+            Deliver(h,a.Step(true,Snapshot(h),Snapshot(g),13,PadLayout.Pair)!);
+            Deliver(g,b.Step(false,Snapshot(g),Snapshot(h),14,PadLayout.Pair)!);
+            check(Snapshot(h).Script==null && Snapshot(g).Script==null,
+                "retirement clears both counter requests without ending the enemy action");
+            owner.DoString("receive(hs,true,false,false) evade(ally,as,true) tick()");
+            viewer.DoString("receive(hs,true,false,false) evade(ally,as,false) tick()");
+            var later=Snapshot(owner);
+            string key=later.Script!.Key;
+            check(key.EndsWith(".2.3",StringComparison.Ordinal) && later.Script.Serial==3 &&
+                CombatChoice.Agree(PadLayout.Pair,Snapshot(h),Snapshot(g),key) &&
+                !CombatChoice.Agree(PadLayout.Pair,Snapshot(h),Snapshot(g),key[..^1]+"2-3") &&
+                !CombatChoice.Agree(PadLayout.Pair,Snapshot(h),Snapshot(g),offer.Script.Key),
+                "an earlier evade cannot authorize a hero hit on the second group beat");
+            var next=receiver.Step(!host,Snapshot(viewer),later,15,PadLayout.Pair)!;
+            check(next.EndsWith(".2.3 "),"the second proposal carries the correct beat and surviving jumper");
+            var stale=next[..^5]+".1.3 ";
+            Poll(viewer,stale+"W0.0.0 ");
+            Poll(viewer,stale+"W0.0.0 ");
+            check(Snapshot(viewer).Script==null,"the same load, request serial and opening cannot authorize a previous beat");
+            Poll(viewer,next+"W0.0.0 ");
+            if (Snapshot(viewer).Script==null) Poll(viewer,next+"W0.0.0 ");
+            check(Snapshot(viewer).Script?.Key==key,"the second group window can be prepared independently");
+            Deliver(h,a.Step(true,Snapshot(h),Snapshot(g),16,PadLayout.Pair)!);
+            Deliver(g,b.Step(false,Snapshot(g),Snapshot(h),17,PadLayout.Pair)!);
+            Deliver(h,a.Step(true,Snapshot(h),Snapshot(g),18,PadLayout.Pair)!);
+            Deliver(g,b.Step(false,Snapshot(g),Snapshot(h),19,PadLayout.Pair)!);
+            check(h.DoString("return not paused and effects==3").Boolean && g.DoString("return not paused and effects==3").Boolean,
+                "a second jump releases only the surviving jumper and cannot replay the first two counters");
         }
     }
 }

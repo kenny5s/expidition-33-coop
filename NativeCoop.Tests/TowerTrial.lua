@@ -1,6 +1,6 @@
 -- Explicit -FirstTrial only. Embedded into a fresh dual-game private
--- launcher after the profile marker check. No actions beyond trial 1.
-local function firstTrial(config,entry)
+-- launcher after the profile marker check. Trial 7 requires the dedicated Cruler test.
+local function firstTrial(config,entry,cruler)
     if config.role~="host" then return end
     local step=entry.step
     local since,opened,advanced,selected,blocked
@@ -40,10 +40,10 @@ local function firstTrial(config,entry)
             d:OnNextClicked(box.WBP_GM_PromptGeneric_Confirm)
         elseif count==26 and frame.reason=="painting" then
             local row
-            box.CurrentChoiceWidgets:ForEach(function(i,item) if i==1 then row=item:get() end end)
-            assert(valid(row),"no first row")
+            box.CurrentChoiceWidgets:ForEach(function(i,item) if i==(cruler and 7 or 1) then row=item:get() end end)
+            assert(valid(row),"no test row")
             selected=true
-            log("host first of 25")
+            log(cruler and "host seventh of 25" or "host first of 25")
             box:OnChoiceClicked(row)
         end
     end

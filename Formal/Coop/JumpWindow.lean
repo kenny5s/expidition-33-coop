@@ -107,10 +107,11 @@ structure Report where
   hostOpening : Nat
   guestOpening : Nat
   seat : Nat
+  beat : Nat
   deriving DecidableEq
 
 def covered (r : Report) (asked : List Nat) : Bool :=
-  decide (2 ≤ r.heroes.length ∧ r.heroes.length ≤ 3 ∧ r.heroes.Nodup ∧
+  decide (1 ≤ r.beat ∧ r.beat * r.heroes.length ≤ 128 ∧ 2 ≤ r.heroes.length ∧ r.heroes.length ≤ 3 ∧ r.heroes.Nodup ∧
     (r.contacts.map Prod.fst).Nodup ∧ r.contacts.length = r.heroes.length ∧
     asked ≠ [] ∧ asked.Pairwise (· < ·)) &&
     r.heroes.all (fun i => (r.contacts.map Prod.fst).contains i) &&
@@ -118,7 +119,7 @@ def covered (r : Report) (asked : List Nat) : Bool :=
 
 def grant (localReport peer : Report) (asked : List Nat) (hero : Nat)
     (w : Window) (p : Permission) : Window × List Event :=
-  if localReport == peer && covered localReport asked && asked.contains hero && w.key.hero == hero
+  if localReport == peer && covered localReport asked && asked.contains hero && w.key.hero == hero && localReport.beat == w.key.beat
   then release w p else (w, [])
 
 theorem pending_contact (r q : Report) (asked : List Nat) (hero target : Nat) (w : Window)
@@ -135,26 +136,40 @@ theorem pending_contact (r q : Report) (asked : List Nat) (hero target : Nat) (w
 
 theorem only_requested_evades (r q : Report) (asked : List Nat) (hero : Nat)
     (w : Window) (p : Permission) (effect : damage ∈ (grant r q asked hero w p).2) :
-    r = q ∧ hero ∈ asked ∧ (hero,true) ∈ r.contacts ∧ w.key.hero = hero ∧
+    r = q ∧ hero ∈ asked ∧ (hero,true) ∈ r.contacts ∧ w.key.hero = hero ∧ r.beat = w.key.beat ∧
       w.live ∧ w.requested ∧ p.verified ∧ p.presented ∧ p.earned := by
   unfold grant at effect
   split at effect
   · rename_i permitted
     simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at permitted
-    obtain ⟨⟨⟨eq,ok⟩,member⟩,key⟩ := permitted
+    obtain ⟨⟨⟨⟨eq,ok⟩,member⟩,key⟩,beat⟩ := permitted
     simp only [covered, Bool.and_eq_true] at ok
     have evades := List.all_eq_true.mp ok.2 hero member
     simp only [Bool.and_eq_true, List.contains_iff_mem] at evades
     obtain ⟨_,live,req,_,verified,presented,earned⟩ := damage_authorized w p effect
-    exact ⟨eq, member, evades.2, key,
+    exact ⟨eq, member, evades.2, key, beat,
            live,req,verified,presented,earned⟩
   · simp at effect
 
-#guard covered ⟨[2,3],[(2,true),(3,true)],11,12,1⟩ [2,3]
-#guard covered ⟨[2,3],[(3,false),(2,true)],11,12,1⟩ [2]
-#guard !(covered ⟨[2,3],[(2,true)],11,12,1⟩ [2])
-#guard !(covered ⟨[2,3],[(2,true),(2,true)],11,12,1⟩ [2])
-#guard !(covered ⟨[2,3],[(2,true),(3,false)],11,12,1⟩ [3])
+theorem earlier_beat_blocked (r q : Report) (asked : List Nat) (hero : Nat)
+    (w : Window) (p : Permission) (earlier : r.beat < w.key.beat) :
+    grant r q asked hero w p = (w, []) := by
+  simp [grant, Nat.ne_of_lt earlier]
+
+theorem different_reports_blocked (r q : Report) (asked : List Nat) (hero : Nat)
+    (w : Window) (p : Permission) (stale : r.beat ≠ q.beat) :
+    grant r q asked hero w p = (w, []) := by
+  have ne : r ≠ q := fun eq => stale (congrArg Report.beat eq)
+  simp [grant, ne]
+
+#guard covered ⟨[2,3],[(2,false),(3,true)],11,12,1,2⟩ [3]
+#guard !(covered ⟨[2,3],[(2,false),(3,true)],11,12,1,2⟩ [2])
+#guard !(covered ⟨[2,3],[(2,true),(3,true)],11,12,1,65⟩ [2])
+#guard covered ⟨[2,3],[(2,true),(3,true)],11,12,1,1⟩ [2,3]
+#guard covered ⟨[2,3],[(3,false),(2,true)],11,12,1,1⟩ [2]
+#guard !(covered ⟨[2,3],[(2,true)],11,12,1,1⟩ [2])
+#guard !(covered ⟨[2,3],[(2,true),(2,true)],11,12,1,1⟩ [2])
+#guard !(covered ⟨[2,3],[(2,true),(3,false)],11,12,1,1⟩ [3])
 
 end Party
 end Coop.JumpWindow
