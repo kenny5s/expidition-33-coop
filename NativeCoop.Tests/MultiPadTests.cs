@@ -23,6 +23,9 @@ internal static class MultiPadTests
         vm.Globals["launchId"] = mailbox.Id;
         foreach (var (page, row, label, action) in new[]
         {
+            ("pads",3,"Share Reactions","shared"), ("shared",1,"Host P1 and P2","sharehost"),
+            ("shared",2,"Guest P2 and P3","shareguest"), ("heroes",3,"Role Options","policy"),
+            ("policy",1,"Toggle Available Only","restrict"), ("policy",2,"Check Pads","test"),
             ("home", 2, "Multiplayer", "multi"), ("main", 1, "Host", "host"),
             ("layout", 1, "Host 1   Guest 1", "pair"), ("layout", 2, "Host 2   Guest 1", "twohost"),
             ("layout", 3, "Host 1   Guest 2", "twoguest"), ("layout", 4, "Back", "back"),
@@ -53,6 +56,70 @@ internal static class MultiPadTests
         }
         foreach (var code in new[] { "0+2", "2+0", "2+2", "3+1", "1+3", "01+1", "-1+2", "1+2+3" })
             Invalid(() => PadLayout.Parse(code), $"reject unsupported layout {code}");
+        foreach (var layout in new[]{PadLayout.SharedHost,PadLayout.SharedGuest})
+        {
+            bool host=layout.Host==2;
+            vm.Globals["packed"]=$"1000 {mailbox.Id} 1 campaignhost host D2.{layout.Host}.3.0 S12345678 W0.0.0 R+!123/Party/Alex/Alex/Alex|Live\n";
+            vm.Globals["partner"]=layout.Partner;
+            check(vm.DoString("""
+                lobby=packed
+                local a=menu.read("").defense
+                return a.availableOnly and a.names[2]=="Alex" and a.partner==partner and
+                    a.sharedName=="P2 Alex + P"..partner.." Alex"
+                """).Boolean,"combined HUD names both distinct local seats even with identical labels");
+            var backend=new TestBackend(host ? 1 : 0);
+            using var set=new ControllerSet(backend,layout,host);
+            check(backend.Reserved==(host ? 6 : 3) && !set.Poll().Check.Ready,
+                $"{layout.Code} reserves peer and virtual P2 in XInput order without claiming the physical helper");
+            backend.Mask=15;
+            backend.Inputs[1]=A;
+            set.Poll();
+            backend.Inputs[layout.Partner-1]=LB;
+            backend.Inputs[3]=LB;
+            set.Poll();
+            backend.Inputs[layout.Partner-1]=default;
+            backend.Inputs[3]=default;
+            var ready=set.Poll();
+            check(ready.Check.Ready && ready.Local==default,"both physical controllers confirm without echoing virtual P2");
+            backend.Inputs[layout.Partner-1]=A;
+            backend.Inputs[3]=B;
+            var both=set.Poll().Local;
+            check(both==(host ? new Pads(A,B) : new Pads(B,A)),"P2 name follows physical slot four");
+            string header=host ? "!H" : "!G";
+            var cue=State.Parse($"Zone@1 B 1 act:Boss:Wave:0 {header}:1:30:epp:aaa:000:2,3:2,3:-:-:g2:-:a11.12 Boss:30:1:0:1 Lune:60:2:1:2 Verso:70:3:1:1");
+            var shared=new SharedReaction();
+            PadState Submit(Pads values,bool agreed=true,State? state=null)
+            {
+                var report=shared.Sample(layout,host,state??cue,values,agreed);
+                set.Shared(report);
+                return backend.Outputs[1];
+            }
+            check(Submit(both)==default && Submit(default)==default &&
+                Submit(new(A)).Buttons==A.Buttons && Submit(new(default,B)).Buttons==B.Buttons &&
+                Submit(both)==new PadState(0x3000,244,33,0,0,0,0),"either local pad can act once armed, with no movement axes");
+            check(Submit(new(Start,Start))==default && Submit(both,false)==default && Submit(both)==default &&
+                Submit(default)==default && Submit(both,true,World)==default,"shared inputs cannot send START, survive stalls or navigate");
+            var qte=State.Parse($"Zone@1 B 1 act:Verso:Recovery:0 {header}:1:32:ep:aa:00:1:-:-:-:q2:-:a11.12 Boss:30:1:0:1 Verso:70:3:1:1");
+            var solo=State.Parse($"Zone@1 B 1 act:Boss:Strike:0 {header}:1:34:ep:aa:00:2:2:2:-:s2:-:a15.16 Boss:30:1:0:1 Verso:70:3:1:1");
+            var individual=State.Parse(cue.Text.Replace("g2:-:a11.12","i2:-"));
+            foreach (var claim in new[]{cue,qte,solo,individual})
+            {
+                check(Submit(both,true,claim)==default && Submit(default,true,claim)==default &&
+                    Submit(both,true,claim).Buttons==0x3000,"every fresh P2 opening requires release before joining "+claim.Battle!.Cue);
+                check(shared.Sample(layout,!host,claim,both,true)==default,"a different computer cannot contribute to shared P2");
+            }
+            check(Submit(default,true,State.Parse(cue.Text.Replace("g2:","g1:")))==default &&
+                Submit(both,true,State.Parse(cue.Text.Replace("g2:","g1:")))==default,"exclusive role grants no joint controls");
+            backend.Mask=7;
+            check(set.Poll().Check is {Ready:false,Revision:1},"spare physical port loss revokes the combined stream");
+            var room=new Roster(layout,true,true).Bind([ControlRole.Verso,ControlRole.Lune],2);
+            check(room.Controllers(ControlRole.Party).Count()==2 && room.Controllers(ControlRole.Lune).Count()==2 &&
+                room.Controllers(ControlRole.Party).All(p=>p.Pc==(host?0:1)),"both grants stay on the selected computer");
+            var invite5=new Invite(new(IPAddress.Loopback,3334),new byte[32],new byte[32],layout,2);
+            check(Invite.Parse(invite5.ToString()).Layout==layout,"joint reaction invite round-trips");
+            Invalid(()=>Invite.Parse(invite5.ToString().Replace("e33-v5","e33-v4")),"joint layout cannot be downgraded");
+            Invalid(()=>Invite.Parse(invite5.ToString().Replace(layout.Code,"2+1")),"ordinary counts cannot claim joint mode");
+        }
         var timing = new DefenseTiming();
         for (var ack = 100; ack <= 400; ack += 100) timing.Record(ack + 160, ack);
         check(timing.LeadMs == 80, "head start uses recent one-way estimates");

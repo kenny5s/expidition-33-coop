@@ -32,8 +32,10 @@ internal sealed class ControllerSet : IDisposable
     readonly PadConfirmation confirmation;
     readonly Lock gate = new();
     Pads last;
+    PadState lastShared;
 
-    internal static bool CanStart(PadLayout layout, bool host, int connected) => host
+    internal static bool CanStart(PadLayout layout, bool host, int connected) => layout.SharesHere(host)
+        ? connected==(host ? 1 : 0) : host
         ? connected == layout.Mask(true)
         : (connected & ~layout.Mask(false)) == 0;
 
@@ -48,9 +50,15 @@ internal sealed class ControllerSet : IDisposable
             int occupied = 0;
             for (int i = 0; i < 4; i++) if (backend.Read(i) != null) occupied |= 1 << i;
             if (!CanStart(layout, host, occupied))
-                throw new InvalidOperationException(host ? $"Connect only {layout.Slots(true)} before hosting."
+                throw new InvalidOperationException(layout.SharesHere(host) && host ? "Connect only P1 before reserving shared P2." :
+                    host ? $"Connect only {layout.Slots(true)} before hosting."
                     : "Unplug controllers before reserving host slots.");
-            for (int i = 0; i < layout.Count(!host); i++) backend.Reserve(layout.First(!host) + i);
+            // On the dual side keep physical P1 (host) or P3 (guest).
+            // Slot 2 is a virtual reaction pad. The second physical input
+            // always uses XInput slot 4, outside the mod's three positions.
+            for (int i=0; i<layout.Total; i++)
+                if ((layout.Mask(!host)&(1<<i))!=0 || layout.SharesHere(host) && i==1)
+                    backend.Reserve(i);
         }
         catch
         {
@@ -69,8 +77,25 @@ internal sealed class ControllerSet : IDisposable
             {
                 if (backend.Read(i) is not { } input) continue;
                 connected |= 1 << i;
+                if (layout.SharesHere(host))
+                {
+                    if (i==3) local=host ? local with {Second=input} : local with {First=input};
+                    if (i==layout.Partner-1) local=host ? local with {First=input} : local with {Second=input};
+                    continue;
+                }
                 if ((layout.Mask(host) & (1 << i)) != 0)
                     local = i == layout.First(host) ? local with { First = input } : local with { Second = input };
+            }
+            if (layout.SharesHere(host))
+            {
+                bool missing=(connected&8)==0;
+                connected &= 7;
+                if (missing) connected &= ~2;
+                var check=confirmation.Poll(connected,local);
+                if (missing)
+                    check=check with { Prompt=host ? "Connect second pad as XInput 4 for shared P2" :
+                        "Connect P3 first, then XInput 4 for shared P2" };
+                return (check,local);
             }
             return (confirmation.Poll(connected, local), local);
         }
@@ -86,6 +111,13 @@ internal sealed class ControllerSet : IDisposable
             backend.Write(layout.First(!host) + i, pads[i]);
             last = i == 0 ? last with { First = pads.First } : last with { Second = pads.Second };
         }
+    }
+
+    public void Shared(PadState pad)
+    {
+        if (!layout.SharesHere(host) || lastShared==pad) return;
+        backend.Write(1,pad);
+        lastShared=pad;
     }
 
     public void Dispose() => backend.Dispose();
@@ -170,7 +202,12 @@ internal sealed class WindowsPads : IPadBackend
     }
 }
 
-internal sealed class WindowsGame : IPlayer
+internal interface ISharedReaction
+{
+    void Shared(PadState pad);
+}
+
+internal sealed class WindowsGame : IPlayer, ISharedReaction
 {
     [DllImport("user32.dll")]
     static extern IntPtr GetForegroundWindow();
@@ -264,5 +301,6 @@ internal sealed class WindowsGame : IPlayer
         if (!host && correction != null) bridge.Correct(correction);
     }
 
+    public void Shared(PadState pad) => controllers.Shared(Focused() ? pad : default);
     public void Dispose() => controllers.Dispose();
 }

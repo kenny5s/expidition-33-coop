@@ -141,6 +141,12 @@ end
 
 function Campaign.solo() return id~=nil and solo end
 function Campaign.active() return id~=nil and not solo end
+-- ForceLoadLastSave can return while the old title widgets and world
+-- are being torn down. They are not safe to sample just because no
+-- LoadMap pre-hook has fired yet. Only the post-hook ends this interval.
+function Campaign.waitingForWorld()
+    return id~=nil and (phase=="loading" or phase=="native") and (not worldSeen or travelling)
+end
 function Campaign.ready() return id==nil or phase=="loaded" end
 function Campaign.failed() if id then status("failed") end end
 return Campaign

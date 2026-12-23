@@ -6,7 +6,8 @@ local pages = {
     single={{"Back","back"}},
     campaignsolo={},
     main={{"Host","host"},{"Join","join"},{"Controllers","controllers"},{"Back","back"}},
-    pads={{"Host Setup","host"},{"Guest Setup","join"},{"Back","back"}},
+    pads={{"Host Setup","host"},{"Guest Setup","join"},{"Share Reactions","shared"},{"Back","back"}},
+    shared={{"Host P1 and P2","sharehost"},{"Guest P2 and P3","shareguest"},{"Back","back"}},
     layout={{"Host 1   Guest 1","pair"},{"Host 2   Guest 1","twohost"},{"Host 1   Guest 2","twoguest"},{"Back","back"}},
     invite={{"Paste Invite","paste"},{"Back","back"}},
     p1={{"Open Lobby","open"},{"Players","players"},{"Group Defense","defense"},{"Back","back"}},
@@ -193,6 +194,11 @@ function Menu.read(folder)
                     text=tail
                 end
                 if text:sub(1,1)=="R" and text:find("|",1,true) then
+                    if text:sub(1,2)=="R+" then
+                        if defense.total~=3 or page~="campaignhost" and page~="campaignjoin" then return nil end
+                        defense.partner=defense.hosts==2 and 1 or 3
+                        text="R"..text:sub(3)
+                    end
                     if text:sub(1,2)=="R!" then
                         if page~="campaignhost" and page~="campaignjoin" then return nil end
                         defense.availableOnly=true
@@ -222,6 +228,13 @@ function Menu.read(folder)
                     if #names~=defense.total or table.concat(names,"/")~=list then return nil end
                     if defense.edit and (defense.edit.revision~=(defense.roleRevision or 0)+1 or
                         defense.edit.prior~=(defense.heroes or "000000")..defense.seat) then return nil end
+                    if defense.partner then
+                        local function player(i)
+                            local tag="P"..i
+                            return tag..(names[i]==tag and "" or " "..names[i])
+                        end
+                        defense.sharedName=player(2).." + "..player(defense.partner)
+                    end
                     defense.slots,defense.names,defense.room=slots,names,room
                     note=status
                 end
@@ -456,6 +469,7 @@ function Menu.draw(world,pc,title,tick,group)
             labels[i]="P"..i..(value=="P"..i and "" or " "..value)
         end
         local owners="Slots  "..controls.slots:sub(1,1).." / "..controls.slots:sub(2,2).." / "..controls.slots:sub(3,3)
+        if controls.partner then owners=owners.."    P2 with P"..controls.partner end
         local room=title and controls.room.."    "..owners.."\n" or ""
         note=room..table.concat(labels,"    ").."\n"..note
     end

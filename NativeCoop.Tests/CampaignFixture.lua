@@ -79,11 +79,14 @@ function testCampaign(allowed)
     order("load",1)
     assert(calls==1 and sm.SelectedSlot==3)
     local function complete(n)
+        assert(campaign.waitingForWorld())
         for i=1,5 do campaign.observe({mode="W"}) end
         expect("loading "..n)
         campaign.before()
         campaign.observe({mode="M"})
+        assert(campaign.waitingForWorld())
         campaign.after()
+        assert(not campaign.waitingForWorld() and not campaign.ready())
         for i=1,3 do campaign.observe({mode="W"}) end
         expect("loaded "..n)
     end

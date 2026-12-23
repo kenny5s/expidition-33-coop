@@ -430,6 +430,8 @@ internal static class CampaignTests
         }
         check(hp.Output == default && gp.Output == default, "campaign disconnect releases pads");
         await Integrated(check, folder, source, account);
+        foreach (var shared in new[]{PadLayout.SharedHost,PadLayout.SharedGuest})
+            await Integrated(check,Directory.CreateDirectory(Path.Combine(folder,shared.Code)).FullName,source,account,shared);
     }
 
     sealed class SimulatedEngine
@@ -462,7 +464,7 @@ internal static class CampaignTests
         }
     }
 
-    static async Task Integrated(Action<bool,string> check, string folder, string source, string account)
+    static async Task Integrated(Action<bool,string> check, string folder, string source, string account,PadLayout? shared=null)
     {
         using var timeout = new CancellationTokenSource(30000);
         var token = timeout.Token;
@@ -484,8 +486,17 @@ internal static class CampaignTests
         var delay=NetworkSimulation.Parse(["--latency","40/80","--jitter","15","--seed","42"]);
         await using var g = new Lobby(gd, build, guest,delay);
         await h.Choose("multi");
-        await h.Choose("host");
-        await h.Choose("pair");
+        if (shared==null)
+        {
+            await h.Choose("host");
+            await h.Choose("pair");
+        }
+        else
+        {
+            foreach (var key in new[]{"controllers","shared",shared.Host==2 ? "sharehost" : "shareguest","defense","one","seat2"})
+                await h.Choose(key);
+            check(h.Page=="p1" && h.Defender==2 && hd.Player!.Layout==shared,"private host selects local shared response layout");
+        }
         await h.Choose("open");
         check(h.Page == "p1", "campaign fails closed before proof of isolation");
         hostEngine.Poll(h);
@@ -553,6 +564,49 @@ internal static class CampaignTests
                 "both Lua load acknowledgments restore a host-led campaign");
         }
         await Confirm();
+        if (shared!=null)
+        {
+            var left=hd.Player!;
+            var right=gd.Player!;
+            var sourcePad=shared.Host==2 ? left : right;
+            var observer=shared.Host==2 ? right : left;
+            int Observed() => shared.Host==2 ? observer.Outputs.Second.Buttons : observer.Outputs.First.Buttons;
+            check(g.RosterSettings.StartsWith("R+123/") && g.RosterSettings==h.RosterSettings &&
+                sourcePad.SharedButtons==0 && observer.SharedButtons==0,
+                "shared mode starts after automatic transfer with independent names and no joint movement");
+            int seq=100;
+            void Frame()
+            {
+                seq++;
+                State Opening(bool owner) => State.Parse($"Zone@1 B 1 act:Boss:Wave:0 !{(owner?'H':'G')}:1:{seq}:epp:aaa:000:2,3:2,3:-:-:g2:-:a{(owner?"11.12":"12.11")} Boss:30:1:0:1 Lune:60:2:1:2 Verso:70:3:1:1");
+                left.Scene=Opening(true);
+                right.Scene=Opening(false);
+            }
+            async Task WaitFor(int buttons)
+            {
+                int limit=seq+140;
+                do
+                {
+                    Frame();
+                    await h.Advance();
+                    await g.Advance();
+                    await Task.Delay(16,token);
+                    if (seq>limit) throw new Exception($"Shared {shared.Code}: expected {buttons} saw {sourcePad.SharedButtons}/{Observed()} in {h.Note} and {g.Note}");
+                } while (sourcePad.SharedButtons!=buttons || Observed()!=buttons);
+            }
+            for(int i=0;i<22;i++) {Frame();await Task.Delay(16,token);}
+            sourcePad.Buttons=0x1010;
+            await WaitFor(0x1000);
+            sourcePad.SecondButtons=0x2000;
+            await WaitFor(0x3000);
+            sourcePad.Buttons=0;
+            await WaitFor(0x2000);
+            sourcePad.Check=new(false,1,"Disconnected P2");
+            await WaitFor(0);
+            check(observer.SharedButtons==0 && sourcePad.Outputs==default,
+                $"{shared.Code} joined reactions travel to the remote P2 only and release after controller loss");
+            return;
+        }
         gd.Player!.Check=new(false,1,"P2 disconnected");
         await SpinUntil(()=>g.Status?.Phase=="verify" && h.Status?.Phase=="controllers" &&
             gd.Player.Output==default && hd.Player!.Output==default);

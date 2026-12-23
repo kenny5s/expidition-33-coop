@@ -559,6 +559,14 @@ foreach (var role in new[] { "host", "join" })
         tick()
         assert(not pawn.location)
         target=nil
+        local old,trace,read=campaign.waitingForWorld,combat_trace.poll,world.GetAddress
+        local calls=0
+        campaign.waitingForWorld=function() return true end
+        combat_trace.poll=function() calls=calls+1 end
+        world.GetAddress=function(self) calls=calls+1 return read(self) end
+        tick() tick()
+        assert(calls==0 and line:find('idle waiting for campaign'))
+        campaign.waitingForWorld,combat_trace.poll,world.GetAddress=old,trace,read
         beforeLoad()
         assert(line:find('Lumiere@1 M loading'))
         tick()
@@ -816,8 +824,12 @@ sealed class TestDevices(PadState pad) : ILobbyDevices
     public Invite Paste() => Invite ?? throw new FormatException();
 }
 
-sealed class Fake(State? state, PadState pad) : IPlayer
+sealed class Fake(State? state, PadState pad) : IPlayer, ISharedReaction
 {
+    public volatile int Buttons = pad.Buttons;
+    public volatile int SecondButtons = -1;
+    public volatile int SharedButtons;
+    public void Shared(PadState reaction) => SharedButtons=reaction.Buttons;
     public int NameButtons { get; set; }
     public PadLayout Layout { get; init; } = PadLayout.Pair;
     readonly Lock sync = new();
@@ -835,7 +847,8 @@ sealed class Fake(State? state, PadState pad) : IPlayer
     public PadState Additional { get; set; }
     public int Corrections;
     public State? Update => last.Correction;
-    public (State?, Pads, PadCheck) Capture(long now) => (Scene, new(pad, Additional), Check);
+    public (State?, Pads, PadCheck) Capture(long now) => (Scene,
+        new(pad with {Buttons=(ushort)Buttons}, SecondButtons<0 ? Additional : Additional with {Buttons=(ushort)SecondButtons}), Check);
     public void Apply(Pads p, State? target)
     {
         if (target != null) Interlocked.Increment(ref Corrections);

@@ -23,6 +23,17 @@ For either multiplayer mode, use the same new ZIP on both PCs. Set up [players a
 
 Check the room name, players, party order and round-trip time on the title screen before loading. For example, **Slots 1 / 3 / 2** gives the second character to P3. During play, a compatible HUD shows latency and the active player's name and pad during supported turns, attacks and defenses. **Controller assignment unavailable** means the bridge could not match a character to the party. A name is only a label. A guest cannot claim a host pad by using the same name.
 
+### Share reactions on two local controllers
+
+This experimental **Campaign** option uses three physical controllers across two computers. Ordinary Host layouts stay separate. Both players on the selected PC can respond for every character assigned to **P2**, including Party when P2 is the group defender. The other assignments remain exclusive. P1 still handles choices and navigation.
+
+1. Start with just P1 connected to the host and no controller connected to the guest. On the host select **Multiplayer → Controllers → Share Reactions**. Choose **Host P1 and P2** or **Guest P2 and P3**.
+2. For host sharing, attach the second host controller when prompted. For guest sharing, wait for the guest to paste the invitation, then connect the P3 controller first and the P2 controller second. The dual PC uses its fourth Windows controller slot as physical input for a virtual P2. A third player on the other PC uses the regular setup. Keep extra controllers disconnected.
+3. Confirm each physical controller with LB when prompted. Name the controllers separately. Assign characters to **P2** in the lobby or on the Team screen. Choose **Group Defense → One Defender → Player 2** to share Party.
+4. Release the face buttons, bumpers and triggers between openings. A fresh reaction from either local controller reaches P2. Both players share the same timing window. The helper also keeps their own assignments. In **Individual** defense, one helper press can therefore affect both assigned heroes.
+
+The game still sees physical inputs directly. Shared P2 forwards face buttons, bumpers and triggers only during supported reactions. It cannot navigate with the extra pad. The connection and controller routing have been tested with simulated devices. Windows slot order, Steam Input and behavior with real controllers still need a playtest.
+
 The bridge applies the lobby order in memory during combat and restores the prior settings when combat ends. Avoid changing the original mod's assignments while connected. **Waiting for attack QTE**, **Waiting for defense** or **Waiting for matching combat controls** means remote input is paused during a disagreement. Local play can continue. If it persists, follow the checkpoint recovery steps below.
 
 ### During a private campaign battle

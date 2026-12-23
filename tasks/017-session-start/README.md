@@ -12,6 +12,8 @@ Start every private campaign with the host's current checkpoint. Disclose automa
 
 ## Verification
 
+During private checkpoint tests, two games exited unexpectedly during launch or load. The logs did not identify a cause. The bridge now suppresses world reads from the instant it requests a load through the post-travel callback, including the gap before the engine's pre-travel hook. The fixture checks the full interval. In the next private two-instance test both copies loaded and agreed on the first two damage outcomes, then stopped safely on a turn approval timeout. This confirms the guarded load path without establishing the cause of the earlier exits.
+
 A Windows sharing conflict on an isolated dual run stopped the test driver as the guest's campaign order changed. The driver now opens a read-only handle that permits replacement. The publisher waits at most ten 10 ms intervals on a sharing conflict when renaming the already flushed campaign order. A persistent lock leaves the previous order intact. An unavailable order never confirms a load. This retry does not apply to save files or bypass the two-file comparison.
 
 On the campaign-5 changes over `8d41f2b`, the two real Steam games confirmed their profiles and the same roles. The guest began with an empty slot and installed a byte-identical slot and index before either game reached Live. The dual driver staggered the loads by 15 seconds. Both reached Clea’s Tower and matched turn two after guest P2 performed Follow Up. Both closed and the harness removed its private content link. The initial trace check expected two damage notifications. [The corrected check](../002-live-combat-guards/README.md) verifies the observed noncritical branch as well.

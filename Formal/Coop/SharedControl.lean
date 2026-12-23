@@ -247,4 +247,38 @@ theorem restricted_hero_seen {a b : Assignments} {n s : Nat} {e : Edit} {h g : V
 theorem party_independent_of_cards (limited : Bool) (c : Cards) :
     permitEdit limited 6 c = true := by simp [permitEdit]
 
+/- One optional pair of local controllers submits one P2 reaction.
+    Both authenticated endpoints run the same layout. A held edge requires
+    release on a new opening or after the connection loses agreement. -/
+namespace JointPad
+
+inductive Use where
+  | menu | movement | reaction
+  deriving DecidableEq
+
+structure Grant where
+  sourceHost : Bool
+  pairOnHost : Bool
+  use : Use
+  permitsTwo : Bool
+  agreed : Bool
+  deriving DecidableEq
+
+def live (g : Grant) : Bool :=
+  g.sourceHost == g.pairOnHost && g.use == .reaction && g.permitsTwo && g.agreed
+
+def emit (g : Grant) (sameOpening armed left right : Bool) : Bool :=
+  live g && sameOpening && armed && (left || right)
+
+theorem joint_authority {g k a l r} (ok : emit g k a l r = true) :
+    g.sourceHost = g.pairOnHost ∧ g.use = .reaction ∧ g.permitsTwo = true ∧
+    g.agreed = true ∧ k = true ∧ a = true ∧ (l = true ∨ r = true) := by
+  cases k <;> cases a <;> cases l <;> cases r <;>
+    simp [emit,live] at ok ⊢ <;> exact ⟨ok.1.1.1,ok.1.1.2,ok.1.2,ok.2⟩
+
+theorem symmetric (g : Grant) (k a l r : Bool) :
+    emit g k a l r = emit g k a r l := by simp only [emit, Bool.or_comm l r]
+
+end JointPad
+
 end Coop.SharedControl

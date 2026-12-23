@@ -12,6 +12,8 @@ Validate the current supported campaign on two physical PCs. Use the same build,
 
 ## Verification
 
+For a three-controller run, try [Share Reactions](../../NativeCoop/START-HERE.md#share-reactions-on-two-local-controllers) with P2 assigned to one hero and Party. Note which pad Windows places in slot four. Check that both players can respond for P2, each response appears once on both screens and an unrelated hero stays exclusive. Disconnect the slot-four pad during a window and check that the shared pad goes neutral. Record the actual Steam Input setup and any extra local input. This supplements the ordinary two-player run.
+
 Record the supported route, first disagreement or complete return, any visible stalls and the recovery result. Use the strict tower checker only with its matching fixture and log format. A synthetic success cannot close this task.
 
 ## Relevant files

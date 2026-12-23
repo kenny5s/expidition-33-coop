@@ -234,6 +234,7 @@ local function overview(r,s,pc,panel,settings,tick)
     local tag="P"..seat
     local name=seat==0 and (selected==7 and "Individual" or "Follow slot") or
         (settings.names[seat]==tag and tag or tag.." "..settings.names[seat])
+    if seat==2 and settings.sharedName then name=settings.sharedName end
     local action=r.tx.pending() and "Waiting for agreement" or (r.guest and "Host edits roles" or
         "L3 or [  Next     R3 or ]  Change")
     if not allowed(selected) then

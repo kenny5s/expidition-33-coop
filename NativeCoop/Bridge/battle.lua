@@ -278,6 +278,7 @@ local function assignRoster(settings,controller,choosing,instance,party)
 end
 
 local function label(settings,seat)
+    if seat==2 and settings.sharedName then return settings.sharedName end
     local name=settings.names and settings.names[seat]
     local tag="P"..seat
     return name and name~=tag and (name.." ("..tag..")") or tag

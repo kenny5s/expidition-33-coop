@@ -182,6 +182,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     bool DevicesReady(Packet frame) => !CheckDevices || check.Ready && frame.Ready && frame.Seen==check.Revision;
     bool approved;
     PadCheck check = new(true, 0);
+    readonly SharedReaction shared = new();
+    Pads outbound;
     uint seen;
     long hostStartUntil;
     bool blockGuestStart;
@@ -463,6 +465,15 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     phase is "live" or "combat" or "mismatch" or "windup" ? defenseTiming.LeadMs : 0, signal, permission,
                     transitions.FirstConflict ?? agreement.FirstConflict, transitions.Roles));
             }
+            outbound=local.Pads;
+            if (layout.SharesHere(host))
+            {
+                var joint=shared.Sample(layout,host,local.State,local.Pads,campaign!=null && synchronized &&
+                    sampling && check.Ready && remote?.RoleRevision==RoleRevision);
+                if (game is not ISharedReaction destination) throw new InvalidOperationException("Shared controller unavailable");
+                destination.Shared(joint);
+                outbound=host ? outbound with {Second=joint} : outbound with {First=joint};
+            }
             if (synchronized && !compare)
             {
                 var peer = remote!;
@@ -543,7 +554,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     if (now - (received == 0 ? start : received) > 8000) throw new TimeoutException("Peer timed out");
                     Step(now);
                     var advertised = agreement.Outgoing(local.State);
-                    var controls = campaign!=null ? CampaignControls.Filter(layout,host,advertised,local.Pads,approved) :
+                    var controls = campaign!=null ? CampaignControls.Filter(layout,host,advertised,outbound,approved) :
                         advertised is { Paused: false } ? local.Pads : default;
                     if (campaign!=null && (remote==null || !DevicesReady(remote) || remote.RoleRevision!=RoleRevision))
                         controls=default;
@@ -571,6 +582,10 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
         await stop.CancelAsync();
         try { await Task.WhenAll(tasks); }
         catch { await first; }
-        finally { game.Apply(default, null); }
+        finally
+        {
+            try { if (layout.SharesHere(host) && game is ISharedReaction pad) pad.Shared(default); }
+            finally { game.Apply(default,null); }
+        }
     }
 }

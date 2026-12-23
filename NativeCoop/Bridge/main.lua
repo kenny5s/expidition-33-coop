@@ -239,7 +239,7 @@ local function update()
             Config.role = connected and current.role or installedRole
             guest = Config.role=="join"
             launcher=current
-            if not loading then
+            if not loading and not Campaign.waitingForWorld() then
                 local ok,err=pcall(Campaign.poll,current,Helpers.GetGameInstance())
                 if not ok then
                     Campaign.failed()
@@ -247,6 +247,11 @@ local function update()
                 end
             end
         end
+    end
+    if Campaign.waitingForWorld() then
+        lastApplied=tick
+        publish("idle waiting for campaign")
+        return
     end
     local frame, message = capture()
     if armed and Battle.failed() then frame={mode="M",map=mapKey(),reason="conflict"} end
@@ -419,7 +424,7 @@ LoopAsync(50, function()
     if pending then return false end
     pending = true
     ExecuteInGameThread(function()
-        Trace.poll()
+        if not loading and not Campaign.waitingForWorld() then Trace.poll() end
         local ok, err = pcall(update)
         if not ok then
             pcall(Battle.release)

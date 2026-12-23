@@ -41,7 +41,8 @@ internal sealed class MenuMailbox(string folder)
     internal static bool Allowed(string page, string action) => (page, action) switch
     {
         ("home", "single" or "multi") or ("single", "back") => true,
-        ("main", "host" or "join" or "controllers" or "back") or ("pads", "host" or "join" or "back") => true,
+        ("main", "host" or "join" or "controllers" or "back") or ("pads", "host" or "join" or "shared" or "back") => true,
+        ("shared", "sharehost" or "shareguest" or "back") => true,
         ("layout", "pair" or "twohost" or "twoguest" or "back") or ("invite", "paste" or "back") => true,
         ("p1", "open" or "test" or "players" or "defense" or "back") or ("p2", "connect" or "test" or "players" or "paste" or "back") => true,
         ("defense", "one" or "individual" or "back") => true,
@@ -136,7 +137,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     public string Page { get; private set; } = "home";
     public string Role { get; private set; } = "idle";
     public int Defender { get; private set; } = 1;
-    string DefenseLabel => Defender == 0 ? "Individual defense" : $"Group defense P{Defender}";
+    string DefenseLabel => Defender == 0 ? "Individual defense" : $"Group defense {player!.Layout.Label(Defender)}";
 
     // Only trusted local settings reach the bridge. Both peers verified the layout and
     // initial seat during the handshake. Only a verified role edit can replace it.
@@ -161,6 +162,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 return campaign.Host ? "Private campaign    /    Choose Multiplayer then Host" : "Private guest    /    Choose Multiplayer then Join";
             if (Page == "pads") return devices.Pads;
             if (roster is { Page.Length: > 0 }) return now < testing ? player!.ActivePads : roster.Note;
+            if (Page == "shared") return "Campaign host   /   Connect P1 only   /   Two local players share P2 reactions";
             if (Page == "layout") return "Connect only host pads    /    3 players maximum";
             if (Page == "invite") return "Unplug guest pads first. Copy your host's invite";
             if (Page is "defense" or "duo" or "trio") return $"{DefenseLabel}    /    Multi-target attacks only";
@@ -175,6 +177,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             var layout = player.Layout;
             return Page switch
             {
+                "p1" when layout.Shared => $"Shared {layout.Label(2)}   /   Open Lobby shares the save and index",
+                "p2" when layout.Shared => $"Shared {layout.Label(2)}   /   Connect downloads the private host save",
                 "p1" when campaign != null => "Open Lobby shares the save and index when a guest joins",
                 "p2" when campaign != null => "Connect to download the host save into a private profile",
                 "listen" when campaign != null => "Joining guest receives your save and index. Keep invite private",
@@ -269,6 +273,10 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             case "single": Page = "single"; return;
             case "multi": Page = "main"; return;
             case "controllers": Page = "pads"; return;
+            case "shared":
+                if (campaign is not {Host:true}) { Show("Set up shared reactions on the campaign host"); return; }
+                Page="shared";
+                return;
             case "players":
                 roster!.Open(player!.NameButtons);
                 Page = roster.Page;
@@ -294,12 +302,13 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 Page = Page switch
                 {
                     "single" or "main" => "home",
+                    "shared" => "pads",
                     "p1" => "layout",
                     "p2" => "invite",
                     _ => "main"
                 };
                 return;
-            case "pair" or "twohost" or "twoguest" or "paste":
+            case "pair" or "twohost" or "twoguest" or "sharehost" or "shareguest" or "paste":
                 bool host = action != "paste";
                 // A failed replacement must never leave Connect targeting the previous host.
                 pendingInvite = null;
@@ -312,8 +321,11 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                         "pair" => PadLayout.Pair,
                         "twohost" => PadLayout.TwoHost,
                         "twoguest" => PadLayout.TwoGuest,
+                        "sharehost" => PadLayout.SharedHost,
+                        "shareguest" => PadLayout.SharedGuest,
                         _ => invite!.Layout
                     };
+                    if (layout.Shared && campaign==null) { Show("Use Campaign for shared P2"); return; }
                     if (player != null && player.Layout != layout)
                     {
                         Show("Layout changed. Go back and unplug guest pads first");

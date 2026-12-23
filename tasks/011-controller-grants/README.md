@@ -7,10 +7,16 @@ Extend named controller slots to persistent character and Party assignments. Kee
 ## Acceptance checks
 
 - [x] Allow each controller to join, enter its own name and take zero or more assignments. Test a duplicate display name without changing who owns the input.
-- [ ] Allow shared control of a character or Party only among controllers on one PC. Support a host policy for locked characters and keep unavailable assignments dormant.
+- [x] Allow shared control of a character or Party only among controllers on one PC. Support a host policy for locked characters and keep unavailable assignments dormant.
 - [x] Exercise an in-game edit, party reorder and controller loss. Refresh the HUD and roster revision together. Reject stale input using the previous assignment.
 
 ## Verification
+
+The optional [Share Reactions layout](../../NativeCoop/START-HERE.md#share-reactions-on-two-local-controllers) over `6088856` assigns two same-PC ports to P2. P2 can take several character roles and Party. A dedicated P1 or P3 retains individual roles. [ControllerSet](../../NativeCoop/WindowsGame.cs) reserves a local virtual P2 in XInput order. The physical pad in slot four supplies P2's name and input. [Session](../../NativeCoop/Session.cs) sends both the local virtual controller and the wire filter the same combined reaction sample. The existing QTE and Luster result protocols continue to withhold mirrored input from the observer. The new v5 invitation negotiates shared layout separately from the v4 independent layouts.
+
+The [device tests](../../NativeCoop.Tests/MultiPadTests.cs) check slot assignment, either contributor, both together, axis and menu exclusion, loss of slot four, duplicate names and previous grants. [Campaign tests](../../NativeCoop.Tests/CampaignTests.cs) connect both host and guest variants over TLS at 40/80 ms and ±15 ms jitter, check the automatic save transfer and controller loss, and verify a P2 group response reaches the other copy. [JointPad](../../Formal/Coop/SharedControl.lean) proves the modeled same-PC authorization and symmetry. These are simulated devices and games. The two real Steam processes tested the assignment editor separately. Physical XInput and Steam Input are still part of [T014](../014-two-pc-trial/README.md).
+
+All 1,311 checks passed. The joint controller is opt-in and applies to every P2 reaction. The standard layouts are unchanged.
 
 Campaign 7 adds **Character Roles → Role Options → Toggle Available Only**. A restricted session ignores advance assignments and starts with the ordered party slots. [The Team adapter](../../NativeCoop/Bridge/inventory.lua) reads the actual group of character cards from `CharacterStatusGrid`. Each game checks the selected hardcoded name before proposing, applying and releasing the edit. An absent, incomplete or ambiguous grid cannot authorize a character. Party remains independent. The Lean proof `restricted_hero_seen` checks all three observations on both sides.
 
@@ -26,7 +32,7 @@ On `d6ffaca`, the two live Unreal instances agreed on `R111.000020`. All positio
 
 The current lobby exposes **Players → Character Roles**. The host cycles one controller or Follow slot for each of six character names, separately from Party defense. A selected character takes priority over the position whenever present. Tests cover a guest binding to Verso, a reorder in the Lua game fixture, malformed roles, and a duplicate display name. The fallback remains positional.
 
-[CharacterGrants](../../NativeCoop/CharacterGrants.cs) also checks a host-only reserved character policy, sharing by two ports of the same computer, hot loss of a port, stale revision rejection, and a named latency display in [RosterTests](../../NativeCoop.Tests/RosterTests.cs). The simulation moved Verso from PC1/P1 to both PC2 ports called Alex, then dropped PC2/P2. The other port kept control under a new revision. The shipping pair still uses one controller per role. The host restriction has since been verified on two game instances. Simultaneous local control still needs a physical input path.
+[CharacterGrants](../../NativeCoop/CharacterGrants.cs) also checks a host-only reserved character policy, sharing by two ports of the same computer, hot loss of a port, stale revision rejection, and a named latency display in [RosterTests](../../NativeCoop.Tests/RosterTests.cs). The simulation moved Verso from PC1/P1 to both PC2 ports called Alex, then dropped PC2/P2. The other port kept control under a new revision. The original pair layouts use one controller per role. The newer optional layouts expose shared P2 control. The host restriction has since been verified on two game instances.
 
 Compare all current layouts with the lobby model. Record a before-and-after roster, accepted controller IDs and HUD state. Include unavailable and unassigned roles.
 

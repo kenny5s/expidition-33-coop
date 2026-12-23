@@ -18,7 +18,7 @@ internal sealed class Roster(PadLayout layout, bool host, bool privateCampaign=f
     int selected;
     internal bool AvailableOnly { get; private set; }
     internal string Heroes => AvailableOnly ? "000000" : heroes;
-    string Header => AvailableOnly ? "R!" : "R";
+    string Header => "R"+(layout.Shared ? "+" : "")+(AvailableOnly ? "!" : "");
     internal string ForSession(CampaignRoles? roles)
     {
         if (roles is not {Revision:>0}) return Prefix;
@@ -27,7 +27,7 @@ internal sealed class Roster(PadLayout layout, bool host, bool privateCampaign=f
     }
     string Positions => Heroes=="000000" ? slots : slots+"."+Heroes;
     string Owner => heroes[selected]=='0' ? "Follow slot" :
-        $"P{heroes[selected]} {names[heroes[selected]-'1']}";
+        $"{layout.Label(heroes[selected]-'0')} {names[heroes[selected]-'1']}";
     // Gameplay entropy only. Never derive this from an invitation or a save.
     internal string? RollSeed { get; private set; }
     int editing;
@@ -37,7 +37,7 @@ internal sealed class Roster(PadLayout layout, bool host, bool privateCampaign=f
     public string Prefix => $"{Header}{Positions}/{title}/{string.Join('/', names.Take(layout.Total))}|";
     public string Line => $"{title}   /   " + string.Join("   ", names.Take(layout.Total)
         .Select((n, i) => n == $"P{i+1}" ? n : $"P{i+1} {n}"));
-    string Assignments => string.Join("    ", slots.Select((s,i) => $"Slot {i+1}  {names[s-'1']} (P{s})"));
+    string Assignments => string.Join("    ", slots.Select((s,i) => $"Slot {i+1}  {names[s-'1']} ({layout.Label(s-'0')})"));
     public string Note => Page switch
     {
         "players" or "guests" => $"{Line}   /   Press Y on your pad to name it",
@@ -182,14 +182,17 @@ internal sealed class Roster(PadLayout layout, bool host, bool privateCampaign=f
                 throw new InvalidDataException("Invalid named controller");
         }
         if (party.Length>0 && !room.SetParty(0,room.Revision,party)) throw new InvalidDataException("Invalid party order");
+        ControllerId[] Owners(int seat) => layout.Shared && seat==2
+            ? [Pad(1),Pad(layout.Partner-1)] : [Pad(seat-1)];
         for (int i=0;i<party.Length;i++)
         {
             char choice=Heroes[(int)party[i]-1];
-            if (!room.Assign(0,room.Revision,party[i],Pad((choice=='0' ? slots[i] : choice)-'1')))
+            int seat=(choice=='0' ? slots[i] : choice)-'0';
+            if (!room.Assign(0,room.Revision,party[i],Owners(seat)))
                 throw new InvalidDataException("Missing controller");
         }
         if (defender==0) room.SetDefense(0,true,room.Revision);
-        else if (defender!=1) room.Assign(0,room.Revision,ControlRole.Party,Pad(defender-1));
+        else if (defender!=1) room.Assign(0,room.Revision,ControlRole.Party,Owners(defender));
         if (!room.Start(0)) throw new InvalidDataException("Incomplete roster");
         return room;
     }

@@ -14,7 +14,7 @@ internal sealed record Invite(IPEndPoint Endpoint, byte[] Pin, byte[] Secret, Pa
 {
     // v4 menu lobbies bind the choice to the handshake. Zero means individual.
     // Manual v2/v3 sessions keep their original controller assignments.
-    string Prefix => Defender != null ? $"e33-v4/{Layout.Code}/{Defender}" :
+    string Prefix => Layout.Shared ? $"e33-v5/{Layout.Code}/{Defender}" : Defender != null ? $"e33-v4/{Layout.Code}/{Defender}" :
         Layout.Multi ? $"e33-v3/{Layout.Code}" : "e33-v2";
     public override string ToString() => $"{Prefix}/{Endpoint}/{Convert.ToHexString(Pin)}/{Convert.ToHexString(Secret)}";
 
@@ -23,9 +23,9 @@ internal sealed record Invite(IPEndPoint Endpoint, byte[] Pin, byte[] Secret, Pa
         var fields = text.Trim().Split('/');
         var layout = PadLayout.Pair;
         int? defender = null;
-        if (fields.Length == 6 && fields[0] == "e33-v4")
+        if (fields.Length == 6 && fields[0] is "e33-v4" or "e33-v5")
         {
-            layout = PadLayout.Parse(fields[1]);
+            layout = fields[0]=="e33-v5" ? PadLayout.SharedLayout(fields[1]) : PadLayout.Parse(fields[1]);
             if (fields[2].Length != 1 || fields[2][0] < '0' || fields[2][0] > '0' + layout.Total)
                 throw new FormatException("Invalid group defender.");
             defender = fields[2][0] - '0';
@@ -40,11 +40,11 @@ internal sealed record Invite(IPEndPoint Endpoint, byte[] Pin, byte[] Secret, Pa
         if (fields.Length != 4 || (defender == null && !layout.Multi && fields[0] != "e33-v2") ||
             !IPEndPoint.TryParse(fields[1], out var address) || address.Port == 0 ||
             !PrivateAddress(address.Address) || fields[2].Length != 64 || fields[3].Length != 64)
-            throw new FormatException("Expected a private e33-v2, v3 or v4 invite. Update both companions and bridges together.");
+            throw new FormatException("Expected a private e33-v2, v3, v4 or v5 invite. Update both companions and bridges together.");
         return new(address, Convert.FromHexString(fields[2]), Convert.FromHexString(fields[3]), layout, defender);
     }
 
-    public ReadOnlySpan<byte> Protocol => Defender != null ? "E334"u8 : Layout.Multi ? "E333"u8 : "E332"u8;
+    public ReadOnlySpan<byte> Protocol => Layout.Shared ? "E335"u8 : Defender != null ? "E334"u8 : Layout.Multi ? "E333"u8 : "E332"u8;
     public byte[] Options => Defender is int seat
         ? [(byte)Layout.Host, (byte)Layout.Guest, checked((byte)seat)]
         : Layout.Multi ? [(byte)Layout.Host, (byte)Layout.Guest] : [];
@@ -62,6 +62,7 @@ internal sealed class Server : IDisposable
 
     public Server(IPEndPoint bind, PadLayout? layout = null, int? defender = null)
     {
+        if (layout?.Shared==true && defender==null) throw new InvalidOperationException("Shared pads require a campaign.");
         if (defender < 0 || defender > (layout ?? PadLayout.Pair).Total) throw new ArgumentOutOfRangeException(nameof(defender));
         if (!Invite.PrivateAddress(bind.Address)) throw new ArgumentException("Bind to one private IPv4 address.");
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
