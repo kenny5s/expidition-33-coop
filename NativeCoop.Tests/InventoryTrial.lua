@@ -2,7 +2,7 @@
 local function firstTrial(config,entry)
     local step=entry.step
     local since,opened,menu,selected,moved,done,prior,bound
-    local focus,settled,editing
+    local focus,settled,editing,locked
     local function valid(o) return o and o:IsValid() end
     local function record(line)
         if line==prior then return end
@@ -12,6 +12,7 @@ local function firstTrial(config,entry)
         prior=line
     end
     local function roleTrial(settings,guest,tick)
+        assert(settings.availableOnly,"missing host policy")
         local rev=settings.roleRevision or 0
         local expected=({"0000001","0000101","0000201","0000202"})[rev+1]
         assert((settings.heroes or "000000")..settings.seat==expected,"wrong assignments")
@@ -22,12 +23,25 @@ local function firstTrial(config,entry)
         if not text:find("Roles "..rev.." ",1,true) then return end
         local name=text:match("Roles %d+ +(%a+)")
         if not name then return end
+        if name=="Gustave" and not text:find("Unavailable",1,true) then error("expected locked Gustave") end
+        if name=="Verso" and text:find("Unavailable",1,true) then error("expected available Verso") end
         record("roles "..rev.." "..expected.." "..text:gsub("[\r\n]"," "))
         if rev==3 then return text:find("Party    P2",1,true)~=nil end
         if guest or tick<(editing or 0) then return end
         local target=rev<2 and "Verso" or "Party"
         local inventory=require("inventory")
         local key=target==name and "RightBracket" or "LeftBracket"
+        if name=="Gustave" then
+            if not locked then
+                key="RightBracket"
+                locked="pressed"
+                record("host tried unavailable Gustave")
+            elseif locked=="pressed" then
+                assert(rev==0,"unavailable edit accepted")
+                locked="checked"
+                record("host unavailable edit refused")
+            end
+        end
         local held=inventory.held
         inventory.held=function(pc,button)
             if button==key then

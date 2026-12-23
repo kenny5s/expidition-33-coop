@@ -218,4 +218,33 @@ theorem lost_controller_blocked (a : Assignments) (r device echo : Nat)
   · simp [inputReady, off]
   · simp [inputReady, stale]
 
+/-- In restricted sessions both adapters must observe the named character
+    at proposal and verification. Party (index six) is not a hero card. -/
+structure Cards where
+  prepared : List (Fin 7)
+  applied : List (Fin 7)
+  released : List (Fin 7)
+
+def Cards.shows (c : Cards) (i : Fin 7) : Bool :=
+  c.prepared.contains i && c.applied.contains i && c.released.contains i
+
+def permitEdit (limited : Bool) (i : Fin 7) (c : Cards) : Bool :=
+  !limited || i == 6 || c.shows i
+
+def restrictedInstall (a : Assignments) (n : Nat) (e : Edit) (h g : View)
+    (s : Nat) (x y limited : Bool) (left right : Cards) :=
+  install a n e h g s (x && permitEdit limited e.role left) (y && permitEdit limited e.role right)
+
+theorem restricted_hero_seen {a b : Assignments} {n s : Nat} {e : Edit} {h g : View}
+    {x y : Bool} {l r : Cards} (hero : e.role ≠ 6)
+    (ok : restrictedInstall a n e h g s x y true l r = some b) :
+    s = 1 ∧ h = g ∧ x = true ∧ y = true ∧ l.shows e.role = true ∧ r.shows e.role = true := by
+  unfold restrictedInstall at ok
+  obtain ⟨sender, same, _, left, right, _⟩ := edit_requirements ok
+  simp [permitEdit, hero] at left right
+  exact ⟨sender, same, left.1, right.1, left.2, right.2⟩
+
+theorem party_independent_of_cards (limited : Bool) (c : Cards) :
+    permitEdit limited 6 c = true := by simp [permitEdit]
+
 end Coop.SharedControl

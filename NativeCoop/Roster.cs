@@ -5,7 +5,7 @@ namespace NativeCoop;
 
 // Slot numbers are fixed by the authenticated layout. Names are display
 // labels only. The host supplies the room and three ordered party positions.
-internal sealed class Roster(PadLayout layout, bool host)
+internal sealed class Roster(PadLayout layout, bool host, bool privateCampaign=false)
 {
     readonly string[] names = ["P1", "P2", "P3"];
     readonly int first = layout.First(host), count = layout.Count(host);
@@ -16,14 +16,16 @@ internal sealed class Roster(PadLayout layout, bool host)
     // while that character is in the current party.
     string heroes = "000000";
     int selected;
-    internal string Heroes => heroes;
+    internal bool AvailableOnly { get; private set; }
+    internal string Heroes => AvailableOnly ? "000000" : heroes;
+    string Header => AvailableOnly ? "R!" : "R";
     internal string ForSession(CampaignRoles? roles)
     {
         if (roles is not {Revision:>0}) return Prefix;
         string updated=roles.Heroes=="000000" ? slots : slots+"."+roles.Heroes;
-        return $"R{updated}@{roles.Revision}.{roles.Changed}/{title}/{string.Join('/', names.Take(layout.Total))}|";
+        return $"{Header}{updated}@{roles.Revision}.{roles.Changed}/{title}/{string.Join('/', names.Take(layout.Total))}|";
     }
-    string Positions => heroes=="000000" ? slots : slots+"."+heroes;
+    string Positions => Heroes=="000000" ? slots : slots+"."+Heroes;
     string Owner => heroes[selected]=='0' ? "Follow slot" :
         $"P{heroes[selected]} {names[heroes[selected]-'1']}";
     // Gameplay entropy only. Never derive this from an invitation or a save.
@@ -32,7 +34,7 @@ internal sealed class Roster(PadLayout layout, bool host)
     string draft = "";
     int pressed;
     public string Page { get; private set; } = "";
-    public string Prefix => $"R{Positions}/{title}/{string.Join('/', names.Take(layout.Total))}|";
+    public string Prefix => $"{Header}{Positions}/{title}/{string.Join('/', names.Take(layout.Total))}|";
     public string Line => $"{title}   /   " + string.Join("   ", names.Take(layout.Total)
         .Select((n, i) => n == $"P{i+1}" ? n : $"P{i+1} {n}"));
     string Assignments => string.Join("    ", slots.Select((s,i) => $"Slot {i+1}  {names[s-'1']} (P{s})"));
@@ -41,7 +43,10 @@ internal sealed class Roster(PadLayout layout, bool host)
         "players" or "guests" => $"{Line}   /   Press Y on your pad to name it",
         "names" => $"Your pads  {layout.Slots(host)}   /   {Line}",
         "slots" => Assignments + "   /   Select to cycle",
-        "heroes" => $"{(ControlRole)(selected+1)}   /   {Owner}   /   Applies when in the party",
+        "policy" => !privateCampaign ? "Availability requires a private campaign" :
+            AvailableOnly ? "Available only   /   Assign on Team after loading" : "All characters   /   Reserve a role in advance",
+        "heroes" when AvailableOnly => "Available only   /   Assign after loading on Team   /   Lobby roles inactive",
+        "heroes" => $"{(ControlRole)(selected+1)}   /   {Owner}   /   All characters",
         _ => $"{(editing<0 ? "Lobby" : $"P{editing+1}")}    {draft}_    {draft.Length}/12"
     };
 
@@ -54,7 +59,8 @@ internal sealed class Roster(PadLayout layout, bool host)
     internal static bool Allowed(string page, string action) => (page,action) switch
     {
         ("players","names" or "slots" or "heroes" or "test" or "back") or
-        ("heroes","nextHero" or "nextPad" or "test" or "back") or
+        ("heroes","nextHero" or "nextPad" or "policy" or "test" or "back") or
+        ("policy","restrict" or "test" or "back") or
         ("guests","names" or "test" or "back") or
         ("names","local1" or "local2" or "title" or "back") or
         ("slots","slot1" or "slot2" or "slot3" or "back") or
@@ -95,6 +101,12 @@ internal sealed class Roster(PadLayout layout, bool host)
         if (!Allowed(Page, action)) return null;
         switch (action)
         {
+            case "restrict":
+                if (!host || !privateCampaign) return "Available in host campaigns only";
+                AvailableOnly=!AvailableOnly;
+                break;
+            case "nextHero" or "nextPad" when AvailableOnly:
+                return "Use the Team overview after loading to assign available characters";
             case "nextHero":
                 selected=(selected+1)%heroes.Length;
                 break;
@@ -143,6 +155,7 @@ internal sealed class Roster(PadLayout layout, bool host)
                 {
                     "players" or "guests" => "",
                     "edit" => "names",
+                    "policy" => "heroes",
                     "names" or "slots" or "heroes" => host ? "players" : "guests",
                     _ when Page.StartsWith("set") => $"range{(Page[3]-'0')/3}",
                     _ => "keys"
@@ -171,7 +184,7 @@ internal sealed class Roster(PadLayout layout, bool host)
         if (party.Length>0 && !room.SetParty(0,room.Revision,party)) throw new InvalidDataException("Invalid party order");
         for (int i=0;i<party.Length;i++)
         {
-            char choice=heroes[(int)party[i]-1];
+            char choice=Heroes[(int)party[i]-1];
             if (!room.Assign(0,room.Revision,party[i],Pad((choice=='0' ? slots[i] : choice)-'1')))
                 throw new InvalidDataException("Missing controller");
         }
@@ -184,7 +197,7 @@ internal sealed class Roster(PadLayout layout, bool host)
     internal byte[] Encode()
     {
         if (host) RollSeed = Random.Shared.NextInt64(1L << 32).ToString("X8");
-        var fields = new[] { "R2", host ? title : "-", host ? Positions : "-", host ? RollSeed! : "-" }
+        var fields = new[] { "R2", host ? title : "-", host ? Positions + (AvailableOnly ? "!" : "") : "-", host ? RollSeed! : "-" }
             .Concat(names.Skip(first).Take(count));
         var body = Encoding.ASCII.GetBytes(string.Join('|', fields));
         return [(byte)body.Length, .. body];
@@ -193,6 +206,13 @@ internal sealed class Roster(PadLayout layout, bool host)
     internal void Accept(byte[] body)
     {
         var fields = Encoding.ASCII.GetString(body).Split('|');
+        bool restricted=fields.Length>2 && fields[2].EndsWith('!');
+        if (restricted)
+        {
+            if (host || !privateCampaign || fields[2].Length!=4)
+                throw new InvalidDataException("Invalid available-character policy");
+            fields[2]=fields[2][..3];
+        }
         bool ValidPositions(string text) =>
             (text.Length==3 || text.Length==10 && text[3]=='.' && text[4..]!="000000" &&
                 text[4..].All(c=>c>='0' && c<='0'+layout.Total)) &&
@@ -204,6 +224,7 @@ internal sealed class Roster(PadLayout layout, bool host)
             throw new InvalidDataException("Invalid lobby roster");
         if (!host)
         {
+            AvailableOnly=restricted;
             title=fields[1];
             slots=fields[2][..3];
             heroes=fields[2].Length==3 ? "000000" : fields[2][4..];

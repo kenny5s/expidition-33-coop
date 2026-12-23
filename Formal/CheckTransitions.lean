@@ -173,14 +173,18 @@ private def sampleRoles := sampleInventory.take 2 ++ roleEdits ++ sampleInventor
 #guard !rolesReturned (sampleRoles.set 3 (menuKey "roles.2.0000001.5")) overview overview
 #guard !rolesReturned (sampleRoles.set 4 (menuKey "roles.3.0000201.6")) overview overview
 
-private def checkRoles (path : String) (rows : List String) : IO Unit := do
+private def checkRoles (path : String) (rows : List String) (availableOnly : Bool) : IO Unit := do
   unless path.endsWith ".log" && rows.contains "PASS Automatic guest download matched both private host files." do
     throw (IO.userError "Missing verified guest save")
   let base := path.take (path.length - 4)
   for role in ["host","join"] do
     let text ← IO.FS.readFile (base ++ "/" ++ role ++ "-mail/inventory.txt")
     let mut remaining := (text.replace "\r" "").splitOn "\n"
-    for label in ["roles 1 0000101 Roles 1    Verso    P1 ", "roles 2 0000201 Roles 2    Verso    P2 ",
+    let restricted := remaining.any (·.startsWith "roles 0 0000001 Roles 0    Gustave    Unavailable ")
+    if availableOnly && !restricted then throw (IO.userError s!"Missing unavailable hero on {role}")
+    let extra := if role == "host" && restricted then
+      ["host tried unavailable Gustave","host unavailable edit refused"] else []
+    for label in extra ++ ["roles 1 0000101 Roles 1    Verso    P1 ", "roles 2 0000201 Roles 2    Verso    P2 ",
         "roles 3 0000202 Roles 3    Party    P2 ", "PASS inventory "] do
       let _ :: rest := remaining.dropWhile (fun x => !x.startsWith label)
         | throw (IO.userError s!"Missing or out-of-order {role} HUD evidence for {label}")
@@ -661,7 +665,7 @@ def main (args : List String) : IO Unit := do
   let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
   let hexga := flags == ["--hexga"]
   let cruler := flags == ["--cruler"]
-  let roles := flags == ["--roles"]
+  let roles := flags == ["--roles"] || flags == ["--roles-available"]
   let inventory := roles || flags == ["--inventory"]
   let effect := flags == ["--effect"]
   let jump := flags == ["--jump"] || flags == ["--jump-pair"]
@@ -724,7 +728,7 @@ def main (args : List String) : IO Unit := do
     if roles then
       unless rolesReturned keys.reverse host guest do
         throw (IO.userError "Missing committed role edits or menu return")
-      checkRoles path rows
+      checkRoles path rows (flags == ["--roles-available"])
     else unless inventoryReturned keys.reverse host guest do
       throw (IO.userError "Missing matching menu highlights or return to overview")
     IO.println "Both bridges verified both enabled highlights and returned to the overview."

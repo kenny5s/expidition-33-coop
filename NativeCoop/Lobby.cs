@@ -320,7 +320,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                         return;
                     }
                     player ??= devices.Reserve(host, layout);
-                    roster ??= new Roster(layout, host);
+                    roster ??= new Roster(layout, host, campaign!=null);
                     pendingInvite = invite;
                     Defender = host ? 1 : invite!.Defender ?? 0;
                     Role = host ? "host" : "join";

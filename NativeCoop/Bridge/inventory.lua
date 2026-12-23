@@ -176,11 +176,36 @@ local function navigate(s,pc,tick,values,widgets,index)
 end
 
 local roles={"Gustave","Maelle","Lune","Sciel","Verso","Monoco","Party"}
+-- TeamOverview3D.LoadCharacters clears and repopulates this grid with
+-- the available team, including reserves. Never carry a card across ticks.
+local function available(panel)
+    local grid=panel.CharacterStatusGrid
+    if not valid(grid) then return end
+    local n=grid:GetChildrenCount()
+    if n<1 or n>6 then return end
+    local seen={}
+    for i=0,n-1 do
+        local card=grid:GetChildAt(i)
+        if not valid(card) or class(card)~="WBP_TeamCard_CharacterStatus_C" then return end
+        local data=card.CharacterData
+        if not valid(data) then return end
+        local name=data.HardcodedNameID:ToString()
+        if not name or name=="" or name=="None" or seen[name] then return end
+        seen[name]=true
+    end
+    return seen
+end
+
 local function overview(r,s,pc,panel,settings,tick)
     if not settings or not settings.campaign or not settings.names or not settings.slots then return end
     local edit=settings.edit
     local rev=settings.roleRevision or 0
     local prior=(settings.heroes or "000000")..settings.seat
+    local function allowed(i)
+        if not settings.availableOnly or i==7 then return true end
+        local ok,list=pcall(available,panel)
+        return ok and list and list[roles[i]]==true
+    end
     local index
     if not r.guest then
         -- The first sample only arms the edge detector. Consume both edges
@@ -198,9 +223,9 @@ local function overview(r,s,pc,panel,settings,tick)
     elseif r.tx.exitOffered(edit,tick) and edit.revision==rev+1 and edit.prior==prior then
         index=edit.index
     end
-    if index then
+    if index and allowed(index) then
         local function check()
-            assert(active==s and same(s.container.CurrentActiveWidget,panel),"left role editor")
+            assert(active==s and same(s.container.CurrentActiveWidget,panel) and allowed(index),"role unavailable or left editor")
         end
         r.tx.request("menu","roles."..(rev+1).."."..prior.."."..index,check,check)
     end
@@ -211,6 +236,10 @@ local function overview(r,s,pc,panel,settings,tick)
         (settings.names[seat]==tag and tag or tag.." "..settings.names[seat])
     local action=r.tx.pending() and "Waiting for agreement" or (r.guest and "Host edits roles" or
         "L3 or [  Next     R3 or ]  Change")
+    if not allowed(selected) then
+        name="Unavailable"
+        action=r.guest and "Available only" or "Available only     L3 or [  Next"
+    end
     r.roleHint="Roles "..rev.."    "..roles[selected].."    "..name.."\n"..action
 end
 

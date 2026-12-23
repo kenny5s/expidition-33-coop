@@ -161,6 +161,7 @@ internal static class DualLive
         bool guestOwner=mode is "guest-owner" or "defense-guest";
         bool defense=mode is "defense-host" or "defense-guest";
         await Choose(h,"multi","host","pair","players","slots","slot2","back");
+        if (mode=="inventory") await Choose(h,"heroes","policy","restrict","back","back");
         if (guestOwner && defense)
             await Choose(h,"slots","slot1","slot2","slot3","back");
         else if (guestOwner)
@@ -192,7 +193,7 @@ internal static class DualLive
             if (h.Page=="p1" || g.Page=="p2") throw new IOException("Loopback handshake failed.");
         }
         if (!hc.Started) throw new InvalidDataException("Campaign did not automatically start the host checkpoint.");
-        string assignments=guestOwner ? defense ? "R222/" : "R111.000020/" : "R111/";
+        string assignments=mode=="inventory" ? "R!111/" : guestOwner ? defense ? "R222/" : "R111.000020/" : "R111/";
         if (!h.RosterSettings.StartsWith(assignments,StringComparison.Ordinal) || h.RosterSettings!=g.RosterSettings)
             throw new InvalidDataException("Private assignment mismatch");
         Console.WriteLine(guestOwner ? defense ? "PASS P2 defends all." : "PASS Only Verso assigned to P2." : "PASS All three slots assigned to P1.");

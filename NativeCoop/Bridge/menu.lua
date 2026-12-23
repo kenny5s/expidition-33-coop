@@ -11,7 +11,8 @@ local pages = {
     invite={{"Paste Invite","paste"},{"Back","back"}},
     p1={{"Open Lobby","open"},{"Players","players"},{"Group Defense","defense"},{"Back","back"}},
     players={{"Player Names","names"},{"Party Slots","slots"},{"Character Roles","heroes"},{"Back","back"}},
-    heroes={{"Next Character","nextHero"},{"Change Controller","nextPad"},{"Check Pads","test"},{"Back","back"}},
+    heroes={{"Next Character","nextHero"},{"Change Controller","nextPad"},{"Role Options","policy"},{"Back","back"}},
+    policy={{"Toggle Available Only","restrict"},{"Check Pads","test"},{"Back","back"}},
     guests={{"Player Names","names"},{"Check Pads","test"},{"Back","back"}},
     names={{"First Local Pad","local1"},{"Second Local Pad","local2"},{"Lobby Name","title"},{"Back","back"}},
     slots={{"Cycle Slot 1","slot1"},{"Cycle Slot 2","slot2"},{"Cycle Slot 3","slot3"},{"Back","back"}},
@@ -192,6 +193,11 @@ function Menu.read(folder)
                     text=tail
                 end
                 if text:sub(1,1)=="R" and text:find("|",1,true) then
+                    if text:sub(1,2)=="R!" then
+                        if page~="campaignhost" and page~="campaignjoin" then return nil end
+                        defense.availableOnly=true
+                        text="R"..text:sub(3)
+                    end
                     local initial,rev,index,tail=text:match("^(R[%d%.]+)@([1-9]%d*)%.([1-7])(/.+)$")
                     if initial then
                         if #rev>10 or tonumber(rev)>2147483646 or
@@ -201,6 +207,7 @@ function Menu.read(folder)
                     end
                     local base,heroes,rest=text:match("^R([123][123][123])%.([0-3]+)(/.+)$")
                     if heroes then
+                        if defense.availableOnly and not defense.roleRevision then return nil end
                         if #heroes~=6 or heroes=="000000" or heroes:find("3") and defense.total<3 then return nil end
                         defense.heroes=heroes
                         text="R"..base..rest

@@ -150,7 +150,7 @@ if ($sessionLog -and $Action -ne 'Solo') {
     $toolchain="$root\.local\lean-toolchain\lean-$pin-windows\bin"
     $extra=@()
     if ($Action -eq 'FollowUpSkill') { $extra+='--effect' }
-    if ($Action -eq 'Inventory') { $extra+='--roles' }
+    if ($Action -eq 'Inventory') { $extra+='--roles-available' }
     if ($NestedJumpProbe) { $extra+='--jump-pair' }
     elseif ($JumpProbe) { $extra+='--jump' }
     if ($FullCombo) { $extra+='--combo' }

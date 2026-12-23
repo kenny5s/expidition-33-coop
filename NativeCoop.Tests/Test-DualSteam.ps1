@@ -436,7 +436,7 @@ try {
         }
     }
     if ($driver) {
-        $play=if ($DefenseTest) {if ($GuestOwner) {'defense-guest'} else {'defense-host'}} elseif ($GuestOwner) {'guest-owner'} else {'start'}
+        $play=if ($InventoryTest) {'inventory'} elseif ($DefenseTest) {if ($GuestOwner) {'defense-guest'} else {'defense-host'}} elseif ($GuestOwner) {'guest-owner'} else {'start'}
         [IO.File]::WriteAllText("$session\play",$play)
         $repairs=@(0,0)
         $choiceLimit=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)

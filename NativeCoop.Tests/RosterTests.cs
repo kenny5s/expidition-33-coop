@@ -125,6 +125,22 @@ internal static class RosterTests
         check(guest.Prefix==host.Prefix && guest.Prefix.StartsWith("R121.000020/") &&
             host.Bind([verso,lune],1).Controllers(verso).Single()==p2 &&
             guest.Bind([lune,verso],1).Controllers(verso).Single()==p2,"the lobby sends explicit hero grants independently of positions");
+        var limited=new Roster(PadLayout.Pair,true,true);
+        var observer=new Roster(PadLayout.Pair,false,true);
+        limited.Open(0);
+        foreach (var step in new[]{"heroes","nextPad","policy","restrict","back","nextPad"}) limited.Choose(step,()=>"");
+        observer.Accept(limited.Encode()[1..]);
+        check(limited.AvailableOnly && observer.AvailableOnly && limited.Heroes=="000000" &&
+            observer.Prefix==limited.Prefix && observer.Prefix.StartsWith("R!121/") &&
+            observer.ForSession(new("000020",2,3,7)).StartsWith("R!121.000020@3.7/"),
+            "available-only policy disables lobby reservations and survives live edits");
+        bad(()=>guest.Accept(limited.Encode()[1..]),"independent saves have no locked-character policy");
+        bad(()=>limited.Accept("R2|-|121!|-|Bob"u8.ToArray()),"guest cannot set host policy");
+        bad(()=>observer.Accept("R2|Room|121.000010!|01234567|Bob"u8.ToArray()),"restricted host cannot preassign a locked hero");
+        limited.Choose("policy",()=>"");
+        limited.Choose("restrict",()=>"");
+        observer.Accept(limited.Encode()[1..]);
+        check(!observer.AvailableOnly && observer.Heroes=="100000","host can restore unrestricted roles before opening");
         bad(()=>guest.Accept("R2|Room|121.000030|00000000|Bob"u8.ToArray()),"unknown controller in a named role");
         bad(()=>guest.Accept("R2|Room|121.1200|00000000|Bob"u8.ToArray()),"partial character grants");
         bad(()=>host.Accept("R2|Room|121|-|Bob"u8.ToArray()), "guest cannot override assignments on the wire");

@@ -134,6 +134,50 @@ internal static class InventoryTests
             catch(ScriptRuntimeException e) { throw new Exception(title+": "+e.DecoratedMessage,e); }
         }
         Lua("""
+            local function limited(guest)
+                local side=guest and "join" or "host"
+                lobby="1000 "..string.rep("b",32).." 0 campaign"..side.." "..side..
+                    " D1.1.2.0 S00000001 W0.0.0 R!121/Party/Alex/Alex|Browsing\n"
+                local s=menu.read("").defense
+                assert(s.availableOnly)
+                r={guest=guest,tx=gate}
+                return s
+            end
+            local s=limited(false)
+            local function sample(t,key)
+                pressed=key
+                s.approved=t-1
+                inventory.step(r,pc,c,{},s,t)
+            end
+            sample(1) sample(2,"RightBracket")
+            assert(not pending and r.roleHint:find("Unavailable",1,true))
+            local grid=object(105,"grid")
+            local card=object(106,"card")
+            local data=object(107,"data")
+            data.HardcodedNameID=object(108,"Maelle"):GetFName()
+            function card:GetClass() return object(109,"WBP_TeamCard_CharacterStatus_C") end
+            card.CharacterData=data
+            function grid:GetChildrenCount() return 1 end
+            function grid:GetChildAt(i) assert(i==0) return card end
+            overview.CharacterStatusGrid=grid
+            sample(3) sample(4,"RightBracket")
+            assert(not pending and r.roleHint:find("Gustave    Unavailable",1,true))
+            sample(5) sample(6,"LeftBracket") sample(7) sample(8,"RightBracket")
+            assert(pending and pending.key=="roles.1.0000001.2")
+            pending.apply()
+            card.CharacterData=nil
+            assert(not pcall(pending.finish))
+            pending=nil
+            s=limited(true)
+            s.edit={tick=8,revision=1,prior="0000001",index=2}
+            sample(9)
+            assert(not pending)
+            card.CharacterData=data
+            s.edit.tick=9
+            sample(10)
+            return pending and pending.key=="roles.1.0000001.2"
+            ""","available-only edits require an actual character card on both games through release");
+        Lua("""
             r={guest=false,tx=gate}
             local s={campaign=true,slots="111",seat=1,names={"Alex","Alex"}}
             local function tick(t,key)
