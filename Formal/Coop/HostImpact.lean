@@ -197,4 +197,41 @@ theorem repeated_blocked (start poll a b : Call) (done : Bool) :
 
 end EffectReturn
 
+namespace QueuedRevival
+
+structure Request where
+  target : Nat
+  source : Nat
+  amount : String
+  deriving DecidableEq
+
+structure Snapshot where
+  dead : Bool
+  hp : Nat
+  queue : List Request
+  deriving DecidableEq
+
+/-- Exact matching queued callbacks permit the current contact to finish.
+    The native manager still owns consumption and the revived HP. -/
+def confirm (target : Nat) (pending : Request) (h g : Snapshot) : Option Snapshot :=
+  if h = g ∧ pending.target = target ∧ h.dead ∧ h.hp = 0 ∧ h.queue = [pending]
+  then some h else none
+
+theorem leaves_dead_and_queued {t p h g s} (ok : confirm t p h g = some s) :
+    s = h ∧ s = g ∧ s.dead = true ∧ s.hp = 0 ∧ p.target = t ∧ s.queue = [p] := by
+  unfold confirm at ok
+  split at ok
+  · rename_i evidence
+    obtain ⟨eq,who,dead,zero,one⟩ := evidence
+    cases ok
+    exact ⟨rfl,eq,dead,zero,who,one⟩
+  · contradiction
+
+theorem mismatch_waits {t p h g} (changed : h.queue ≠ g.queue) :
+    confirm t p h g = none := by
+  have ne : h ≠ g := fun e => changed (congrArg Snapshot.queue e)
+  simp [confirm,ne]
+
+end QueuedRevival
+
 end Coop.HostImpact

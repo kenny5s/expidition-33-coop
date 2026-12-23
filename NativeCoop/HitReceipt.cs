@@ -35,7 +35,8 @@ internal sealed record HitReceipt(char Phase, int Serial, int Start, int Peer, s
             (phase == 'r') != (f.Length <= 5))
             throw new InvalidDataException("Invalid hit ticket");
         string? outcome=null;
-        if (f.Length is 5 or 17)
+        bool queued=f.Length==17 && f[16].StartsWith('q');
+        if (!queued && f.Length is 5 or 17)
         {
             outcome=f[^1];
             if (phase=='p' || outcome.Split('.',3) is not [var actor,var seat,var hp] ||
@@ -68,7 +69,16 @@ internal sealed record HitReceipt(char Phase, int Serial, int Start, int Peer, s
         var shields = f[15].Split('.');
         if (shields.Length != count) throw new InvalidDataException("Wrong shield roster");
         foreach (var item in shields) Field(item);
-        return new(phase,serial,start,peer,string.Join(',',f[4..16]),outcome);
+        if (queued)
+        {
+            if (b.Cue!='-' || b.Life[target-1]!='d' || f[11]!="0.000000" ||
+                f[16][1..].Split('.',3) is not [var dst,var src,var amount] ||
+                Field(dst,(uint)count)!=target || Field(src,(uint)count)==0 || b.Kinds[int.Parse(src)-1]=='x' ||
+                amount.Length>25 || !double.TryParse(amount,NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent,
+                    CultureInfo.InvariantCulture,out var hp) || !(hp>0 && hp<=int.MaxValue))
+                throw new InvalidDataException("Invalid pending revival");
+        }
+        return new(phase,serial,start,peer,string.Join(',',f[4..(queued?17:16)]),outcome);
     }
 
     public static bool Aligned(HitReceipt? a, HitReceipt? b) =>

@@ -55,6 +55,14 @@ function Rolls.event(map,encounter,turn,action,source,target,reason,purpose)
         action,source,target,string.format("%d",reason),purpose},"|")
 end
 
+-- Cruler still executes its native tutorial and eligibility branches.
+-- Index zero selects shielding. Index one chooses the fallback attack.
+function Rolls.cruler(tutorial,canShield,unshielded,shieldDraw,hammerDraw)
+    if tutorial then return 3 end
+    if canShield and unshielded and shieldDraw<2147483648 then return 1 end
+    return hammerDraw<2147483648 and 2 or 3
+end
+
 function Rolls.new(seed)
     assert(type(seed)=="number" and seed>=0 and seed<word and seed%1==0)
     return {seed=seed,counts={},total=0,verified=0,pending={}}

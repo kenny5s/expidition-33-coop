@@ -88,6 +88,14 @@ internal static class LeanDecisions
             }
             switch (p[0], p.Length)
             {
+                case ("CR", 7):
+                    var cruler=script.Globals.Get("rolls").Table.Get("cruler");
+                    if (script.Call(cruler,B(1),B(2),B(3),(double)uint.Parse(p[4]),(double)uint.Parse(p[5])).Number!=N(6))
+                        throw new InvalidDataException($"Cruler routing mismatch on {line}");
+                    break;
+                case ("UT", 8):
+                    Expect(ChoiceWindow.TurnFresh(N(1),N(2),N(3),N(4),N(5),N(6)),7);
+                    break;
                 case ("U", 5):
                     Expect(ChoiceWindow.Fresh(N(1),N(2),N(3)),4);
                     break;
@@ -244,13 +252,13 @@ internal static class LeanDecisions
             counts.GetValueOrDefault("FR") != 192 || counts.GetValueOrDefault("QT") != 98 || counts.GetValueOrDefault("HI") != 360 ||
             counts.GetValueOrDefault("VA") != 96 || counts.GetValueOrDefault("VR") != 96 ||
             counts.GetValueOrDefault("J") != 360 || counts.GetValueOrDefault("QH") != 360 ||
-            counts.GetValueOrDefault("U") != 1200 || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
+            counts.GetValueOrDefault("CR") != 128 || counts.GetValueOrDefault("UT") != 480 || counts.GetValueOrDefault("U") != 1200 || states.Count < 20 || counts.GetValueOrDefault("S") != 6912 || counts.GetValueOrDefault("C") < 1944 ||
             counts.GetValueOrDefault("A") < 3276 || counts.GetValueOrDefault("CA") != 254 || counts.GetValueOrDefault("D") < 2502 ||
             counts.GetValueOrDefault("P") < 12 || counts.GetValueOrDefault("M") != states.Count * states.Count ||
             counts.GetValueOrDefault("R") < 3480 || counts.GetValueOrDefault("T") < 60)
             throw new InvalidDataException("Incomplete Lean decision set");
         Console.WriteLine($"Matched {counts.Values.Sum()} Lean cases ({counts["S"]} shadow cases, {counts["C"]} combat snapshots, {counts["A"]} admissions, {counts["CA"]} profile checks, {counts["P"]} layouts, " +
-            $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["J"]} zone checks, {counts["QH"]} QTE histories, {counts["VA"]+counts["VR"]} victory checks, {counts["U"]} control grants, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
+            $"{counts["X"]} script decisions, {counts["Z"]} Lua command ages, {counts["J"]} zone checks, {counts["QH"]} QTE histories, {counts["VA"]+counts["VR"]} victory checks, {counts["U"]} control grants, {counts["UT"]} timed turn grants, {counts["CR"]} Cruler moves, {counts["M"]} C# and Lua scene pairs, {counts["D"]} Lua distances, " +
             $"{counts["R"]} session steps, {counts["T"]} combat timings, {counts["L"]} rosters, {counts["Y"]} pad routes, {counts["W"]} windup pairs, {counts["H"]} damage pairs, {counts["G"]} shared rolls, " +
             $"{counts["FR"]} forced ranks, {counts["QT"]} timeline deadlines, {counts["HI"]} host impacts).");
     }

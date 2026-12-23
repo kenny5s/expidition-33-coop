@@ -51,7 +51,52 @@ local function defenseTrial(config,entry,battle,move)
         manager:OnSelectSkip()
     end
     local pressed
-    local jumpers,asked
+    local jumpers,asked,owner,selected, requests
+    if move=="j" then
+        local module=require("jump")
+        local original=module.bind
+        module.bind=function(ticket,hero,...)
+            local window=original(ticket,hero,...)
+            local opened,release=window.opened,window.release
+            window.opened=function(who,source)
+                opened(who,source)
+                local index=selected and selected[who:GetAddress()]
+                if not index then return end
+                log("window "..index)
+                if not owner then return end
+                assert(who.CanDoJumpCounterAttack==false or who.CanDoJumpCounterAttack==0,"missed veto")
+                who:TryTriggerJumpCounterAttack()
+                assert(window.ready(),"manual attempt not retained")
+                requests=requests+1
+                if requests==#jumpers then
+                    asked=true
+                    log("counter request "..requests)
+                end
+            end
+            window.release=function(k)
+                local result=release(k)
+                local index=selected and selected[hero:GetAddress()]
+                if index and result then log("released "..index) end
+                return result
+            end
+            return window
+        end
+    end
+    local function monitorSounds()
+        local path="/Game/jRPGTemplate/Blueprints/Basics/FL_jRPG_CustomFunctionLibrary.FL_jRPG_CustomFunctionLibrary_C:"
+        RegisterHook(path.."PlaySoundEventRowHandle_UI",function(_,handle,context)
+            if not selected then return end
+            guard(function()
+                local who=context:get()
+                local id=who and who:IsValid() and selected[who:GetAddress()]
+                if not id then return end
+                local row=handle:get().RowName:ToString()
+                if row==who.SD_JumpSuccess.RowName:ToString() then log("success sound "..id) end
+                if row==who.SD_JumpCounter.RowName:ToString() then log("counter sound "..id) end
+            end)
+        end)
+    end
+    local lastWindow
     local function jump(f,settings,seq,ms)
         if seq~="SEQ_Cruler_JumpAOE" then return end
         local c=f.combat
@@ -65,25 +110,28 @@ local function defenseTrial(config,entry,battle,move)
                 actors[#actors+1]=f.actors[c.ids[i]].object
             end
             assert(#actors>=2 and #actors<=3,"not a group")
-            jumpers=actors
+            monitorSounds()
+            jumpers,selected,requests=actors,{},0
+            owner=settings.host==(settings.seat<=settings.hosts)
+            for s in c.targets:gmatch("%d+") do
+                local hero=f.actors[c.ids[tonumber(s)]].object
+                selected[hero:GetAddress()]=s
+            end
             log("jump input "..math.floor(ms).." "..c.targets)
             for _,actor in ipairs(actors) do
                 actor:TryStartJump({})
                 assert(yes(actor.IsJumping),"local jump refused")
             end
         end
-        if jumpers and not asked and settings.host==(settings.seat<=settings.hosts) then
-            local ready={}
-            for _,actor in ipairs(jumpers) do
-                local source=actor.JumpAttacker
-                if source and source:IsValid() and source:GetAddress()==c.source.object:GetAddress() and
-                    not yes(actor.CanDoJumpCounterAttack) then ready[#ready+1]=actor end
+        if jumpers and not asked then
+            local state={}
+            for _,hero in ipairs(jumpers) do
+                local source=hero.JumpAttacker
+                local ok=source and source:IsValid() and source:GetAddress()==c.source.object:GetAddress()
+                state[#state+1]=(ok and "bound" or "idle")..(yes(hero.CanDoJumpCounterAttack) and "+" or "-")
             end
-            if #ready>=2 and #ready==#jumpers then
-                asked=true
-                log("counter request "..#ready)
-                for _,actor in ipairs(ready) do actor:TryTriggerJumpCounterAttack() end
-            end
+            local summary=table.concat(state," ")
+            if summary~=lastWindow then log("flags "..math.floor(ms).." "..summary) lastWindow=summary end
         end
     end
     local function attempt(f,settings,seq,ms)

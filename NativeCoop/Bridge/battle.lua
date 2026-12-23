@@ -549,9 +549,26 @@ local function personal(frame,settings,controller,tick,instance,actor,skill,enem
 end
 
 -- PerformActionByAI_Internal clears the action at 5, then calls the
--- enemy at 244. Only the base Luster routes both RandomBool branches
--- directly to ExecuteSkillEvent (28093/28117). Keep its native draw,
--- substituting one local event handle only during this synchronous call.
+-- enemy at 244. The reviewed direct selectors each consume one
+-- RandomBool and dispatch one of two local skill handles. Cruler has
+-- separate shield and tutorial branches. See Formal/TestSelectors.py.
+local selectors={
+    BP_EnemyBattle_ChromaMaelle_C={"chromamaelle","Skill Hande_ChromaFencing","Skill Handle_CounterStrike"},
+    BP_EnemyBattle_CultistFlying_C={"cultistflying","Skill Handle_ComboAoe","Skill Handle_MeleeCombo"},
+    BP_EnemyBattle_Gault_C={"gault","SkilHandle_MonoAtk1","Skill Handle Mono Atk 2"},
+    BP_EnemyBattle_GestralBuff_FeintFight_C={"gestralbuff_feintfight","Skill_FeintFight_1","Skill_FeintFight_2"},
+    BP_EnemyBattle_Lancelier_C={"lancelier","Skill Handle_FastHit","Skill Handle_SlowHit"},
+    BP_EnemyBattle_Luster_C={"luster","Skill Handle_3HitCombo","Skill Handle_UnleashFury"},
+    BP_EnemyBattle_SpringMeadowElementalGrunt_C={"springmeadowelementalgrunt","Skill Handle_MeleeAttack","Skill Handle_ElementalAttack"},
+    BP_EnemyBattle_Volester_C={"volester","Skill Handle_SpeedShot","Skill Handle_RegularShot"},
+    BP_EnemyBattle_YellowForest_Chevaliere_B_C={"yellowforest_chevaliere_b","Skill Handle_AoeCombo","Skill Handle_MonoTargetAttack"},
+    BP_EnemyBattle_YellowForest_Chevaliere_C_C={"yellowforest_chevaliere_c","Skill Handle_AoeCombo","Skill Handle_AoeCombo2"},
+    BP_EnemyBattle_YellowForest_Sapling_C={"yellowforest_sapling","SkillHandle_RangeAttackExhaust","Skill Handle_RangeAttackMarked"},
+}
+local function selector(id)
+    local class=id and id:match("^([%w_]+)%.")
+    return class and (selectors[class] or class=="BP_EnemyBattle_Cruler_C" and "cruler")
+end
 -- Map_Find on SkillInstances compares the complete FRoutedEventHandle.
 local routing
 local aiHooks={}
@@ -580,8 +597,59 @@ end
 local function undoRoute()
     local r=routing
     if not r then return end
-    if valid(r.actor) then writeHandle(r.actor,r.key,r.before) end
+    local restored=true
+    for i=#r.saved,1,-1 do
+        local item=r.saved[i]
+        if not valid(r.actor) or not pcall(writeHandle,r.actor,item.key,item.before) then restored=false end
+    end
+    assert(restored,"enemy skill restoration failed")
     routing=nil
+end
+
+local function route(actor,keys,selected)
+    local originals,seen={},{}
+    for i,key in ipairs(keys) do
+        local value=readHandle(actor,key)
+        local name=table.concat(value,".")
+        assert(not seen[name],"ambiguous enemy skills")
+        originals[i],seen[name]=value,true
+    end
+    routing={actor=actor,saved={}}
+    for i,key in ipairs(keys) do
+        if i~=selected then
+            table.insert(routing.saved,{key=key,before=originals[i]})
+            writeHandle(actor,key,originals[selected])
+        end
+    end
+end
+
+-- GetAllEnemiesExceptSelf iterates the manager array. GetCurrentShieldPoints
+-- delegates to PuppetedBy. Keep the predicate local and reject invalid chains.
+local function unshielded(actor,mgr)
+    local n,any=0,false
+    assert(#mgr.Enemies<=32,"enemy array too large")
+    mgr.Enemies:ForEach(function(_,p)
+        local other=p:get()
+        assert(valid(other),"invalid enemy")
+        n=n+1
+        if other:GetAddress()~=actor:GetAddress() then
+            local stats=other.AC_jRPG_CharacterStats
+            assert(valid(stats),"missing enemy stats")
+            local hp=stats.CurrentHP
+            local visited={}
+            while valid(stats.PuppetedBy) do
+                local a=stats:GetAddress()
+                assert(not visited[a],"cyclic shield owner")
+                visited[a]=true
+                stats=stats.PuppetedBy
+            end
+            local shields=stats.CurrentShieldPoints
+            assert(type(shields)=="number" and shields>=0,"missing enemy shields")
+            if hp>0 and shields==0 then any=true end
+        end
+    end)
+    assert(n==#mgr.Enemies,"incomplete enemy array")
+    return any
 end
 
 local function beforeAI(ctx,reason)
@@ -589,22 +657,28 @@ local function beforeAI(ctx,reason)
     local actor=ctx:get()
     if not valid(actor) then return end
     local id=byActor[actor:GetAddress()]
-    if not id or not id:match("^BP_EnemyBattle_Luster_C%.") then return end
+    local spec=selector(id)
+    if not spec then return end
     local why=reason:get()
     if type(why)~="string" then why=why:ToString() end
     if why~="PerformActionByAIInternal" then return end
     local mgr=actor.BattleManagerReference
     assert(not routing and valid(mgr) and valid(mgr.CurrentCharacter) and
         mgr.CurrentCharacter:GetAddress()==actor:GetAddress() and mgr.TurnCount>0,"wrong enemy turn")
-    local key=rolls.event(stream.map,encounter,mgr.TurnCount,"ai",id,id,0,"luster")
-    local melee=rolls.word(stream.seed,key,0)<2147483648
-    local a,b="Skill Handle_3HitCombo","Skill Handle_UnleashFury"
-    local wanted,other=melee and a or b,melee and b or a
-    local choice,before=readHandle(actor,wanted),readHandle(actor,other)
-    assert(table.concat(choice,".")~=table.concat(before,"."),"ambiguous enemy skills")
-    routing={actor=actor,key=other,before=before}
-    writeHandle(actor,other,choice)
-    print("[NativeCoop] approved Luster turn "..mgr.TurnCount.." "..(melee and "melee" or "fury").."\n")
+    if spec=="cruler" then
+        local key=rolls.event(stream.map,encounter,mgr.TurnCount,"ai",id,id,0,"cruler")
+        local tutorial=truth(actor.ShouldPlayTutorial)
+        local shield=not tutorial and truth(actor.CanApplyShield)
+        local selected=rolls.cruler(tutorial,shield,shield and unshielded(actor,mgr),
+            rolls.word(stream.seed,key,0),rolls.word(stream.seed,key,1))
+        route(actor,{"SkillHandleShieldTeam","Skill Handle_Hammer2xCombo","Skill Handle_JumpCombo"},selected)
+        print("[NativeCoop] approved Cruler turn "..mgr.TurnCount.." skill "..selected.."\n")
+        return
+    end
+    local key=rolls.event(stream.map,encounter,mgr.TurnCount,"ai",id,id,0,spec[1])
+    local selected=rolls.word(stream.seed,key,0)<2147483648 and 1 or 2
+    route(actor,{spec[2],spec[3]},selected)
+    print("[NativeCoop] approved "..spec[1].." turn "..mgr.TurnCount.." skill "..selected.."\n")
 end
 
 local function bindAI()
@@ -638,7 +712,7 @@ function Battle.controls(frame,settings,controller,tick,instance)
         stream.campaign=settings and settings.campaign
         if stream.campaign and not aiHooks.ClearActionEffectNumber then
             for _,id in pairs(byActor) do
-                if id:match("^BP_EnemyBattle_Luster_C%.") then
+                if selector(id) then
                     local ok,err=pcall(bindAI)
                     if not ok then
                         failed=true
@@ -1024,6 +1098,41 @@ local function settle(h,frame,signal,dst,host,commit)
     end
 end
 
+-- Resurrect can enqueue the target until ProcessNextPendingResurrect.
+-- A paused sequence may never reach that callback. Confirm the exact
+-- manager queue and parameters while the target is still dead. Never
+-- drain it, set HP or dispatch a resurrection from the bridge.
+local function queuedRevival(h,frame)
+    if not next(h.reviving) then return "" end
+    local c,id=frame.combat,h.hit.target
+    if not h.reviving[id] or next(h.reviving,id) or next(h.reviving)~=id then return nil end
+    local row=frame.actors[id]
+    if not row or row.hp~=0 or h.hit.after~=0 or c.cue then return nil end
+    local manager=row.object.BattleManagerReference
+    if not valid(manager) then return nil end
+    local queue=manager.PendingResurrects
+    if not queue or #queue~=1 then return nil end
+    local found
+    queue:ForEach(function(_,item)
+        local stats=item:get()
+        if valid(stats) and stats:GetAddress()==row.stats:GetAddress() then found=true end
+    end)
+    if not found then return nil end
+    local params=row.stats.NextResurrectParameters
+    local target=params.TargetCharacter_9_72D2022545E79C284083B4938E31215C
+    local source=params.SourceCharacter_7_FF361FF84BB086090F8FCE9467E3746F
+    local amount=params.HPPercentage_6_3E862F8B4E6FCAAF92232E82C9DFABF7
+    if not valid(target) or target:GetAddress()~=row.stats:GetAddress() or not valid(source) or
+        type(amount)~="number" or not (amount>0 and amount<=2147483647) then return nil end
+    local from,to
+    for i,name in ipairs(c.ids) do
+        if name==id and c.life[i]=="d" then to=i end
+        if c.kinds[i]~="x" and frame.actors[name].stats:GetAddress()==source:GetAddress() then from=i end
+    end
+    if not from or not to then return nil end
+    return string.format(",q%d.%d.%.17g",to,from,amount)
+end
+
 local function checkpoint(frame,settings,tick)
     local h=hold
     local hit,c=h.hit,frame.combat
@@ -1033,13 +1142,14 @@ local function checkpoint(frame,settings,tick)
     assert(hit.finished and frame.action==(hit.returned or hit.action) and frame.round==hit.turn and
         hit.run.ids==table.concat(c.ids," ") and h.index==#damage,"impact changed after damage")
     Battle.hint="Syncing hit "..h.serial.." with host"
+    local queued=queuedRevival(h,frame)
     local vitals,shields={},{}
     local src,dst
     for i,id in ipairs(c.ids) do
         if id==hit.source then src=i end
         if id==hit.target then dst=i end
         local row=frame.actors[id]
-        if c.life[i]=="q" or next(h.reviving) then
+        if c.life[i]=="q" or not queued then
             assert(not h.start)
             h.stable=nil
             return false
@@ -1060,7 +1170,7 @@ local function checkpoint(frame,settings,tick)
     holdWorld(h,frame.world)
     local evidence=table.concat({h.index,src,dst,hit.occurrence,string.format("%.0f",hit.word),
         integer(hit.goal),health(hit.hp),health(hit.after),integer(hit.shields),integer(hit.remaining),
-        hit.absorbed and "1" or "0",table.concat(shields,".")},",")
+        hit.absorbed and "1" or "0",table.concat(shields,".")},",")..queued
     -- Exclude the local poll revision. A death and automatic resurrection
     -- may complete in one poll, so compare the ordered life history as well.
     local key=table.concat({evidence,table.concat(vitals,","),table.concat(c.life),

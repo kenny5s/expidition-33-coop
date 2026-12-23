@@ -629,6 +629,129 @@ private def checkHexga (path : String) (keys rows : List String) : IO Unit := do
     throw (IO.userError "Hexga contacts or receipts did not match")
   IO.println "Hexga only. Verified native hits on effects one and three and both reciprocal releases."
 
+-- Limit the certificate to the shared prefix through Gault's turn.
+-- Later Cruler choices, input and counter release have separate evidence.
+private def approachOrders (rows : List String) : Option (List String) := do
+  let mut orders := []
+  let mut pending := ""
+  for row in rows do
+    let n := orders.length + (if orders.length < 12 then 1 else 2)
+    match row.splitOn " " with
+    | [_, "Matched", "choice", world, "encounter", "1", "turn", t, hero] =>
+      guard (pending.isEmpty && t == toString n && world == tower)
+      pending := t ++ " " ++ hero
+    | ["Test","host","approves","skip",t,hero] =>
+      guard (pending == t ++ " " ++ hero)
+      orders := pending :: orders
+      pending := ""
+    | _ => pure ()
+  guard (pending.isEmpty && orders.length == 18)
+  return orders.reverse
+
+private def approachTrace (rows orders : List String) (seat : String) : Option (List Opening) := do
+  let first := rows.takeWhile (!·.startsWith "ready 14 ")
+  let initial ← hexgaTrace first (orders.take 12) seat
+  let last ← initial.getLast?
+  let middle := rows.drop first.length
+  guard (skipEvidence (orders.drop 12) middle)
+  let action := "act:BP_EnemyBattle_Gault_C.2.YF_GaultA:Seq.SEQ_GaultA_Attack2:"
+  let mut pending := ""
+  let mut launched := false
+  let mut contact : Option Opening := none
+  for row in middle do
+    if !row.startsWith "enemy " then continue
+    let ["enemy",_,"20",move,a,b,t,response,phase,hits] := row.splitOn " " | failure
+    if phase == "-" then
+      guard (move == "act:BP_EnemyBattle_Gault_C.2.YF_GaultA:-:0" &&
+        hits == ((contact.map (·.damage)).getD last.damage))
+      continue
+    guard (contact.isNone && a == t && b == t && slot t)
+    if phase == "w" then
+      guard (!launched && move == action ++ "0" && response == s!":s{seat}:-" && hits == last.damage)
+      pending := t
+      continue
+    guard (phase == "a" && pending == t)
+    if !launched then
+      guard (move == action ++ "0" && response == s!":s{seat}:-" && hits == last.damage)
+      launched := true
+    else
+      guard (move == action ++ "1" && response == s!":s{seat}:h{t}" &&
+        (hits == last.damage ++ "010" || hits == last.damage ++ "011"))
+      contact := some ⟨"20",move,seat,t,"h" ++ t,hits⟩
+  return initial ++ [← contact]
+
+private def checkApproach (path : String) (keys rows : List String) : IO Unit := do
+  unless path.endsWith ".log" && keys.take 3 == [s!"map.{tower}.arrive", s!"tower.{tower}.1.6.25", s!"battle.{tower}.1"] &&
+      rows.contains "PASS Automatic guest download matched both private host files." do
+    throw (IO.userError "Missing transfer or trial seven")
+  let relay := rows.takeWhile (fun row => match row.splitOn " " with
+    | _ :: peer :: turn :: _ => !((peer == "Host" || peer == "Guest") && turn.toNat?.any (· > 20))
+    | _ => true)
+  let some orders := approachOrders relay | throw (IO.userError "Missing pre-Gault approvals")
+  let base := path.take (path.length - 4)
+  let seat := if rows.contains "PASS P2 defends all." then "2" else "1"
+  let read := fun (side : String) => do
+    let text ← IO.FS.readFile (base ++ "/" ++ side ++ "-mail/defense.txt")
+    let observed := ((text.replace "\r" "").splitOn "\n").takeWhile (fun row => match row.splitOn " " with
+      | "enemy" :: _ :: t :: _ | "ready" :: t :: _ => !t.toNat?.any (· > 20)
+      | _ => true)
+    let some trace := approachTrace observed orders seat
+      | throw (IO.userError s!"Missing Hexga or Gault contact on {side}")
+    return trace
+  let left ← read "host"
+  let right ← read "join"
+  unless left == right && validateImpact relay left "7/25" do
+    throw (IO.userError "Different pre-Cruler contacts or incomplete hit approvals")
+  IO.println "Verified 18 hero skips and three paired releases through turn 20. No later outcome certified."
+
+private def onceEach (rows : List String) (prefixText : String) (heroes : List String) : Bool :=
+  let events := rows.filter (·.startsWith prefixText)
+  events.length == heroes.length && heroes.all (fun h => events.contains (prefixText ++ h))
+
+#guard onceEach ["window 7","window 5","window 6"] "window " ["5","6","7"]
+#guard !onceEach ["window 7","window 5","window 5"] "window " ["5","6","7"]
+
+private def checkEvade (path : String) (keys rows : List String) : IO Unit := do
+  checkApproach path keys rows
+  let seat := if rows.contains "PASS P2 defends all." then "2" else "1"
+  let base := path.take (path.length - 4)
+  let actor := "BP_EnemyBattle_Cruler_C.1.GO_Cruler"
+  let seq := "Seq.SEQ_Cruler_JumpAOE"
+  let read := fun (side peer : String) => do
+    let text ← IO.FS.readFile (base ++ "/" ++ side ++ "-mail/defense.txt")
+    let parts := (text.replace "\r" "").splitOn "\n"
+    let [attempt] := parts.filter (·.startsWith "jump input ") | throw (IO.userError "Missing jump input")
+    let ["jump","input",ms,ids] := attempt.splitOn " " | throw (IO.userError "Bad jump input")
+    let heroes := ids.splitOn ","
+    unless ms.toNat?.any (fun n => n ≥ 3160 && n < 3400) && heroes.length ≥ 2 && heroes.length ≤ 3 &&
+        heroes.all slot && heroes.eraseDups == heroes do throw (IO.userError "Invalid jump time or target list")
+    let evades := String.intercalate "," (heroes.map ("d" ++ ·))
+    let mut seen := false
+    let mut contact := ""
+    let mut opened := ""
+    let mut damage := ""
+    for row in parts do
+      if row == attempt then
+        unless !opened.isEmpty do throw (IO.userError "Jump before opening")
+        seen := true
+      let ["enemy",_,turn,move,a,b,_,response,"a",hits] := row.splitOn " " | continue
+      unless move.startsWith s!"act:{actor}:{seq}:" do continue
+      unless a == ids && b == ids do throw (IO.userError "Changed Cruler targets")
+      if move == s!"act:{actor}:{seq}:0" && response == s!":g{seat}:-" then
+        opened := turn
+        damage := hits
+      if move == s!"act:{actor}:{seq}:2" then
+        unless seen && turn == opened && response == s!":g{seat}:{evades}" && damage == hits do
+          throw (IO.userError "Different group contact or changed damage")
+        contact := turn
+    unless !contact.isEmpty && rows.any (fun row => ((row.splitOn " ").drop 1).take 8 ==
+        [peer,contact,actor,seq,"2","g" ++ seat,"a",evades]) do throw (IO.userError "Missing matching relay result")
+    return (contact,ids,damage)
+  let h ← read "host" "Host"
+  let g ← read "join" "Guest"
+  unless h == g do throw (IO.userError "Different Cruler jump or targets")
+  IO.println s!"Verified paired group evades on turn {h.1}. No counter inferred."
+
 -- The Cruler driver uses the normal third-stage trial, native jump
 -- inputs on both games and one manual counter request on the owner.
 private def checkCruler (path : String) (keys rows : List String) : IO Unit := do
@@ -645,6 +768,9 @@ private def checkCruler (path : String) (keys rows : List String) : IO Unit := d
     let parts := (text.replace "\r" "").splitOn "\n"
     let [input] := parts.filter (·.startsWith "jump input ") | throw (IO.userError "Expected one jump input")
     let ["jump","input",time,ids] := input.splitOn " " | throw (IO.userError "Malformed jump input")
+    unless ["success sound ","window ","counter sound ","released "].all
+        (fun prefixText => onceEach parts prefixText heroes) do
+      throw (IO.userError s!"Missing or repeated jump window, sound or native release on {who}")
     let owner := (who == "Host") == (seat == "1")
     let requests := parts.filter (·.startsWith "counter request ")
     unless time.toNat?.any (fun n => 3160 ≤ n && n < 3400) &&
@@ -663,6 +789,8 @@ private def checkCruler (path : String) (keys rows : List String) : IO Unit := d
 
 def main (args : List String) : IO Unit := do
   let path :: flags := args | throw (IO.userError "Supply a private DualRuns session log")
+  let evade := flags == ["--evade"]
+  let approach := flags == ["--approach"]
   let hexga := flags == ["--hexga"]
   let cruler := flags == ["--cruler"]
   let roles := flags == ["--roles"] || flags == ["--roles-available"]
@@ -671,7 +799,7 @@ def main (args : List String) : IO Unit := do
   let jump := flags == ["--jump"] || flags == ["--jump-pair"]
   let move := if flags == ["--parry"] then "p" else if flags == ["--dodge"] then "d" else ""
   let defense := flags == ["--defense"] || flags == ["--combo"] || !move.isEmpty
-  unless flags == [] || flags == ["--tower-victory"] || inventory || effect || defense || jump || cruler || hexga do throw (IO.userError "Unknown option")
+  unless flags == [] || flags == ["--tower-victory"] || inventory || effect || defense || jump || cruler || hexga || approach || evade do throw (IO.userError "Unknown option")
   let mut head : Head := {}
   let mut keys := []
   let mut host := []
@@ -737,6 +865,10 @@ def main (args : List String) : IO Unit := do
     checkEffects path keys.reverse observedHost observedGuest
   else if defense then
     checkDefense (flags == ["--combo"]) move path keys.reverse rows
+  else if evade then
+    checkEvade path keys.reverse rows
+  else if approach then
+    checkApproach path keys.reverse rows
   else if hexga then
     checkHexga path keys.reverse rows
   else if cruler then

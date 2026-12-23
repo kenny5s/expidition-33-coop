@@ -133,7 +133,11 @@ internal static class DualLive
         var hd=new Devices(hf,monitor);
         var gd=new Devices(gf,monitor);
         var build=CampaignGame.BuildId(Guid.ParseExact(hm.Id,"N").ToByteArray());
-        await using var h=new Lobby(hd,build,hc);
+        string mode=File.ReadAllText(file("play"));
+        // Reproduce trial seven's native jump draw across the observed turn range.
+        uint? replaySeed=mode is "cruler" or "cruler-guest" ? 34862u : null;
+        if (replaySeed!=null) Console.WriteLine("Fixed replay seed 0000882E for Cruler");
+        await using var h=new Lobby(hd,build,hc,replaySeed:replaySeed);
         if (simulation != null) Console.WriteLine(simulation);
         await using var g=new Lobby(gd,build,gc,simulation);
         async Task Choose(Lobby lobby,params string[] actions)
@@ -157,9 +161,8 @@ internal static class DualLive
             await Pause();
         }
         // Each game must independently identify the newly created profile.
-        string mode=File.ReadAllText(file("play"));
-        bool guestOwner=mode is "guest-owner" or "defense-guest";
-        bool defense=mode is "defense-host" or "defense-guest";
+        bool guestOwner=mode is "guest-owner" or "defense-guest" or "cruler-guest";
+        bool defense=mode is "defense-host" or "defense-guest" or "cruler" or "cruler-guest";
         await Choose(h,"multi","host","pair","players","slots","slot2","back");
         if (mode=="inventory") await Choose(h,"heroes","policy","restrict","back","back");
         if (guestOwner && defense)

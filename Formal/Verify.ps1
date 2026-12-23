@@ -46,6 +46,12 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Native action effect return changed.' }
         & python -I -X utf8 TestJump.py $cache .lake/JumpProof.lean
         if ($LASTEXITCODE -ne 0) { throw 'Jump counter projection failed.' }
+        & python -I -X utf8 TestQueuedRevival.py $cache
+        if ($LASTEXITCODE -ne 0) { throw 'Native revival queue changed.' }
+        & python -I -X utf8 TestSelectors.py $cache
+        if ($LASTEXITCODE -ne 0) { throw 'Enemy skill selectors changed.' }
+        & python -I -X utf8 TestCruler.py $cache
+        if ($LASTEXITCODE -ne 0) { throw 'Cruler attack routing changed.' }
         & python -I -X utf8 TestLuster.py $cache
         if ($LASTEXITCODE -ne 0) { throw 'Luster attack routing or timing changed.' }
         & lake env lean -DwarningAsError=true .lake/JumpProof.lean

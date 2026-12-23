@@ -112,4 +112,61 @@ theorem same_move (seed : Nat) (map actor : String) (encounter turn : Nat)
 
 end Luster
 
+namespace DirectChoice
+
+/-- The bridge maps the two local handles to ordinal one or two.
+    The class-specific purpose is pinned by the reviewed selector list. -/
+def choose (seed : Nat) (map actor purpose : String) (encounter turn : Nat) : Luster.Move :=
+  let key : Event := ⟨map,encounter,turn,"ai",actor,actor,0,purpose⟩
+  if word seed key.text 0 < 2147483648 then .melee else .fury
+
+theorem same_local_selection (seed : Nat) (map actor purpose : String) (encounter turn : Nat)
+    (h g : Luster.Move → Luster.Handle) (x y : Bool) :
+    let selected := choose seed map actor purpose encounter turn
+    Luster.dispatch h selected x = (h selected,h) ∧ Luster.dispatch g selected y = (g selected,g) := by
+  simp [Luster.independent_of_local_draw]
+
+example : choose 34862 "Level_Side_CleasTower@1" "BP_EnemyBattle_Gault_C.2.YF_GaultA"
+    "gault" 1 20 = .fury := by decide +kernel
+
+end DirectChoice
+
+namespace Cruler
+
+inductive Move | shield | hammer | jump deriving DecidableEq
+
+def select (tutorial canShield unshielded : Bool) (x y : Nat) : Move :=
+  if tutorial then .jump
+  else if canShield && unshielded && decide (x < 2147483648) then .shield
+  else if y < 2147483648 then .hammer else .jump
+
+def choose (seed : Nat) (map actor : String) (encounter turn : Nat)
+    (tutorial canShield unshielded : Bool) : Move :=
+  let key : Event := ⟨map,encounter,turn,"ai",actor,actor,0,"cruler"⟩
+  select tutorial canShield unshielded (word seed key.text 0) (word seed key.text 1)
+
+theorem shield_eligible (t c u : Bool) (x y : Nat) :
+    select t c u x y = .shield ↔
+      t = false ∧ c = true ∧ u = true ∧ x < 2147483648 := by
+  cases t <;> cases c <;> cases u <;> simp [select] <;> split <;> simp_all <;> split <;> simp_all
+
+-- Only the selected local handle is visible during synchronous dispatch.
+-- The caller restores all three original handles even after native return.
+def dispatch (handles : Move → Luster.Handle) (chosen branch : Move) :=
+  let routed := fun _ : Move => handles chosen
+  (routed branch, handles)
+
+theorem same_move (h g : Move → Luster.Handle) (chosen left right : Move) :
+    dispatch h chosen left = (h chosen,h) ∧ dispatch g chosen right = (g chosen,g) :=
+  ⟨rfl,rfl⟩
+
+example : choose 6 "Level_Side_CleasTower@1" "BP_EnemyBattle_Cruler_C.1.GO_Cruler" 1 23
+    false true true = .jump := by decide +kernel
+
+example : ([19,20,21,22,23,24,25] : List Nat).all (fun t =>
+    decide (choose 34862 "Level_Side_CleasTower@1" "BP_EnemyBattle_Cruler_C.1.GO_Cruler"
+      1 t false true true = .jump)) = true := by decide +kernel
+
+end Cruler
+
 end Coop.Rolls

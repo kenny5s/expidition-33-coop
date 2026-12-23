@@ -98,7 +98,7 @@ internal sealed class LobbyDevices(Bridge bridge) : ILobbyDevices
 // Advance the lobby on the companion thread. Network and gamepad I/O during
 // play stays on the session tasks. Await their exit before releasing a pad.
 internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? campaign = null,
-    NetworkSimulation? simulation = null) : IAsyncDisposable
+    NetworkSimulation? simulation = null, uint? replaySeed=null) : IAsyncDisposable
 {
     IPlayer? player;
     Roster? roster;
@@ -332,7 +332,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                         return;
                     }
                     player ??= devices.Reserve(host, layout);
-                    roster ??= new Roster(layout, host, campaign!=null);
+                    roster ??= new Roster(layout, host, campaign!=null, replaySeed);
                     pendingInvite = invite;
                     Defender = host ? 1 : invite!.Defender ?? 0;
                     Role = host ? "host" : "join";

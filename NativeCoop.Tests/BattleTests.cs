@@ -741,6 +741,117 @@ internal static class BattleTests
             vm.DoString("enemyHit(kind) tick() tick()");
             return Read(vm);
         }
+        static Script Selector(bool host,string actor,string first,string second)
+        {
+            var vm=Named(host,false);
+            vm.Globals["enemyClass"]=actor;
+            vm.Globals["first"]=first;
+            vm.Globals["second"]=second;
+            vm.DoString("""
+                campaign.poll=function() end
+                named("111")
+                lobby=lobby:gsub(" paired ",role=="host" and " campaignhost " or " campaignjoin ")
+                lobby=lobby:gsub(" R111"," S0000882E W0.0.0 R111")
+                function boss:GetClass() return object(14,enemyClass) end
+                aim(ally)
+                tick() tick() tick() tick()
+                local mgr=boss.BattleManagerReference
+                mgr.CurrentCharacter=boss
+                local id="GUID_2_DFA374874639D7D56F0B8E8613D03461"
+                local label="DebugName_5_D63B100D4FC5622781141188F0888B8E"
+                local localId=role=="host" and 13 or 44
+                local function original(i) return {[id]={A=localId,B=i,C=14,D=i},[label]="skill"..i} end
+                boss[first],boss[second]=original(1),original(2)
+                local ctx={get=function() return boss end}
+                function selectMove(turn)
+                    mgr.TurnCount=turn
+                    hooks.ClearActionEffectNumber(ctx,{get=function() return "PerformActionByAIInternal" end})
+                    local result=boss[first][id].B
+                    assert(boss[second][id].B==result and boss[second][label]==boss[first][label])
+                    assert(boss[first][id].A==localId and boss[second][id].A==localId)
+                    hooks.PerformActionByAI_Internal(ctx)
+                    assert(boss[first][id].B==1 and boss[second][id].B==2)
+                    assert(boss[first][label]=="skill1" and boss[second][label]=="skill2")
+                    return result
+                end
+                """);
+            return vm;
+        }
+        var selectors=File.ReadLines(Path.Combine(AppContext.BaseDirectory,"Bridge","battle.lua"))
+            .Select(s=>s.Trim()).Where(s=>s.StartsWith("BP_EnemyBattle_") && s.Contains("_C={")).ToArray();
+        check(selectors.Length==11,"only the reviewed two-way enemies are routed");
+        foreach (var line in selectors)
+        {
+            var spec=line.Split('"');
+            var actor=spec[0].Split('=')[0];
+            var hostAI=Selector(true,actor,spec[3],spec[5]);
+            var guestAI=Selector(false,actor,spec[3],spec[5]);
+            var chosen=new HashSet<int>();
+            for(int n=1;n<=24;n++)
+            {
+                var left=hostAI.Call(hostAI.Globals["selectMove"],n).Number;
+                var right=guestAI.Call(guestAI.Globals["selectMove"],n).Number;
+                if (left!=right) throw new InvalidDataException("Different local move "+actor);
+                chosen.Add((int)left);
+            }
+            check(chosen.SetEquals([1,2]),actor+" both native draws use the shared move and restore local handles");
+        }
+        static Script Cruler(bool host)
+        {
+            var vm=Named(host,false);
+            vm.DoString("""
+                campaign.poll=function() end
+                named("111")
+                lobby=lobby:gsub(" paired ",role=="host" and " campaignhost " or " campaignjoin ")
+                lobby=lobby:gsub(" R111"," S00000006 W0.0.0 R111")
+                function boss:GetClass() return object(14,"BP_EnemyBattle_Cruler_C") end
+                aim(ally)
+                tick() tick() tick() tick()
+                local mgr=boss.BattleManagerReference
+                mgr.CurrentCharacter=boss
+                local other,stats=make(63,"Other",3,true)
+                mgr.Enemies=array(boss)
+                mgr.Enemies[2]=other
+                local keys={"SkillHandleShieldTeam","Skill Handle_Hammer2xCombo","Skill Handle_JumpCombo"}
+                local id="GUID_2_DFA374874639D7D56F0B8E8613D03461"
+                local label="DebugName_5_D63B100D4FC5622781141188F0888B8E"
+                local localId=role=="host" and 13 or 44
+                for i,k in ipairs(keys) do boss[k]={[id]={A=localId,B=i,C=14,D=i},[label]="skill"..i} end
+                local ctx={get=function() return boss end}
+                function cruler(turn,tutorial,can,hp,shield,inherited)
+                    mgr.TurnCount=turn
+                    boss.ShouldPlayTutorial=tutorial
+                    boss.CanApplyShield=can
+                    stats.CurrentHP,stats.CurrentShieldPoints=hp,shield
+                    stats.PuppetedBy=inherited and hs or nil
+                    hooks.ClearActionEffectNumber(ctx,{get=function() return "PerformActionByAIInternal" end})
+                    local result=boss[keys[1]][id].B
+                    for _,k in ipairs(keys) do
+                        assert(boss[k][id].B==result and boss[k][label]=="skill"..result)
+                        assert(boss[k][id].A==localId)
+                    end
+                    hooks.PerformActionByAI_Internal(ctx)
+                    for i,k in ipairs(keys) do assert(boss[k][id].B==i and boss[k][label]=="skill"..i) end
+                    return result
+                end
+                """);
+            return vm;
+        }
+        var ch=Cruler(true);
+        var cg=Cruler(false);
+        var moves=new HashSet<int>();
+        for (int turn=1;turn<=32;turn++)
+        {
+            int Move(Script vm,bool tutorial=false,bool can=true,int hp=1,int shield=0,bool inherited=false) =>
+                (int)vm.Call(vm.Globals["cruler"],turn,tutorial,can,hp,shield,inherited).Number;
+            int full=Move(ch);
+            int fallback=Move(ch,can:false);
+            moves.Add(full);
+            if (Move(cg)!=full || Move(cg,tutorial:true)!=3 || fallback==1 ||
+                Move(cg,hp:0)!=fallback || Move(ch,shield:1)!=fallback || Move(ch,inherited:true)!=fallback)
+                throw new InvalidDataException("Cruler used an ineligible branch");
+        }
+        check(moves.SetEquals([1,2,3]),"Cruler selects legal shared moves across different local handles, tutorial and inherited shields");
         static (Script owner,Script viewer) Luster(bool host,bool admit=true)
         {
             Script Begin(bool local)
@@ -1058,6 +1169,54 @@ internal static class BattleTests
         }
         check(Read(ko).Battle is { Events:"d3,r3", Opening.Phase:'a' } && HitReceipt.Signal(Read(revived),Read(ko))!=null,
             "native death and internal revival survive the hit hold");
+        var (queuedHost,queuedGuest)=Pair();
+        foreach(var vm in new[]{queuedHost,queuedGuest})
+            vm.DoString("""
+                enemyHit("death")
+                as.NextResurrectParameters={
+                    TargetCharacter_9_72D2022545E79C284083B4938E31215C=as,
+                    SourceCharacter_7_FF361FF84BB086090F8FCE9467E3746F=hs,
+                    HPPercentage_6_3E862F8B4E6FCAAF92232E82C9DFABF7=0.5}
+                ally.BattleManagerReference.PendingResurrects=array(as)
+                tick() tick()
+                """);
+        var qh=Read(queuedHost);
+        var qg=Read(queuedGuest);
+        check(qh.Battle?.Hit is {Phase:'p',Outcome:null} qr && qr.Evidence.EndsWith(",q3.2.0.5") &&
+            HitReceipt.Signal(qg,qh)!=null && HostImpact.Resolve(qh,qg,1)==null,
+            "equal native resurrection queues confirm the knockout without writing HP");
+        foreach(var change in new[]{"",",q3.3.0.5",",q3.2.0.25"})
+            check(HitReceipt.Conflict(qh,State.Parse(qg.Text.Replace(",q3.2.0.5",change))),
+                "missing or changed queued revival cannot release damage");
+        foreach(var invalid in new[]{"q2.2.0.5","q3.0.0.5","q3.4.0.5","q3.2.0","q3.2.NaN",
+            "q3.2.1e999","q3.2.-0.5","q3.2.0.5,q3.2.0.5"})
+            bad(()=>State.Parse(qh.Text.Replace("q3.2.0.5",invalid)),"invalid queued request "+invalid);
+        var (multiple,otherQueue)=Pair();
+        foreach (var vm in new[]{multiple,otherQueue})
+        {
+            vm.DoString("""
+                enemyHit("death")
+                as.NextResurrectParameters={
+                    TargetCharacter_9_72D2022545E79C284083B4938E31215C=as,
+                    SourceCharacter_7_FF361FF84BB086090F8FCE9467E3746F=hs,
+                    HPPercentage_6_3E862F8B4E6FCAAF92232E82C9DFABF7=0.5}
+                ally.BattleManagerReference.PendingResurrects=array(hs)
+                """);
+            if (vm==multiple) vm.DoString("ally.BattleManagerReference.PendingResurrects[2]=as");
+            vm.DoString("tick() tick()");
+            check(vm.DoString("return line:find('idle waiting for hit callbacks')~=nil and as.CurrentHP==0").Boolean,
+                "unrelated and multiple pending entries keep the damaged hero's callback pending");
+        }
+        var qa=Signal(queuedGuest,HitReceipt.Signal(qg,qh)!);
+        var qc=Signal(queuedHost,HitReceipt.Signal(qh,qa)!);
+        var qd=Signal(queuedGuest,HitReceipt.Signal(qa,qc)!);
+        check(qd.Matches(qc) && qd.Battle?.Events=="d3" && queuedGuest.DoString(
+            "return as.CurrentHP==0 and not paused and #ally.BattleManagerReference.PendingResurrects==1").Boolean,
+            "after the confirmed KO the game still owns the queue and the hero remains dead");
+        foreach(var vm in new[]{queuedHost,queuedGuest})
+            vm.DoString("ally.BattleManagerReference.PendingResurrects=array(nil) revive() tick() tick()");
+        check(Read(queuedHost).Battle?.Events=="d3,r3" && Read(queuedHost).Matches(Read(queuedGuest)),
+            "the later native revival appears once in both histories");
         var (lastHost,lastGuest)=Pair();
         foreach (var vm in new[]{lastHost,lastGuest}) vm.DoString("enemyHit('death',65,true) tick() tick()");
         check(Read(lastHost).Battle is { Events:"d3", Cue:'-', Hit.Phase:'p' } &&

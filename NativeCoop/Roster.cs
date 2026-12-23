@@ -5,7 +5,7 @@ namespace NativeCoop;
 
 // Slot numbers are fixed by the authenticated layout. Names are display
 // labels only. The host supplies the room and three ordered party positions.
-internal sealed class Roster(PadLayout layout, bool host, bool privateCampaign=false)
+internal sealed class Roster(PadLayout layout, bool host, bool privateCampaign=false,uint? replaySeed=null)
 {
     readonly string[] names = ["P1", "P2", "P3"];
     readonly int first = layout.First(host), count = layout.Count(host);
@@ -199,7 +199,7 @@ internal sealed class Roster(PadLayout layout, bool host, bool privateCampaign=f
 
     internal byte[] Encode()
     {
-        if (host) RollSeed = Random.Shared.NextInt64(1L << 32).ToString("X8");
+        if (host) RollSeed = (replaySeed ?? (uint)Random.Shared.NextInt64(1L << 32)).ToString("X8");
         var fields = new[] { "R2", host ? title : "-", host ? Positions + (AvailableOnly ? "!" : "") : "-", host ? RollSeed! : "-" }
             .Concat(names.Skip(first).Take(count));
         var body = Encoding.ASCII.GetBytes(string.Join('|', fields));

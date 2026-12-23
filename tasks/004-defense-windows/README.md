@@ -66,6 +66,18 @@ Trial seven exposed an approval timeout after two hits. The turn held on both PC
 
 [ChoiceWindow](../../NativeCoop/Encounter.cs) accepts only observed guest revisions during the same uninterrupted combat choice, up to 500 ms from their first observation, without rewinding a newer echo. Local mailbox commands still expire after six game updates. [SharedControl](../../Formal/Coop/SharedControl.lean) proves the time, observation, host and turn conditions given an accurate observation log. The fixed two-game run passed turn 14 and agreed on three releases through turn 21. Turn 23 exposed different Cruler moves, shield on the guest and jump on the host.
 
+### Shared enemy skill selection
+
+Cruler's tutorial always chooses the jump. Otherwise the first draw selects a shield only with permission and a living unshielded ally. If that fails, a second draw selects either hammer or jump. [TestCruler](../../Formal/TestCruler.py) checks the selectors, roster loop and delegated shield lookup. [Rolls](../../Formal/Coop/Rolls.lean) verifies the shield prerequisite and fixed replay draws. The two games selected hammer on turn 21 with replay seed 6. The driver uses 34862 to exercise the jump on turns 19 through 25. These are deterministic test inputs. Normal lobby seeds remain random.
+
+Another run stopped at Gault. [TestSelectors](../../Formal/TestSelectors.py) compares all 11 reviewed direct two-way decisions against the script cache. It checks both field names and synchronous returns and rejects 44 mutated operations. Both games still evaluate the native graph. The [bridge](../../NativeCoop/Bridge/battle.lua) temporarily puts the selected local handle on the possible branches and restores every original immediately on return. No pointer, handle or script name is supplied by the other computer. The fixture tests both choices on each class using different local identifiers. Unknown graphs retain native behavior.
+
+The [trace checker](../../Formal/CheckTransitions.lean) with `--approach` checked the hammer run through Gault, including 18 approved skips, two Hexga contacts, a third contact by Gault and three paired receipts. It makes no claim about a later jump.
+
+After routing Gault on build 23765773, both games chose attack two on turn 20 and Cruler's group jump on turn 23. The private test started jumps at 3,200 and 3,163 ms. Both games reported `d7,d5,d6` on effect two. Lean verified the shared prefix and matching group evades with `--evade`. The polling test did not see all three jump-counter windows together. It supplied jump input separately on both copies, so this trial does not demonstrate replay from a single controller.
+
+A further run on turn 21 used the native window callback to capture each counter request. With 40/80 ms simulated delays and 15 ms jitter, the two games started jumps at 3,206 and 3,187 ms. Each reported three successful jumps. Only P1 requested the counters. Both bridges verified the same beat and released each hero once. Lean checked the four transitions, three success sounds, three windows and three counter sounds and releases per game with `--cruler`. This run still supplied separate local jumps.
+
 ## Relevant files
 
 - [Formal/Coop/Prompts.lean](../../Formal/Coop/Prompts.lean)

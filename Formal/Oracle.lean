@@ -234,10 +234,27 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
         let pending := buffer hit hit.next (some hit) edge 0
         let play := (consume pending hit.next delta).1 && pulse delta (delta+elapsed)
         out.putStrLn s!"T {bit edge} {delta} {elapsed} {bit play}"
+  for tutorial in [true,false] do
+    for enabled in [true,false] do
+      for ally in [true,false] do
+        for x in [0,2147483647,2147483648,4294967295] do
+          for y in [0,2147483647,2147483648,4294967295] do
+            let n : Nat := match Rolls.Cruler.select tutorial enabled ally x y with
+              | .shield => 1
+              | .hammer => 2
+              | .jump => 3
+            out.putStrLn s!"CR {bit tutorial} {bit enabled} {bit ally} {x} {y} {n}"
   for first in [0,1,13,20] do
     for current in [1,6,7,8,13,19,20,21,26,27] do
       for receipt in [0:30] do
         out.putStrLn s!"U {first} {current} {receipt} {bit (SharedControl.fresh first current receipt)}"
+  for first in [0,1,13] do
+    for current in [13,40] do
+      for receipt in [0,1,12,13,14,39,40,41] do
+        for accepted in [0,14] do
+          for now in [19,20,519,520,521] do
+            let ok := SharedControl.turnFresh first current receipt accepted 20 now
+            out.putStrLn s!"UT {first} {current} {receipt} {accepted} 20 {now} {bit ok}"
   let phases : List Transitions.Phase := [.prepared,.committed,.applied,.verified,.failed]
   for host in [true,false] do
     for p in phases do
