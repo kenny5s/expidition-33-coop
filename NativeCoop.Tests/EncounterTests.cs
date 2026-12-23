@@ -34,15 +34,38 @@ internal static class EncounterTests
 
         var h=new ChoiceWindow();
         var g=new ChoiceWindow();
-        check(!h.Advance(true,Host,Guest,0) && h.Outgoing==59 &&
-              !g.Advance(false,Guest,Host,0) && g.Outgoing==0 &&
-              !g.Advance(false,Guest,Host,60) && !g.Advance(false,Guest,Host,58) &&
-              g.Advance(false,Guest,Host,h.Outgoing) && h.Advance(true,Host,Guest,g.Outgoing),
+        check(!h.Advance(true,Host,Guest,0,0) && h.Outgoing==59 &&
+              !g.Advance(false,Guest,Host,0,0) && g.Outgoing==0 &&
+              !g.Advance(false,Guest,Host,60,0) && !g.Advance(false,Guest,Host,58,0) &&
+              g.Advance(false,Guest,Host,h.Outgoing,0) && h.Advance(true,Host,Guest,g.Outgoing,0),
               "host grants a matched guest revision and requires its echo before accepting a choice");
         var later=State.Parse(Guest.Text.Replace("!G:1:59","!G:1:66"));
-        check(!g.Advance(false,later,Host,59) && g.Outgoing==0 && !h.Advance(true,Host,later,59) &&
-            !h.Advance(true,Host,wrong,59) && h.Outgoing==0 && !g.Advance(false,null,Host,66) &&
-            !g.Advance(false,later,Host,65),"old, mismatched and interrupted turn grants cannot travel forward");
+        check(!g.Advance(false,later,Host,59,501) && g.Outgoing==0 && !h.Advance(true,Host,later,59,501) &&
+            !h.Advance(true,Host,wrong,59,0) && h.Outgoing==0 && !g.Advance(false,null,Host,66,0) &&
+            !g.Advance(false,later,Host,65,501),"old, mismatched and interrupted turn grants cannot travel forward");
+        // Tower 7, the first hero turn after two successful enemy receipts.
+        // The previous game-thread sample has the same orientation as the new one.
+        static State PostHit(State state,int revision,string pair) => State.Parse(state.Text
+            .Replace("!G:1:59","!G:1:"+revision).Replace("!H:1:102","!H:1:"+revision)
+            .Replace(":-:t1:-^",":-#010010:t1:-~r,2,"+pair+"^"));
+        var ph=PostHit(Host,2000,"1966,1691");
+        var pg=PostHit(Guest,1750,"1691,1966");
+        var ph2=PostHit(Host,2020,"1966,1691");
+        var pg2=PostHit(Guest,1780,"1691,1966");
+        check(ph.Matches(pg) && ph.Continues(ph2) && pg.Continues(pg2) && !ph.Matches(ph2)
+            && !ph.Continues(PostHit(Host,2020,"1691,1966")) && !ph.Matches(PostHit(Guest,2020,"1966,1691")),
+            "cross-peer tickets reverse direction only at a machine boundary");
+        h=new(); g=new();
+        check(!g.Advance(false,pg,ph,0,100) && !h.Advance(true,ph,pg,0,160) &&
+            !g.Advance(false,pg2,ph2,1751,250) && g.Advance(false,pg2,ph2,h.Outgoing,265) &&
+            h.Advance(true,ph2,pg2,g.Outgoing,340),
+            "two-way approval survives thirty frames after an enemy hit and rejects unsampled observations");
+        check(g.Advance(false,pg2,ph2,1750,600) && !g.Advance(false,pg2,ph2,1750,601) &&
+            g.Advance(false,pg2,ph2,1780,620) && !g.Advance(false,pg2,ph2,1750,630) &&
+            !g.Advance(false,null,ph2,1780,640) && !g.Advance(false,PostHit(Guest,1781,"1691,1966"),ph2,1780,650),
+            "turn echoes expire even with repeated packets and cannot cross an interruption");
+        check(h.Advance(true,ph2,pg2,1780,350) && !h.Advance(true,ph2,pg2,1750,360) &&
+            !h.Advance(true,ph2,pg,1750,370),"a newer accepted turn echo prevents rewinding the guest clock");
         var packet=new Packet(100,50,default,Host,Grant:59,RoleRevision:31);
         foreach (var pads in new[]{0,1,2})
         {
@@ -92,7 +115,7 @@ internal static class EncounterTests
             bad(()=>Item(invalid),"invalid inventory identity "+invalid);
         var win=State.Parse(Map+" V 70 result.1 !1:4:010:1");
         var loss=State.Parse(Map+" V 72 result.2 !1:4:010:2");
-        check(!new ChoiceWindow().Advance(true,win,loss,72) && new CombatAgreement().Blocked(win,loss),
+        check(!new ChoiceWindow().Advance(true,win,loss,72,0) && new CombatAgreement().Blocked(win,loss),
             "a defeat cannot authorize a victory with an identical hit history");
         foreach(var s in new[]{Host,screen,win,State.Parse(Map+" V 11 cinema.Scene1 -"),
             State.Parse(Map+" V 14 dialogue.Merchant_C -"),State.Parse(world.Text+" +30")})
@@ -105,9 +128,9 @@ internal static class EncounterTests
         foreach (var invalid in new[]{"0 inventory.2 -","5 inventory.256 -","2 cinema.None -",
             "1 result.1 -","12 result.1 !1:4:010:2","3 dialogue.X/Y -","1 unknown -"})
             bad(()=>State.Parse(Map+" V "+invalid),"reject malformed screen "+invalid);
-        check(!g.Advance(false,screen,State.Parse(Map+" V 6 inventory.3 -"),10) &&
-            !g.Advance(false,screen,State.Parse(Map.Replace("@1","@2")+" V 6 inventory.2 -"),10) &&
-            !g.Advance(false,screen,State.Parse(Map+" V 6 dialogue.Boss -"),10),
+        check(!g.Advance(false,screen,State.Parse(Map+" V 6 inventory.3 -"),10,0) &&
+            !g.Advance(false,screen,State.Parse(Map.Replace("@1","@2")+" V 6 inventory.2 -"),10,0) &&
+            !g.Advance(false,screen,State.Parse(Map+" V 6 dialogue.Boss -"),10,0),
             "a grant cannot unlock a different page, load or dialogue");
         check(TowerTrial.Follow(world,Host)=="T1.1.24.33.102 " && TowerTrial.Follow(world,Guest)==null &&
             TowerTrial.Follow(State.Parse(world.Text.Replace("@1","@2")),Host)==null &&

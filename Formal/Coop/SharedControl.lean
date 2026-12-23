@@ -97,23 +97,54 @@ theorem reaction_requires_assignment (s : Option Lease) (r seat : Nat) (seats : 
     routes s r seat (.reaction seats) = true ↔ seat ∈ seats := by
   simp [routes]
 
-/-- At the first sampled choice, a local pause can be released only
-for the same turn, after the relay and the local mailbox both agree.
-This is separate from relaying input on an already admitted turn. -/
-def releaseTurn (h g held : View) (prior : Option Lease) (revision echoed : Nat)
+-- Only network round trips for a held combat choice use milliseconds.
+-- The local Unreal mailbox still expires after six bridge samples.
+def turnFresh (first current receipt accepted seen clock : Nat) : Bool := decide
+  (0 < first ∧ first ≤ receipt ∧ receipt ≤ current ∧ accepted ≤ receipt ∧
+    seen ≤ clock ∧ clock ≤ seen + 500)
+
+structure TurnLog where
+  seen : Nat → Option Nat
+  accepted : Nat
+  clock : Nat
+
+def turnGrant (s : Option Lease) (log : TurnLog) (receipt : Nat) : Bool :=
+  match s, log.seen receipt with
+  | some p, some start => turnFresh p.first p.latest receipt log.accepted start log.clock
+  | _, _ => false
+
+theorem turn_grant_bound (h g : View) (prior : Option Lease) (rev echo : Nat) (log : TurnLog)
+    (ok : turnGrant (offer h g rev prior) log echo = true) :
+    h = g ∧ log.accepted ≤ echo ∧ echo ≤ rev ∧
+      ∃ start, log.seen echo = some start ∧ start ≤ log.clock ∧ log.clock ≤ start + 500 := by
+  by_cases cond : h = g ∧ 0 < rev
+  · cases stamp : log.seen echo with
+    | none => simp [turnGrant, stamp] at ok
+    | some start =>
+      simp [offer, cond, turnGrant, stamp, turnFresh] at ok
+      exact ⟨cond.1, ok.2.2.2.1, ok.2.2.1, start, rfl, ok.2.2.2.2⟩
+  · simp [offer, cond, turnGrant] at ok
+
+theorem interrupted_turn (g : View) (rev echo : Nat) (log : TurnLog) (old : echo < rev) :
+    turnGrant (offer g g rev none) log echo = false := by
+  have pos : 0 < rev := by omega
+  cases stamp : log.seen echo <;> simp [offer, pos, turnGrant, stamp, turnFresh, Nat.not_le.mpr old]
+
+/-- Each game must still observe the held turn and a fresh local mailbox. -/
+def releaseTurn (h g held : View) (prior : Option Lease) (revision echoed : Nat) (log : TurnLog)
     (pending paused : Bool) (first now stamp : Nat) : Bool :=
-  authorize (offer h g revision prior) echoed &&
+  turnGrant (offer h g revision prior) log echoed &&
     decide (g = held ∧ pending = false ∧ paused = true ∧ 0 < first ∧ first ≤ stamp ∧
       stamp < now ∧ now ≤ stamp + 6 ∧ now ≤ first + 600)
 
-theorem first_turn_release (h g held : View) (prior : Option Lease) (rev echo : Nat)
+theorem first_turn_release (h g held : View) (prior : Option Lease) (rev echo : Nat) (log : TurnLog)
     (pending paused : Bool) (first now stamp : Nat)
-    (ok : releaseTurn h g held prior rev echo pending paused first now stamp = true) :
+    (ok : releaseTurn h g held prior rev echo log pending paused first now stamp = true) :
     h = held ∧ g = held ∧ pending = false ∧ paused = true ∧ first ≤ stamp ∧
       stamp < now ∧ now ≤ stamp + 6 ∧ now ≤ first + 600 := by
   simp only [releaseTurn, Bool.and_eq_true, decide_eq_true_eq] at ok
   obtain ⟨auth,eq,empty,ours,_,age⟩ := ok
-  exact ⟨(requires_host h g rev echo prior auth).trans eq,eq,empty,ours,age⟩
+  exact ⟨(turn_grant_bound h g prior rev echo log auth).1.trans eq,eq,empty,ours,age⟩
 
 /-- An observed item must include the ordered list fingerprint even if
 the count, page and item are unchanged. This assumes faithful focus

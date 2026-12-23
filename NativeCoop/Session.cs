@@ -401,7 +401,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     permission = transitions.Failed ? null : order + (permission?.StartsWith('P')==true ? null : permission);
                     reason = transitions.Failed ? "Scripted transitions disagree" : "Synchronizing scripted transition";
                 }
-                approved = choice.Advance(host, synchronized ? local.State : null, remote?.State, remote?.Grant ?? 0);
+                approved = choice.Advance(host, synchronized ? local.State : null, remote?.State, remote?.Grant ?? 0, now);
                 input = CampaignControls.Filter(layout,!host,local.State,input,approved);
                 if (synchronized && (local.State!.Action?.Phase == "choose" || local.State.Battle==null))
                 {

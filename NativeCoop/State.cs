@@ -157,12 +157,16 @@ internal sealed record State(string Text, string Context, double[]? Position)
     internal bool CanPrepareInteraction(State host) =>
         Script==null && Position!=null && Sample>0 && Matches(host with {Script=null});
 
-    public bool Matches(State? other)
+    public bool Matches(State? other) => Compare(other,false);
+    public bool Continues(State next) => Compare(next,true);
+
+    bool Compare(State? other,bool sameSide)
     {
         if (Script!=null || other?.Script!=null || Screen=="verdict.1" || Paused || Context != other?.Context || Action != other.Action || Action?.Phase == "wait" ||
             Outcome != other.Outcome) return false;
         if (Battle != null || other.Battle != null)
-            return Battle != null && other.Battle != null && Battle.Aligned(other.Battle);
+            return Battle != null && other.Battle != null &&
+                (sameSide ? Battle.Continues(other.Battle) : Battle.Aligned(other.Battle));
         if (Position is not { } a) return true;
         var b = other.Position!;
         double dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];

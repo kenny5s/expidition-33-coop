@@ -122,9 +122,9 @@ internal sealed class CombatInput
             return local.Matches(peer) ? pad : default;
         }
 
-        if (playing?.Matches(local) != true) Array.Clear(releases);
+        if (playing?.Continues(local) != true) Array.Clear(releases);
         playing = local;
-        if (pending != null && (now - pendingAt > GraceMs || !pending.Matches(peer)))
+        if (pending != null && (now - pendingAt > GraceMs || !pending.Continues(peer)))
         {
             pendingButtons = 0;
             pending = null;
@@ -140,7 +140,7 @@ internal sealed class CombatInput
             var there = peer.Action;
             if (here.Phase == "act" && there.Phase == "act" && here.Owner == there.Owner &&
                 here.Skill != "-" && here.Skill == there.Skill && (long)here.Effect + 1 == there.Effect &&
-                (prior?.Matches(local) == true || prior?.Matches(peer) == true))
+                (prior?.Matches(local) == true || prior?.Continues(peer) == true))
             {
                 // Hold only new face/shoulder taps, never START, menu directions or sticks.
                 ushort edges = (ushort)(pressed & 0xf300);

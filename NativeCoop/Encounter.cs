@@ -66,7 +66,17 @@ internal sealed class ChoiceWindow
     internal static bool Fresh(int first,int revision,int received) =>
         first>0 && received>=first && received<=revision && revision-received<=6;
 
-    public bool Advance(bool host, State? local, State? peer, int received)
+    // A network round trip can span far more than six game ticks. Keep
+    // the exact observations of this uninterrupted turn, on a local clock.
+    // Repeated samples cannot refresh their timestamp or rewind an echo.
+    readonly Dictionary<int,long> observed = [];
+    readonly Queue<int> order = new();
+    int latest, accepted;
+    internal static bool TurnFresh(int first,int current,int received,int accepted,long seen,long now) =>
+        first>0 && received>=first && received<=current && received>=accepted &&
+        seen>=0 && now>=seen && now-seen<=500;
+
+    public bool Advance(bool host, State? local, State? peer, int received, long now)
     {
         Outgoing = 0;
         if (local is not { ControlRevision:>0 } || peer is not { ControlRevision:>0 } ||
@@ -76,9 +86,30 @@ internal sealed class ChoiceWindow
             return false;
         }
         int revision = host ? peer.ControlRevision : local.ControlRevision;
-        if (current?.Matches(local) != true) first = revision;
+        if (current?.Continues(local) != true)
+        {
+            first = revision;
+            observed.Clear();
+            order.Clear();
+            accepted = latest = 0;
+        }
         current = local;
-        bool valid = Fresh(first,revision,received);
+        bool valid;
+        if (local.Battle!=null)
+        {
+            if (revision<latest) { current=null; return false; }
+            if (revision>latest)
+            {
+                if (order.Count==512) observed.Remove(order.Dequeue());
+                observed.Add(revision,now);
+                order.Enqueue(revision);
+                latest=revision;
+            }
+            valid=observed.TryGetValue(received,out long seen) &&
+                TurnFresh(first,revision,received,accepted,seen,now);
+            if (valid) accepted=received;
+        }
+        else valid=Fresh(first,revision,received);
         Outgoing = host ? revision : valid ? received : 0;
         return valid;
     }

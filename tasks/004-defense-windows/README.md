@@ -60,6 +60,12 @@ After the fix the guest first selected slot 7, then adopted slot 6 before admiss
 
 Each group jump now includes a one-based beat in the proposal and ticket. The bridge requires one distinct contact per declared target for every preceding beat and the current one. The two-game fixture covers a repeat jump in one opening, an earlier evade followed by a hit, replay of an older ticket with a fresh serial and either player owning the group. The 1,237 regression checks passed.
 
+### Choices after a released enemy hit
+
+Trial seven exposed an approval timeout after two hits. The turn held on both PCs for 600 updates. The earlier comparison reversed hit tickets even when checking two samples from the same game. [BattleResult](../../NativeCoop/BattleResult.cs) now keeps ticket order within one game and reverses it only across games. The distinction also applies to buffered button presses and held openings.
+
+[ChoiceWindow](../../NativeCoop/Encounter.cs) accepts only observed guest revisions during the same uninterrupted combat choice, up to 500 ms from their first observation, without rewinding a newer echo. Local mailbox commands still expire after six game updates. [SharedControl](../../Formal/Coop/SharedControl.lean) proves the time, observation, host and turn conditions given an accurate observation log. The fixed two-game run passed turn 14 and agreed on three releases through turn 21. Turn 23 exposed different Cruler moves, shield on the guest and jump on the host.
+
 ## Relevant files
 
 - [Formal/Coop/Prompts.lean](../../Formal/Coop/Prompts.lean)

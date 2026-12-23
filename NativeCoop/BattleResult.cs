@@ -182,7 +182,15 @@ internal sealed record BattleResult(bool Host, int Encounter, int Revision,
     public bool SameOpening(BattleResult other) => Opening == null ? other.Opening == null :
         other.Opening != null && Opening.Live(other.Opening);
 
+    bool SameAction(BattleResult other) => SameBattle(other) && SameLife(other) &&
+        SameCue(other) && Damage == other.Damage && SameTargets(other);
+
     public bool Aligned(BattleResult other) => HitReceipt.Aligned(Hit,other.Hit) &&
-        SameBattle(other) && SameLife(other) && SameCue(other) &&
-        Damage == other.Damage && SameTargets(other) && SameOpening(other);
+        SameAction(other) && SameOpening(other);
+
+    // A later sample on this PC still has the original ticket orientation.
+    // Only the opposite PC reverses the opening and hit revision pairs.
+    public bool Continues(BattleResult next) => Host == next.Host && SameAction(next) &&
+        Hit == next.Hit && Hit?.Waiting != true && Opening == next.Opening &&
+        (Opening == null || Opening.Phase == 'a');
 }
