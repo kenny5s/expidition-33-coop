@@ -66,8 +66,8 @@ function Campaign.poll(current,gi)
             if not f then return end
             f:write(current.id,ok and match and " isolated 0\n" or " failed 0\n")
             f:close()
+            checked=current.id
         end
-        checked=current.id
     end
     local localPlay=current.page=="campaignsolo" and current.role=="host"
     if current.id~=id then

@@ -54,6 +54,8 @@ local function expect(msg)
     assert(files["campaign-status.txt"]==id.." "..msg.."\n",files["campaign-status.txt"])
 end
 function testCampaign(allowed)
+    campaign.poll(current,gi) -- order not yet published or briefly locked
+    assert(not files["campaign-status.txt"] and calls==0)
     if allowed then files["private/NativeCoop-"..id..".marker"]=id end
     order("probe",0)
     expect(allowed and "isolated 0" or "failed 0")

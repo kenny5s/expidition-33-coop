@@ -452,7 +452,18 @@ internal static class CampaignTests
         }
         public void Poll(Lobby menu)
         {
-            string order = File.ReadAllText(Path.Combine(bridge, "campaign.txt"));
+            string order;
+            try
+            {
+                using var input=File.Open(Path.Combine(bridge,"campaign.txt"),FileMode.Open,FileAccess.Read,
+                    FileShare.ReadWrite|FileShare.Delete);
+                using var reader=new StreamReader(input,System.Text.Encoding.ASCII);
+                order=reader.ReadToEnd();
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
+            {
+                order=""; // Match the real bridge on a busy mailbox.
+            }
             var status = vm.Call(vm.Globals["stepCampaign"], id, menu.Page, order).String;
             if (status != null && status != last)
             {
