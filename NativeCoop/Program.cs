@@ -12,6 +12,7 @@ if (args.Contains("--help"))
         NativeCoop campaign host [EXPEDITION_N.sav]    Import a private copy or continue the last campaign
         NativeCoop campaign join                      Use an empty guest profile
         NativeCoop campaign-local host|join|solo      Same campaign options with the installed mod, no global mount
+        NativeCoop trial-local host|join              Check a two-PC private campaign and local file metadata
         NativeCoop campaign solo                      Continue your private host campaign alone
         NativeCoop host <game folder> [private IPv4] [port] [--pads 1+1|2+1|1+2]
         NativeCoop join <game folder> [--pads 1+1|2+1|1+2]
@@ -67,6 +68,11 @@ try
     if (args is ["singleplayer", _] or ["singleplayer", _, _])
     {
         await Launcher.Run(args.Length == 3 ? args[2] : null, ct, "singleplayer", args[1]);
+        return 0;
+    }
+    if (args is ["trial-local", "host" or "join"] or ["trial-local", "host", _])
+    {
+        await Launcher.Run(null, ct, args[1], args.Length==3 ? args[2] : null, localRuntime:true, trial:true);
         return 0;
     }
     if (args is ["campaign" or "campaign-local", "host" or "join" or "solo"] or ["campaign" or "campaign-local", "host", _])

@@ -65,6 +65,24 @@ internal static class TrialCheck
         return a.Loads.Length;
     }
 
+    // Exclude only the role and the independent RTT samples. Include the
+    // room assignments so a reused layout with different owners cannot match.
+    internal static string LocalResult(string path,bool host,RoomPlan plan,string recorded)
+    {
+        var report=Read(path,host ? "host" : "join");
+        var lines=report.Lines;
+        if (plan.Count!=2 || report.Session==null ||
+            lines[3]!=$"PADS {plan.Layout.Host} {plan.Layout.Guest} separate" ||
+            string.Join('\n',lines)+"\n"!=recorded)
+            throw new InvalidDataException("Wrong room or stale trial report.");
+        Validate(lines);
+        var common=string.Join('\n',lines.Where((_,i)=>i is not (1 or 4)));
+        string digest=CampaignReport.Fingerprint(plan.Code+"\n"+common);
+        string code=string.Join('-',Enumerable.Range(0,5).Select(i=>digest.Substring(i*4,4)));
+        return $"Local {lines[1]} checks passed. {lines[3]}\n{lines[4]}\nTrial comparison code {code}\n"+
+            "Compare with the other PC. Confirm physical controllers separately.";
+    }
+
     // A single test route, from first load to a fresh exploration grant
     // after F7. A shorter, legitimate session is simply inconclusive.
     static void Validate(string[] lines)
@@ -109,7 +127,9 @@ internal static class TrialCheck
                     }
                     if (kind=="map")
                     {
-                        Require(arrivals+1==load,"Repeated or misplaced map arrival");
+                        Require(arrivals+1==load &&
+                            f[^1]==CampaignReport.Fingerprint($"map.Level_Side_CleasTower@{load}.arrive"),
+                            "Repeated or misplaced tower map arrival");
                         arrivals++;
                         break;
                     }

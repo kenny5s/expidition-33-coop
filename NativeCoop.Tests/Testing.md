@@ -83,7 +83,9 @@ To test an actual package, close Expedition 33, unmount old views and sign in to
 .\NativeCoop.Tests\Test-LocalLauncher.ps1 -PackageZip .\dist\authority-25\NativeCoop-overlay-win-x64-full.zip
 ```
 
-This opens an empty private guest without enrolling in a lobby. It checks the exact process path, isolated profile directory, launcher probe, game-created input settings and absence of an expedition checkpoint. It requests normal exit from only the private process and checks automatic detach. Keep the runtime copy and logs under `.local` private. Use the room test below for actual save transfer.
+This opens an empty private guest without enrolling in a lobby. It checks the exact process path, isolated profile directory, launcher probe, game-created input settings and absence of an expedition checkpoint. It requests normal exit from only the private process and checks automatic detach. Keep the runtime copy and logs under `.local` private. Add `-Trial` to launch the same guest under the guided [two-PC trial](../NativeCoop/START-HERE.md#check-a-complete-two-pc-trial). This opt-in run reads normal save and installation metadata before launch and after private detach. A menu-only run must explicitly report unchanged metadata and refuse to issue a comparison code. The test requires these two observations and a normal close.
+
+The `--trial-check` fixture compares both roles, controller activity, profile metadata and recorded outcomes offline. The `--room-lobby` fixture includes a two-PC trial using simulated pads. Its test players cannot generate Windows input evidence. Use the room test below for actual save transfer.
 
 ## Automated Windows test without a mount
 

@@ -158,27 +158,44 @@ internal static class Launcher
     }
 
     public static async Task Run(string? path, CancellationToken ct, string? role = null, string? source = null,
-        NetworkSimulation? simulation = null, bool localRuntime = false)
+        NetworkSimulation? simulation = null, bool localRuntime = false, bool trial = false)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The Steam launcher requires Windows.");
+        if (trial && (!localRuntime || role is not ("host" or "join") || simulation!=null))
+            throw new InvalidOperationException("Use a private two-PC trial without simulated latency.");
         if (localRuntime && (path != null || role is not ("host" or "join" or "solo")))
             throw new InvalidOperationException("The private runtime is for campaigns only.");
         var view = Path.GetFullPath(path ?? Path.Combine(AppContext.BaseDirectory, localRuntime ? "LocalPlay" : "Play"));
         using var instance = new Semaphore(1, 1, @"Local\NativeCoop-Launcher");
         if (!instance.WaitOne(0)) throw new InvalidOperationException("A launcher is already open.");
+        TrialAudit? audit=null;
+        string? runFolder=null;
+        bool exitedNormally=false;
+        bool detached=false;
         bool cleanup = false;
         try
         {
             if (!Directory.Exists(view) && path == null) await Overlay("Prepare", view, localRuntime: localRuntime);
-            if (localRuntime)
-            {
-                await Overlay("Mount", view, localRuntime: true);
-                cleanup = true;
-            }
             var marker = Path.Combine(view, "NativeCoop.view.json");
             if (!File.Exists(marker)) throw new InvalidDataException("Expected a private Play folder. See START-HERE.md.");
             using var info = JsonDocument.Parse(File.ReadAllText(marker));
             var root = info.RootElement;
+            if (localRuntime)
+            {
+                if (trial)
+                {
+                    if (root.GetProperty("kind").GetString()!="NativeCoop-Local-1" ||
+                        !view.Equals(root.GetProperty("view").GetString(),StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Wrong local runtime.");
+                    string gameRoot=CampaignFiles.Ordinary(root.GetProperty("game").GetString()!);
+                    CampaignFiles.Ordinary(Path.Combine(gameRoot,"Expedition33_Steam.exe"));
+                    Console.WriteLine("Trial checks compare Steam installation and normal save metadata locally.");
+                    audit=new TrialAudit(gameRoot,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Sandfall","Saved","SaveGames"),view);
+                }
+                await Overlay("Mount", view, localRuntime: true);
+                cleanup = true;
+            }
             var (bridge, build) = Bridge.FromGame(view, root.GetProperty("role").GetString() == "host", localRuntime);
             CheckScripts(bridge.Folder);
             var mailbox = new MenuMailbox(bridge.Folder);
@@ -241,7 +258,8 @@ internal static class Launcher
                 await privateGame.WaitForExitAsync(ct);
                 return;
             }
-            await using var lobby = new Lobby(new LobbyDevices(bridge), build, campaign, simulation);
+            runFolder=campaign?.UserDir;
+            await using var lobby = new Lobby(new LobbyDevices(bridge), build, campaign, simulation, trial:audit);
             mailbox.Publish(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), lobby);
             using var game = await OpenGame(view, campaign?.UserDir, localRuntime, ct);
             Console.WriteLine("Select Singleplayer or Multiplayer in the game. Leave this window open.");
@@ -254,6 +272,7 @@ internal static class Launcher
                 try { mailbox.Publish(now, lobby); }
                 catch (IOException) { /* Lua reader briefly has the file open. */ }
             }
+            if (trial) exitedNormally=game.HasExited && game.ExitCode==0;
         }
         finally
         {
@@ -263,12 +282,20 @@ internal static class Launcher
                 {
                     // Do not tear down a live game's view or a user's pre-existing mount.
                     if (await WaitForShutdown(Listed))
+                    {
                         await Overlay("Unmount", view, localRuntime: localRuntime);
+                        detached=true;
+                    }
                     else if (localRuntime) Console.WriteLine(@"After game exit run .\Overlay.ps1 Unmount -LocalRuntime -View .\LocalPlay");
                     else Console.WriteLine("Game or Steam launcher is still open. After exit run Overlay.ps1 Unmount for " + view);
                 }
             }
             finally { instance.Release(); }
+        }
+        if (audit!=null)
+        {
+            if (!detached || runFolder==null) throw new InvalidDataException("Incomplete trial cleanup.");
+            Console.WriteLine(audit.Result(runFolder,role=="host",exitedNormally));
         }
     }
 }

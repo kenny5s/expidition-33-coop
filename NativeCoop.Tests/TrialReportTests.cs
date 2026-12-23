@@ -2,7 +2,9 @@ using NativeCoop;
 
 internal static class TrialReportTests
 {
-    static string Report(bool host,byte pin=1,bool skipReturn=false)
+    static string Report(bool host,byte pin=1,bool skipReturn=false) => Recording(host,pin,skipReturn).Text();
+
+    static CampaignReport Recording(bool host,byte pin=1,bool skipReturn=false)
     {
         var report=new CampaignReport(host,new byte[32],PadLayout.Pair,[pin]);
         int serial=0;
@@ -38,14 +40,97 @@ internal static class TrialReportTests
         Verify("rewards","1");
         Verify("result","1.1");
         Verify("towerexit","1.0.25.1");
-        if (skipReturn) return report.Text();
+        if (skipReturn) return report;
         var returned=World(1,result:" !1:3:010:1");
         Observe(returned,returned,true,true);
         report.Loaded(2,new string('B',64));
         Verify("travel","Level_Side_CleasTower.Level.SpawnPoint.Generic.Dynamic");
         Verify("map","arrive",2);
         Observe(World(2),World(2),true,true);
-        return report.Text();
+        return report;
+    }
+
+    static void LocalChecks(string root, Action<bool,string> check)
+    {
+        string Dir(string name)=>Directory.CreateDirectory(Path.Combine(root,name)).FullName;
+        string game=Dir("Steam"),normal=Path.Combine(root,"Missing","SaveGames");
+        string view=Dir("LocalPlay"),sandfall=Dir("LocalPlay/Sandfall");
+        string slot=Path.Combine(normal,"EXPEDITION_0.sav");
+        string exe=Path.Combine(game,"game.exe");
+        File.WriteAllText(exe,"fixture");
+        TrialAudit Begin()=>new(game,normal,view);
+        void Reject(Action action,string message)
+        {
+            try { action(); }
+            catch (InvalidDataException) { check(true,message); return; }
+            throw new Exception(message);
+        }
+        var first=Begin();
+        first.CheckRestored();
+        Directory.CreateDirectory(normal);
+        File.WriteAllText(slot,"fixture");
+        Reject(first.CheckRestored,"a normal save tree appeared during a private session");
+        var audit=Begin();
+        using (File.Open(slot,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            audit.CheckRestored();
+        check(true,"normal saves stay unopened while checking metadata");
+        File.SetLastWriteTimeUtc(slot,File.GetLastWriteTimeUtc(slot).AddMinutes(2));
+        Reject(audit.CheckRestored,"normal save timestamp changed");
+        audit=Begin();
+        File.AppendAllText(exe,"update");
+        Reject(audit.CheckRestored,"installed game changed");
+        audit=Begin();
+        var content=Directory.CreateDirectory(Path.Combine(sandfall,"Content"));
+        Reject(audit.CheckRestored,"private Content is still attached");
+        content.Delete();
+
+        foreach (var layout in new[]{PadLayout.Pair,PadLayout.TwoHost,PadLayout.TwoGuest})
+        {
+            var trial=TrialAudit.DefaultPlan(layout);
+            check(trial.Count==2 && trial.Owner(ControlRole.Verso)==new ControllerId(1,0) &&
+                trial.Owner(ControlRole.Party)==new ControllerId(0,0),"trial assigns guest Verso and host Party "+layout.Code);
+        }
+        var plan=TrialAudit.DefaultPlan(PadLayout.Pair);
+        var button=new RemotePlay.PadState(0x1000,0,0,0,0,0,0);
+        var player=new Fake(null,default);
+        string Run(bool host,byte pin=1)
+        {
+            string userDir=Dir(Guid.NewGuid().ToString("N"));
+            var capture=Recording(host,pin);
+            capture.Save(userDir);
+            var audit=Begin();
+            string Result()=>audit.Result(userDir,host,true);
+            Reject(()=>Result(),"no comparison code without a room");
+            audit.Enrolled(plan,capture,player);
+            audit.Inputs.Observe(true,button,1);
+            audit.Inputs.Observe(true,default,1);
+            audit.Inputs.Observe(false,button,1);
+            audit.Inputs.Observe(true,button,1);
+            Reject(()=>Result(),"no code on held input across focus loss");
+            audit.Inputs.Observe(true,default,1);
+            audit.Inputs.Observe(true,button,1);
+            Reject(()=>audit.Result(userDir,host,false),"no code on abnormal exit");
+            var outcome=Result();
+            check(!outcome.Contains(root) && !outcome.Contains("EXPEDITION") &&
+                outcome.Contains("RTT samples"),"trial summary omits paths and includes latency");
+            var path=Path.Combine(userDir,"trial.txt");
+            Reject(()=>TrialCheck.LocalResult(path,host,new RoomPlan(3,PadLayout.Pair),capture.Text()),
+                "larger rooms cannot certify a two-PC trial");
+            Reject(()=>TrialCheck.LocalResult(path,host,new RoomPlan(2,PadLayout.TwoHost),capture.Text()),
+                "controller layout replaced after play");
+            string Code(string result)=>result.Split('\n').Single(s=>s.StartsWith("Trial comparison code "));
+            check(Code(outcome)!=Code(TrialCheck.LocalResult(path,host,plan.Cycle(ControlRole.Party),capture.Text())),
+                "trial comparison includes controller assignments");
+            File.WriteAllText(path,Report(host,17));
+            Reject(()=>Result(),"another session's report cannot replace the recorded one");
+            File.WriteAllText(path,capture.Text());
+            audit.Enrolled(plan,capture,player);
+            Reject(()=>Result(),"ambiguous enrollment cannot issue a comparison code");
+            return Code(outcome);
+        }
+        string hostCode=Run(true);
+        check(hostCode==Run(false) && hostCode!=Run(false,2),
+            "one code for both sides despite different local RTTs, distinct across sessions");
     }
 
     internal static void Run(Action<bool,string> check)
@@ -60,6 +145,7 @@ internal static class TrialReportTests
                 File.WriteAllText(guest,b);
                 return TrialCheck.Compare(host,guest,full);
             }
+            LocalChecks(root.FullName,check);
             var left=Report(true);
             var right=Report(false);
             check(Compare(left,right)==2 && !left.Contains("Verso") && !left.Contains("Tower@") && !left.Contains("FollowUp"),
@@ -90,6 +176,11 @@ internal static class TrialReportTests
             {
                 check(left.Contains(before),"fixture covers "+rule);
                 Reject(left.Replace(before,after),right.Replace(before,after),"matching incomplete reports reject "+rule);
+            }
+            foreach (var map in left.Split('\n').Where(s=>s.Contains(" map ")))
+            {
+                var wrong=map[..^1]+(map[^1]=='1'?'0':'1');
+                Reject(left.Replace(map,wrong),right.Replace(map,wrong),"wrong tower world in matching reports");
             }
             var travel=left.Split('\n').Single(s=>s.StartsWith("EVENT 10 travel "));
             string WrongTravel(string text) => text.Replace(travel,"EVENT 10 travel "+new string('0',64));

@@ -222,6 +222,7 @@ internal sealed class WindowsGame : IPlayer, ISharedReaction
     long nextRead;
 
     public PadLayout Layout { get; }
+    internal TrialInputs? TrialInputs { get; set; }
     public PadCheck Check => controllers.Poll().Check;
     public int NameButtons
     {
@@ -286,7 +287,12 @@ internal sealed class WindowsGame : IPlayer, ISharedReaction
             state = bridge.Read(now);
         }
         var sample = controllers.Poll();
-        if (!sample.Check.Ready || state == null || !Focused()) return (null, default, sample.Check);
+        if (!sample.Check.Ready || state == null || !Focused())
+        {
+            TrialInputs?.Observe(false,default,0);
+            return (null, default, sample.Check);
+        }
+        TrialInputs?.Observe(state is {LoadNumber:1,Battle.Encounter:1,Paused:false},sample.Local,Layout.Count(host));
         return (state, sample.Local, sample.Check);
     }
 

@@ -49,6 +49,9 @@ foreach ($role in 'host','join') {
     $size = if ($role -eq 'host') { 'full' } else { 'small' }
     $package = "$Packages\verify-$size"
     if (!(Test-Path -LiteralPath "$package\Campaign.cmd")) { throw 'Missing campaign launcher.' }
+    foreach ($scriptName in 'Trial.cmd','Campaign-NoMount.cmd','LocalRuntime.ps1') {
+        if (!(Test-Path -LiteralPath "$package\$scriptName")) {throw "Missing $scriptName"}
+    }
     if (!(Test-Path -LiteralPath "$package\Singleplayer.cmd")) { throw 'Missing singleplayer launcher.' }
     $game = "$Scratch\Steam $role"
     $view = "$Scratch\$role"

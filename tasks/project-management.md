@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers. The [room implementation](012-multiple-clients/README.md) has passed a complete trial through victory and reload with two game instances on one PC. Larger rooms passed simulated sessions.
+**Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers. [Trial.cmd](../NativeCoop/START-HERE.md#check-a-complete-two-pc-trial) automates local verification after exit. The [room implementation](012-multiple-clients/README.md) has passed a complete trial through victory and reload with two game instances on one PC. Larger rooms passed simulated sessions.
 
 ## Design declarations
 

@@ -5,15 +5,15 @@ internal static partial class CampaignTests
 {
     public static async Task RoomLobbies(Action<bool,string> check)
     {
-        foreach (int pcs in new[]{2,3,6})
+        foreach (var (pcs,audit) in new[]{(2,false),(2,true),(3,false),(6,false)})
         {
             var folder=Directory.CreateTempSubdirectory("coop-lobby-");
-            try { await RoomLobbyTest(folder.FullName,pcs,(ok,name)=>check(ok,$"{pcs}-PC room: {name}")); }
+            try { await RoomLobbyTest(folder.FullName,pcs,audit,(ok,name)=>check(ok,$"{pcs}-PC room{(audit?" trial":"")}: {name}")); }
             finally { folder.Delete(true); }
         }
     }
 
-    static async Task RoomLobbyTest(string folder,int count,Action<bool,string> check)
+    static async Task RoomLobbyTest(string folder,int count,bool audited,Action<bool,string> check)
     {
         const string account="76561000000000001";
         using var timeout=new CancellationTokenSource(30000);
@@ -74,12 +74,17 @@ internal static partial class CampaignTests
                 engines[i]=new(box,id,role);
                 devices[i]=new(i==0 ? pad : default){Label="Hero"+i};
                 var latency=i==count-1 ? NetworkSimulation.Parse(["--latency","15/30","--jitter","6","--seed","42"]) : null;
-                menus[i]=new(devices[i],build,games[i],latency);
+                var audit=audited ? new TrialAudit(source,source,box) : null;
+                menus[i]=new(devices[i],build,games[i],latency,trial:audit);
                 engines[i].Poll(menus[i]);
             }
             var host=menus[0];
-            await Select(0,"multi","controllers","room");
-            for(int n=3;n!=count;n=n==6?2:n+1) await Select(0,"size");
+            if (audited) await Select(0,"multi","host","size");
+            else
+            {
+                await Select(0,"multi","controllers","room");
+                for(int n=3;n!=count;n=n==6?2:n+1) await Select(0,"size");
+            }
             for(int j=0;j<(count==6?1:count==3?2:0);j++) await Select(0,"ports");
             await Select(0,"reserve","roomoptions","players","local1","pasteName","save","back","nextowner","back");
             devices[0].Label="private test";
@@ -91,8 +96,19 @@ internal static partial class CampaignTests
                 plan.Owner(ControlRole.Party)!=new ControllerId(0,0) && !games[0].Started,"room invite binds size, ports and Party without a passphrase");
             foreach(int i in guests)
             {
+                await Select(i,"multi","join");
+                if (audited)
+                {
+                    foreach (RoomPlan? wrong in new RoomPlan?[]{null,new RoomPlan(3,PadLayout.Pair)})
+                    {
+                        devices[i].Invite=invitation with {Room=wrong};
+                        await Select(i,"paste");
+                        check(menus[i].Page=="invite" && !games[i].Started,"refuse a non-trial layout before controller setup");
+                    }
+                    check(plan.Owner(ControlRole.Verso)==new ControllerId(1,0),"guest owns Verso at enrollment");
+                }
                 devices[i].Invite=invitation;
-                await Select(i,"multi","join","paste","players","local1","pasteName","save","back","connect");
+                await Select(i,"paste","players","local1","pasteName","save","back","connect");
                 check(menus[i].Page=="roomjoin" && !games[i].Started,"requires a separate password for guest "+i);
                 if (i==1)
                 {
@@ -212,7 +228,7 @@ internal static partial class CampaignTests
         Func<string,Func<bool>,Task> wait,Action<bool,string> check)
     {
         var guests=Enumerable.Range(1,plan.Count-1).ToArray();
-        var role=plan.Count==2 ? ControlRole.Maelle : ControlRole.Verso;
+        var role=plan.Count==2 && plan.Owner(ControlRole.Maelle).Pc==1 ? ControlRole.Maelle : ControlRole.Verso;
         var owner=plan.Owner(role);
         var host=menus[0];
         int Ticket(int i)=>100+i*10;

@@ -12,6 +12,16 @@ Validate the current supported campaign on two physical PCs. Use the same build,
 
 ## Verification
 
+### Guided physical run
+
+Use [Trial.cmd on both PCs](../../NativeCoop/START-HERE.md#check-a-complete-two-pc-trial) with the matching ZIP. Hosts can select **Multiplayer → Host** directly. The default two-PC room gives Verso to the first guest pad and Party to the host. Check the named players before play. For the physical record keep the layout, build ID from each local report, both RTT summaries, the control observations and whether opposite roles displayed the same code.
+
+[TrialAudit](../../NativeCoop/TrialAudit.cs) takes an in-memory metadata snapshot of the installed game and ordinary saves. After normal game exit and link removal it compares names, sizes and modification times. It requires a fresh focused local XInput press during battle and one two-PC room. [TrialCheck](../../NativeCoop/TrialCheck.cs) validates the persisted report against this launch's recording, including the two tower map fingerprints. The comparison code covers the room settings, session, build, layout and common gameplay details. Each side checks its own role and latency before calculating the code. No controller button sequence, file inventory or report is sent.
+
+The [offline checks](../../NativeCoop.Tests/TrialReportTests.cs) rejected changed files, remaining Content, stale sessions, a held button across focus loss, missing input, abnormal exit and mismatched maps. Simulated [trial enrollment](../../NativeCoop.Tests/RoomLobbyTests.cs) rejected an ordinary pair or larger room, assigned the guest to Verso, installed two different checkpoints and exercised attack, parry and damage agreement. This evidence cannot identify physical hardware. Matching metadata also cannot exclude changes that preserve file sizes and timestamps.
+
+On the trial changes over `ed07325`, the full player ZIP opened a fresh guest on Steam and passed the local metadata comparison after normal exit and detach. The [menu-only test](../../NativeCoop.Tests/Test-LocalLauncher.ps1) confirmed no comparison code was issued without a room. Both ZIPs accepted the complete local recording below and the full build rejected the interrupted recording. All 1,746 regression checks passed. The three physical checks above remain open.
+
 ### Complete automated trial on one PC
 
 The [private fixture](../../NativeCoop.Tests/Testing.md#campaign-room) used two real games on loopback with 40 ms outbound, 80 ms return, ±15 ms jitter and seed 42 for the network simulator. The combat seed still came from the host. An empty guest received both private host files before the first grant. The host entered trial one. The guest earned Perfect on Verso's Follow Up. The driver then skipped matching player turns until an enemy attack and used ordinary attacks afterward. Both copies observed the parry, a lethal Smash, queued revival and return to life. The fight ended in victory on turn 23 with 18 damage notifications.

@@ -102,7 +102,7 @@ internal sealed class LobbyDevices(Bridge bridge) : ILobbyDevices
 // Advance the lobby on the companion thread. Network and gamepad I/O during
 // play stays on the session tasks. Await their exit before releasing a pad.
 internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? campaign = null,
-    NetworkSimulation? simulation = null, uint? replaySeed=null) : IAsyncDisposable
+    NetworkSimulation? simulation = null, uint? replaySeed=null, TrialAudit? trial=null) : IAsyncDisposable
 {
     IPlayer? player;
     RoomPlan? plan;
@@ -291,6 +291,13 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 Show(campaign.Host ? "Use Multiplayer then Host in this profile" : "Use Multiplayer then Join in this profile");
                 return;
             }
+            if (trial!=null)
+            {
+                if (action=="host") action="room";
+                if (action=="size") { Show("This trial needs two PCs"); return; }
+                if (action is "pair" or "twohost" or "twoguest" or "sharehost" or "shareguest")
+                { Show("Use Host Room for this trial"); return; }
+            }
             if (campaign.Started && action != "back")
             {
                 Show("Restart the launcher for a fresh campaign");
@@ -304,15 +311,16 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             case "controllers": Page = "pads"; return;
             case "room":
                 if (campaign is not {Host:true}) { Show("Use a private host campaign for rooms"); return; }
-                plan=new(3,PadLayout.Pair);
+                plan=trial==null ? new(3,PadLayout.Pair) : TrialAudit.DefaultPlan(PadLayout.Pair);
                 Page="rooms";
                 return;
             case "size":
                 plan=new(plan!.Count==6?2:plan.Count+1,plan.Layout);
                 return;
             case "ports":
-                plan=new(plan!.Count,plan.Layout==PadLayout.Pair ? PadLayout.TwoHost :
-                    plan.Layout==PadLayout.TwoHost ? PadLayout.TwoGuest : PadLayout.Pair);
+                var ports=plan!.Layout==PadLayout.Pair ? PadLayout.TwoHost :
+                    plan.Layout==PadLayout.TwoHost ? PadLayout.TwoGuest : PadLayout.Pair;
+                plan=trial==null ? new(plan.Count,ports) : TrialAudit.DefaultPlan(ports);
                 return;
             case "roomoptions": Page="roomoptions"; return;
             case "nextrole": selected=(ControlRole)(((int)selected+1)%7); return;
@@ -381,6 +389,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 {
                     var invite = host ? null : devices.Paste();
                     if (invite is { Defender: null }) { Show("Ask the host for a new in-game lobby invite"); return; }
+                    if (!host && trial!=null && invite?.Room is not {Count:2})
+                    { Show("Paste a two-PC room invite for this trial"); return; }
                     if (invite?.Room!=null && (campaign==null || player!=null))
                     { Show("Use a private guest campaign and paste from Join"); return; }
                     var layout = action switch
@@ -480,6 +490,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 Defender=room!.Defender;
                 Page=campaign!.Page;
                 report=new(campaign.Host,RoomAdmission.Build(build),player!.Layout,invitation.Pin);
+                trial?.Enrolled(room.Plan,report,player);
                 play=room.Start(campaign,player,s=>link=s,report,stop!.Token);
                 return;
             }

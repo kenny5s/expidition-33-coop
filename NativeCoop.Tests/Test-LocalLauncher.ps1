@@ -1,7 +1,7 @@
 # Launch a trusted package to the title in a brand new private guest profile.
 # No lobby actions, controllers, gameplay, save import, or global mount.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$PackageZip)
+param([Parameter(Mandatory)][string]$PackageZip,[switch]$Trial)
 $ErrorActionPreference='Stop'
 if (Get-Process -Name SandFall-Win64-Shipping,Expedition33_Steam -ErrorAction SilentlyContinue) {throw 'Close the game first.'}
 if (!(Get-Process -Name steam -ErrorAction SilentlyContinue)) {throw 'Sign in to Steam first.'}
@@ -16,7 +16,8 @@ $exe="$bin\SandFall-Win64-Shipping.exe"
 if (Test-Path -LiteralPath $run) {throw 'Expected a fresh test folder.'}
 Expand-Archive -LiteralPath $zip -DestinationPath $run
 "Private launcher fixture $run"
-$launcher=Start-Process -FilePath "$run\NativeCoop.exe" -WorkingDirectory $run -ArgumentList 'campaign-local join' -WindowStyle Hidden -PassThru -RedirectStandardOutput "$run\out.log" -RedirectStandardError "$run\err.log"
+$mode=if ($Trial) {'trial-local join'} else {'campaign-local join'}
+$launcher=Start-Process -FilePath "$run\NativeCoop.exe" -WorkingDirectory $run -ArgumentList $mode -WindowStyle Hidden -PassThru -RedirectStandardOutput "$run\out.log" -RedirectStandardError "$run\err.log"
 $ready=$false
 try {
     for ($i=0; $i -lt 180; $i++) {
@@ -51,6 +52,15 @@ try {
     if (!$launcher.WaitForExit(25000)) {throw 'Launcher did not finish cleanup.'}
     Get-Content -LiteralPath "$run\out.log" | Where-Object {$_ -match '^(Private bridge connected|Detached private Content)'}
 }
-if ($launcher.ExitCode -ne 0 -or (Test-Path -LiteralPath "$view\Sandfall\Content") -or
+if ($Trial) {
+    if ($launcher.ExitCode -ne 1 -or
+        !(Select-String -LiteralPath "$run\out.log" -SimpleMatch 'normal save metadata unchanged.') -or
+        !(Select-String -LiteralPath "$run\err.log" -SimpleMatch 'Need one two-PC campaign room.') -or
+        (Select-String -LiteralPath "$run\out.log" -SimpleMatch 'Trial comparison code')) {
+        throw 'Expected unchanged metadata and no trial confirmation after a menu-only run.'
+    }
+    'PASS Installation and save metadata unchanged. No trial code at the menu.'
+} elseif ($launcher.ExitCode -ne 0) {throw 'Private guest launcher failed.'}
+if ((Test-Path -LiteralPath "$view\Sandfall\Content") -or
     !(Select-String -LiteralPath "$run\out.log" -SimpleMatch 'Detached private Content junction.')) {throw 'Private launcher cleanup failed.'}
 'PASS Private guest launch and automatic detach.'

@@ -5,6 +5,7 @@ Use this guide for the **NativeCoop overlay ZIP**. Both PCs need this build. Old
 | What you want | Open |
 | --- | --- |
 | Farm on your usual Steam save with a backup before play | [Singleplayer.cmd](#singleplayer-with-a-backup) |
+| Check one two-PC tower trial and compare results on exit | [Trial.cmd](#check-a-complete-two-pc-trial) |
 | The host owns progress and the guest loads automatically | [Campaign.cmd](#host-owned-campaign) or [Campaign-NoMount.cmd](#campaign-without-a-system-mount) |
 | Choose Singleplayer or Multiplayer in the game, with independent saves | [NativeCoop.exe](#in-game-menu) |
 
@@ -109,9 +110,17 @@ If **Check private profiles, players and campaign builds** appears, verify you e
 
 ### Check a complete two-PC trial
 
-For a private tower test, start a fresh two-PC campaign and wait for **Live** on both machines. Choose one trial on the host, make a normal attack choice, have the guest respond to a timed attack for their hero, and record a defense. Finish the fight with a victory. Return to exploration, wait for **Live**, then have the host press **F7** once. Wait for shared control again before quitting normally.
+**For a guided run**, use **Trial.cmd** on both PCs. It uses the [no-mount launcher](#campaign-without-a-system-mount), a private two-PC campaign room and a local check after exit. It compares the installed files and the normal SaveGames tree by name, size and modification time. This check never reads normal save contents. Importing a host slot separately copies that save and its index as usual. No reports or metadata are uploaded.
 
-Use the two reports saved by this build in the same folder as above. Run
+1. Use a disposable Clea’s Tower checkpoint. The host chooses **2** to import or **1** to continue. Guests choose **3** and leave the controller unplugged until pasting the invitation. Sign in to Steam and Tailscale first.
+2. Under **Multiplayer**, the host chooses **Host**. In this mode it opens a two-PC room. The host controls Party and the guest controls Verso by default. Verify names and roles and follow the [room steps](#campaign-rooms-for-two-to-six-pcs) to invite and join. An ordinary pair invitation is refused. Wait for **Live**. The guest downloads the host checkpoint automatically.
+3. The host enters one tower trial. Both players should release their buttons before the fight. Make a normal attack choice, land a timed attack for the guest's hero, and let the enemy reach at least one defense. Each PC must see fresh local controller input during combat. Finish with a victory and return to exploration.
+4. Once both screens are **Live**, the host presses **F7** once. Wait for shared control after the reload. Quit normally on both PCs and leave the launchers open for cleanup.
+5. Check that the consoles show opposite roles and the **same comparison code**. The code covers the session, room assignments, build, controller layout, downloads and ordered gameplay records. RTTs are checked locally and can differ. A missing or different code means the trial is unconfirmed. The consoles stay open so you can compare them without exchanging files.
+
+The code cannot prove that hardware is physical, authenticate another player's claim, detect file changes that preserve metadata or compare unobserved game state. Confirm that each player used a separate PC and controller. The standard overlay can also record the gameplay steps above. Use the offline check below for those reports.
+
+For an offline comparison, copy the reports as described [above](#check-a-campaign-download) and run
 
 ```powershell
 .\NativeCoop.exe check-trial .\host-trial.txt .\guest-trial.txt
