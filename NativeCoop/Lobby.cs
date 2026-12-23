@@ -132,6 +132,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     string Windup(LinkStatus? snapshot) => (Page is "paired" or "campaignhost" or "campaignjoin") && snapshot?.Phase!="conflict"
         ? (Page is "campaignjoin" or "campaignhost" ? snapshot?.Permission : "") + (snapshot?.Windup ?? "W0.0.0 ") : "";
     ICampaignTransfer? campaignLink;
+    CampaignReport? report;
     long testing, until;
     string? message;
     public string Page { get; private set; } = "home";
@@ -399,7 +400,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                     ? new CampaignRoom(campaign,roster!.Bind([],Defender)).Pair()
                     : new CampaignLink(campaign);
                 campaign?.Connected();
-                play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink, Defender, roster!.Heroes).Run(peer, stop!.Token);
+                if (campaign!=null) report=new(campaign.Host,build,player!.Layout);
+                play = new Session(Role == "host", player!, _ => { }, s => link = s, campaignLink, Defender, roster!.Heroes,report).Run(peer, stop!.Token);
                 return;
             }
             await play!;
@@ -450,6 +452,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             stop = null;
             link = null;
             campaignLink = null;
+            if (campaign!=null) report?.Save(campaign.UserDir);
+            report=null;
         }
     }
 

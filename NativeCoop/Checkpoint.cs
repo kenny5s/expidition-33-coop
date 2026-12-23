@@ -34,6 +34,11 @@ internal sealed record Checkpoint(int Slot, byte[] Save, byte[] Index)
         return data;
     }
 
+    // Only call after Encode or a successful Decode. The final bytes
+    // identify the exact slot, save and index bytes in the transfer.
+    internal static string Receipt(ReadOnlySpan<byte> envelope) =>
+        Convert.ToHexString(envelope[^Digest..]);
+
     internal static Checkpoint Decode(ReadOnlySpan<byte> data)
     {
         if (data.Length is < Header + Digest or > MaxSize)

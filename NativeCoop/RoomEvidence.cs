@@ -1,0 +1,61 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace NativeCoop;
+
+// Recompute from each local game. A matching Lua key alone does not show
+// that the same encounter, party, inventory row or damage history is held.
+internal static class RoomEvidence
+{
+    internal static string Identity(State s,bool host,int epoch)
+    {
+        if (epoch<=0 || s.LoadNumber!=epoch || s.Paused || s.Script is not {Phase:'p'} t ||
+            s.Battle is {} local && local.Host!=host)
+            throw new InvalidDataException("Unconfirmed local room load or role");
+        string kind=t.Key.Split('.')[0];
+        string start=$"{kind}.{s.MapKey}.";
+        if (!t.Key.StartsWith(start,StringComparison.Ordinal))
+            throw new InvalidDataException("Room event outside the loaded map");
+        string detail=t.Key[start.Length..];
+        string key=$"script/{t.Serial}/{t.Key}";
+        if (kind is "zone" or "interact" or "portal" or "travel" or "cinema" or "action" or "dialogue" or "screen" ||
+            kind=="map" && detail=="arrive") return key;
+
+        var o=s.Outcome;
+        var b=s.Battle;
+        bool valid=kind switch
+        {
+            "battle" => b!=null && detail==$"{b.Encounter}",
+            "tower" => b?.Trial is {} stage && detail==$"{b.Encounter}.{stage.Index}.{stage.Count}",
+            "enemy" => b?.Enemy is {} enemy && detail==$"{b.Encounter}.{enemy.Key}",
+            "pick" => CombatChoice.Pick(s,t.Key),
+            "forced" => CombatChoice.Forced(s,t.Key),
+            "menu" when detail=="open" => s.Screen?.StartsWith("inventory.",StringComparison.Ordinal)==true,
+            "menu" when detail=="close" => s.Position!=null,
+            "menu" => Inventory.Panel(s.Screen) && Inventory.Agree(s,s,t),
+            "verdict" => o is {Result:1} && s.Screen=="verdict.1" && detail==$"{o.Encounter}.{o.LastTurn}.1",
+            "rewards" => o is {Result:1} && detail==$"{o.Encounter}",
+            "result" => o is {Result:>0} && detail==$"{o.Encounter}.{o.Result}",
+            "towerexit" => o is {Result:>0} && s.Position!=null &&
+                detail.Split('.') is [var encounter,var index,var count,var result] && encounter==$"{o.Encounter}" &&
+                result==$"{o.Result}" && TowerTrial.Parse(index+"."+count,s.MapKey).Count>0,
+            _ => false
+        };
+        if (!valid) throw new InvalidDataException("Missing local room evidence");
+        string evidence;
+        if (b!=null)
+        {
+            if (b.Life.Contains('q') || b.Hit?.Waiting==true || b.Opening!=null)
+                throw new InvalidDataException("Unsettled battle event");
+            // Remove only local bridge revisions and ticket orientation.
+            // Preserve the full ordered roster and the committed receipt.
+            var words=s.Text.Split(' ');
+            evidence=string.Join('|',words[3],s.Round,b.Encounter,b.Kinds,b.Life,b.Defense,b.Targets,b.Acquired,
+                b.Single,b.Events,b.Damage,b.Cue,b.Seat,b.IndividualMask,b.Reactions,b.Trial?.Index,b.Trial?.Count,
+                b.Enemy?.Key,b.Hit?.Serial,b.Hit?.Evidence,b.Hit?.Outcome,string.Join(' ',words[5..]));
+        }
+        else evidence=string.Join('|',kind=="menu" ? s.Screen : null,o?.Encounter,o?.LastTurn,o?.Result,o?.Damage);
+        // A full history can exceed the 1024-byte room frame.
+        return key+"/"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(evidence)));
+    }
+}

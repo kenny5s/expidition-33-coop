@@ -146,6 +146,7 @@ try {
 # Run the trace checker after cleanup so a failed proof never leaves
 # either game or the private Content junction attached.
 if ($sessionLog -and $Action -ne 'Solo') {
+    & "$PSScriptRoot\Test-TrialReports.ps1" -SessionLog $sessionLog
     $pin=(Get-Content -Raw -LiteralPath "$root\Formal\lean-toolchain").Trim().Split(':')[-1].TrimStart('v')
     $toolchain="$root\.local\lean-toolchain\lean-$pin-windows\bin"
     $extra=@()

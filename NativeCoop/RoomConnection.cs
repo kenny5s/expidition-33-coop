@@ -17,11 +17,11 @@ internal sealed partial class RoomConnection
     RoomPhase next;
     int busy;
     bool failed,released,verified;
-    public RoomDecision? PendingDefense { get; private set; }
+    public RoomDecision? PendingReaction { get; private set; }
     public CharacterGrants Roster { get; private set; }
     public CampaignRoom? Room { get; }
     public bool Ready => Volatile.Read(ref busy)==0 && released && !failed && proposed==null &&
-        PendingDefense==null && (Room?.Ready ?? guest!.Ready);
+        PendingReaction==null && (Room?.Ready ?? guest!.Ready);
     public int Epoch => Room?.Epoch ?? guest!.Epoch;
 
     internal RoomConnection(ICampaignEndpoint game,CharacterGrants roster,Dictionary<int,SslStream> streams,Guid session)
@@ -51,11 +51,12 @@ internal sealed partial class RoomConnection
             id.Serial!=serial+1 || phase!=next || proposed!=null && proposed!=id) return false;
         if (phase==RoomPhase.Proposed)
         {
-            if (PendingDefense is {} opening)
+            if (PendingReaction is {} opening)
             {
-                if (!id.Key.StartsWith($"defended/{opening.Serial}/",StringComparison.Ordinal)) return false;
+                string prefix=opening.Key.StartsWith("attack/",StringComparison.Ordinal) ? "graded" : "defended";
+                if (!id.Key.StartsWith($"{prefix}/{opening.Serial}/",StringComparison.Ordinal)) return false;
             }
-            else if (id.Key.StartsWith("defended/",StringComparison.Ordinal)) return false;
+            else if (id.Key.StartsWith("defended/",StringComparison.Ordinal) || id.Key.StartsWith("graded/",StringComparison.Ordinal)) return false;
             if (id.Key.StartsWith("roster/",StringComparison.Ordinal)) nextRoster=Roster.Restore(id);
             else if (id.Revision!=Roster.Revision) return false;
             proposed=id;
@@ -72,7 +73,7 @@ internal sealed partial class RoomConnection
         if (guest==null || failed || !verified || proposed!=id || id.Load!=Epoch) return false;
         if (nextRoster!=null) Roster=nextRoster;
         nextRoster=null;
-        PendingDefense=id.Key.StartsWith("defend/",StringComparison.Ordinal) ? id : null;
+        PendingReaction=id.Key.StartsWith("defend/",StringComparison.Ordinal) || id.Key.StartsWith("attack/",StringComparison.Ordinal) ? id : null;
         published=id;
         serial=id.Serial;
         next=RoomPhase.Proposed;
@@ -92,8 +93,8 @@ internal sealed partial class RoomConnection
     // only on the next pass, after the previous read and write have finished.
     public async Task Exchange(long now,CancellationToken ct)
     {
-        if (failed || proposed!=null || PendingDefense!=null || Room?.Decisions.Current!=null ||
-            Room?.Defense is {Completed:false} || Interlocked.Exchange(ref busy,1)!=0)
+        if (failed || proposed!=null || PendingReaction!=null || Room?.Decisions.Current!=null ||
+            Room?.Defense is {Completed:false} || Room?.Attack is {Completed:false} || Interlocked.Exchange(ref busy,1)!=0)
             throw new InvalidOperationException("Stopped or concurrent room transfer");
         try
         {

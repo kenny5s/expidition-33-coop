@@ -15,6 +15,7 @@ if (args.Contains("--help"))
         NativeCoop host <game folder> [private IPv4] [port] [--pads 1+1|2+1|1+2]
         NativeCoop join <game folder> [--pads 1+1|2+1|1+2]
         NativeCoop check <game folder> host|join
+        NativeCoop check-loads <host trial.txt> <guest trial.txt>   Compare confirmed campaign downloads offline
         NativeCoop observe <game folder> [seconds]
         NativeCoop compare host <game folder> [private IPv4] [port]
         NativeCoop compare join <game folder>
@@ -36,6 +37,12 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 var ct = stop.Token;
 try
 {
+    if (args is ["check-loads",var hostFile,var guestFile])
+    {
+        int loads=CampaignReport.CheckLoads(hostFile,guestFile);
+        Console.WriteLine($"Matched build, controller layout and {loads} confirmed host checkpoint and index transfer(s).");
+        return 0;
+    }
     NetworkSimulation? simulation = null;
     int latency = Array.IndexOf(args, "--latency");
     if (latency >= 0)

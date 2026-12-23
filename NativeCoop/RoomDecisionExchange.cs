@@ -22,7 +22,7 @@ internal sealed partial class RoomConnection
             token.ThrowIfCancellationRequested();
             if (script!=null)
             {
-                var key=script.Prepare(Room!=null,checked(scriptSerial+1));
+                var key=script.Prepare(Room!=null,checked(scriptSerial+1),Epoch);
                 Room?.Decisions.Offer(Epoch,key);
             }
             if (Room is {} room)

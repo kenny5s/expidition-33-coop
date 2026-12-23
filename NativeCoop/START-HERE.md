@@ -67,7 +67,19 @@ The launcher waits for the game to write its input settings in exactly one Steam
 3. The guest selects **Join → Paste Invite**, connects the local controllers in order, confirms any LB prompts and selects **Connect**. A missing private profile confirmation blocks the connection. Close the game and check the Steam launch arguments before retrying.
 4. Both games confirm their private profiles and the same players during connection. The guest then downloads the host's current private checkpoint and its matching save index. Both games load automatically. Wait for **Live**. Neither player needs to pick a save in the game, press F8 or choose Continue. Other save files, backups, input settings and Steam profile files stay local. Both PCs need the updated campaign build.
 5. **F7** is available to the host only while both games are in synchronized exploration. It reloads the latest primary checkpoint on both PCs and discards unsaved progress. The bridge also watches the host's native load request for that primary slot. Ordinary autosaves and map travel do not trigger a transfer. Avoid switching slots, restoring backups or loading from the guest PC mid-session. To change campaigns, quit and start again.
-6. Quit normally on both PCs and allow the overlay to unmount. Leave the host's `Campaigns` folder intact. Each run has a separate directory under `Campaigns\host-…` or `Campaigns\join-…`. Only the host copy is used for continuation. Guest autosaves remain in the guest run directory and never go back to the host. Keep those local folders private. Send only the distribution ZIP.
+6. Quit normally on both PCs and allow the overlay to unmount. Leave the host's `Campaigns` folder intact. Each run has a separate directory under `Campaigns\host-…` or `Campaigns\join-…`. Only the host copy is used for continuation. Guest autosaves remain in the guest run directory and never go back to the host. Keep those local folders private.
+
+### Check a campaign download
+
+On normal disconnect each companion writes `trial.txt` in its private run folder and prints the path. A line starting with **LOAD 1** confirms startup. The long value identifies the exact slot, save and index bytes. Compare it with your partner’s value. Later **LOAD** lines correspond to confirmed reloads. A failed download cannot create a confirmation.
+
+For an offline check, copy only the two reports beside NativeCoop.exe as `host-trial.txt` and `guest-trial.txt`. In PowerShell run
+
+```powershell
+.\NativeCoop.exe check-loads .\host-trial.txt .\guest-trial.txt
+```
+
+The command compares the build, controller layout and ordered load checksums. It cannot authenticate reports or verify a whole fight. Keep the reports private. They include latency, gameplay milestones, observed conflicts and checkpoint fingerprints. They omit the save contents, player names, IP addresses and invite. Nothing uploads automatically. Send only the distribution ZIP.
 
 If **Check private profiles, players and campaign builds** appears, verify you extracted the same build and Steam is signed into the expected account on each PC. If you switched accounts, quit and start again. If the connection drops after loading, restart both launchers and use **1** on the host and **3** on the guest. If the game cannot confirm a load, the relay stays paused. A campaign load can take up to two minutes before the companion disconnects.
 

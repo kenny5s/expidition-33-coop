@@ -34,8 +34,88 @@ internal static class RoomTests
         public bool Loaded(int epoch) => Completed==epoch;
     }
 
+    // A new session must download again after an interrupted transfer.
+    // Use fresh authenticated streams, IDs and private guest endpoints
+    // each time. The same host snapshot models its preserved checkpoint.
+    static async Task Recovery(Action<bool,string> check)
+    {
+        var random=new Random(313);
+        var image=new Checkpoint(0,new byte[CampaignLink.Chunk*6+3],new byte[8191]);
+        random.NextBytes(image.Save);
+        random.NextBytes(image.Index);
+        var build=RoomAdmission.Build(CampaignGame.BuildId(new byte[32]));
+        foreach(string scenario in new[]{"partial","conflict","restore"})
+        {
+            using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var ct=timer.Token;
+            using var server=new Server(new IPEndPoint(IPAddress.Loopback,0));
+            var host=new Dictionary<int,SslStream>();
+            var guests=new Dictionary<int,SslStream>();
+            try
+            {
+                foreach(int i in new[]{1,2})
+                {
+                    var accept=server.Accept(build,ct);
+                    guests[i]=await Server.Join(server.Invite,build,ct);
+                    host[i]=await accept;
+                    if (!(await Task.WhenAll(RoomAdmission.Accept(host[i],null,ct),
+                        RoomAdmission.Join(guests[i],null,ct))).All(x=>x))
+                        throw new InvalidDataException("Room refused recovery");
+                }
+                var enroll=await Task.WhenAll(RoomEnrollment.Host(host,"Recover",3,["A"],ct),
+                    RoomEnrollment.Join(guests[1],["B"],ct),RoomEnrollment.Join(guests[2],["C"],ct));
+                var games=new[]{new Game(true),new Game(false),new Game(false)};
+                var links=enroll.Select((e,i)=>e.Start(games[i],true,[ControlRole.Verso])).ToArray();
+                games[0].Source.SetResult(image);
+                Task Pump()=>Task.WhenAll(links.Select(l=>l.Exchange(Environment.TickCount64,ct)));
+                await Pump();
+                await Pump();
+                if (scenario=="partial")
+                {
+                    check(games[0].Captures==1 && games.Skip(1).All(g=>g.Begun==0) &&
+                        links.All(l=>!l.Ready),"a partial checkpoint cannot open a guest world");
+                    await guests[2].DisposeAsync();
+                    bool aborted=false;
+                    try { await Pump(); }
+                    catch(Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
+                        { aborted=true; }
+                    check(aborted && links[0].Room!.Stopped && links.All(l=>!l.Ready) &&
+                        games.Skip(1).All(g=>g.Image==null),"one dropped stream stops the room before partial install");
+                    continue;
+                }
+                for(int i=0;i<24 && !links.All(l=>l.Ready);i++)
+                {
+                    foreach(var game in games) game.Completed=game.Begun;
+                    await Pump();
+                }
+                check(links.All(l=>l.Ready) && games.All(g=>g.ConnectedCount==1 && g.Begun==1) &&
+                    games[0].Captures==1 && games.Skip(1).All(g=>g.Image!.Encode().SequenceEqual(image.Encode())),
+                    "fresh admission downloads both files from one preserved snapshot to every guest");
+                if (scenario=="restore") continue;
+                int applied=0;
+                Task<RoomDecision> Decide(RoomConnection link,int i)
+                {
+                    string damage=i==2 ? "011" : "010";
+                    var state=State.Parse($"Forest@1 V 30 verdict.1 !1:3:{damage}:1|1:p:30:verdict.Forest@1.1.3.1");
+                    var adapter=new RoomScript(()=>state,command=>{ if(command!=null) Interlocked.Increment(ref applied); });
+                    return link.DecideScript(adapter,ct);
+                }
+                var decisions=links.Select(Decide).ToArray();
+                try { await Task.WhenAll(decisions); }
+                catch(Exception e) when(e is IOException or InvalidDataException or ObjectDisposedException) {}
+                check(decisions.All(d=>d.IsFaulted) && links.All(l=>!l.Ready) && applied==0 &&
+                    links[0].Room!.Stopped,"one contradictory guest with the same victory key prevents every native commit");
+            }
+            finally
+            {
+                foreach(var channel in host.Values.Concat(guests.Values)) await channel.DisposeAsync();
+            }
+        }
+    }
+
     internal static async Task Run(Action<bool,string> check)
     {
+        await Recovery(check);
         foreach (int size in new[]{2,3,6})
         {
             using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(25));
@@ -207,9 +287,9 @@ internal static class RoomTests
                         throw new InvalidDataException("Published before the final receipt");
                     resume.SetResult();
                     var confirmed=await Task.WhenAll(pending);
-                    bool opening=decision.Key.StartsWith("defend/");
+                    bool opening=decision.Key.StartsWith("defend/") || decision.Key.StartsWith("attack/");
                     if (!barrier.Verified(decision) || confirmed.Any(actual=>actual!=decision) ||
-                        links.Values.Any(link=>link.Ready==opening || link.PendingDefense!=(opening ? decision : null)))
+                        links.Values.Any(link=>link.Ready==opening || link.PendingReaction!=(opening ? decision : null)))
                         throw new InvalidDataException("Endpoints disagree on the released event");
                 }
                 await RoomScriptTests.Run(check,[endpoint,..clients.Select(pc=>links[pc])],ct);
@@ -362,6 +442,33 @@ internal static class RoomTests
                 for(int k=0;k<5;k++) await Pump(clients);
                 check(room.Ready && room.Epoch==3 && !stale.Release(0,true,900),
                     "the old counter remains unavailable after joining the next load");
+                int ordinal=0;
+                foreach(var grade in Enum.GetValues<AttackGrade>())
+                {
+                    var prompt=room.BeginAttack(1,3,++ordinal,verso,"FollowUp",0,150,400);
+                    var answer=new AttackResponse(prompt.Opening,g1,grade==AttackGrade.Expired ? 400 : 399,grade);
+                    check(!prompt.Submit(1,answer) && !endpoint.Ready,"no QTE grade before the entire room agrees to open");
+                    await Agree(prompt.Opening);
+                    if (size>2)
+                    {
+                        await RoomChannel.Grade(guest[2],answer,ct);
+                        check(!await channels[2].ReceiveGrade(prompt,ct),"a spectator cannot name the owner's controller");
+                    }
+                    check(!prompt.Submit(0,answer) && !prompt.Submit(1,answer with {Pad=g0}) &&
+                        !prompt.Submit(1,answer with {LocalMs=grade==AttackGrade.Expired ? 399 : 400}) &&
+                        !prompt.Submit(1,answer with {Opening=team.Opening}) &&
+                        prompt.Commit(0)==null && !room.Ready,"no outside, stale or premature attack result");
+                    await RoomChannel.Grade(guest[1],answer,ct);
+                    check(await channels[1].ReceiveGrade(prompt,ct) && !prompt.Submit(1,answer) &&
+                        prompt.Commit(0)==null && !room.Ready,"the assigned guest's grade is held through fan-out");
+                    await Agree(prompt.Outcome!.Value);
+                    check(prompt.Commit(1)==null && prompt.Commit(0)==answer && prompt.Commit(0)==null &&
+                        room.Ready,$"{size} streams release the guest's {grade} once after the final receipt");
+                }
+                bool old=false;
+                try { room.BeginAttack(1,3,ordinal,verso,"FollowUp",0,150,400); }
+                catch(InvalidOperationException) {old=true;}
+                check(old,"a consumed prompt cannot reopen on a later network frame");
                 var previous=roster.Revision;
                 roster.Assign(0,previous,verso,g0,g1);
                 roster.SetParty(0,roster.Revision,lune,verso);
@@ -369,12 +476,21 @@ internal static class RoomTests
                 check(links.Values.All(link=>link.Roster.Accept(1,roster.Revision,verso,g1) &&
                     link.Roster.Accept(1,roster.Revision,verso,g0) && !link.Roster.Accept(1,previous,verso,g1)),
                     "both local controllers retain Verso after a party reorder on every endpoint");
+                var shared=room.BeginAttack(1,4,1,verso,"FollowUp",1,150,400);
+                await Agree(shared.Opening);
+                var earlyClose=new AttackResponse(shared.Opening,g0,400,AttackGrade.Expired);
+                var latePerfect=new AttackResponse(shared.Opening,g1,399,AttackGrade.Perfect);
+                check(shared.Submit(1,earlyClose) && !shared.Submit(1,earlyClose) && shared.Outcome==null &&
+                    !room.Ready && shared.Submit(1,latePerfect),
+                    "one co-controller's expiry leaves the other controller's valid QTE intact");
+                await Agree(shared.Outcome!.Value);
+                check(shared.Commit(0)==latePerfect && room.Ready,"the last valid controller keeps its Perfect after delivery");
                 roster.Drop(1,0);
                 await Rebind();
                 check(links.Values.All(link=>!link.Roster.Accept(1,roster.Revision,verso,g0) &&
                     link.Roster.Accept(1,roster.Revision,verso,g1)),
                     "a lost controller disappears from the roster and other local grants survive");
-                var invalid=room.BeginDefense(1,4,1,[verso],[verso],200,450);
+                var invalid=room.BeginDefense(1,5,1,[verso],[verso],200,450);
                 await Agree(invalid.Opening);
                 var conflict=lateJump with {Opening=invalid.Opening};
                 check(invalid.Submit(1,conflict) && !invalid.Submit(1,conflict with {Input=DefenseInput.Parry}) &&

@@ -10,7 +10,7 @@ namespace NativeCoop;
 // message as an ordinary controller or campaign frame.
 internal static class RoomAdmission
 {
-    public static byte[] Build(byte[] campaignBuild) => SHA256.HashData((byte[])[.. "room-5"u8,..campaignBuild]);
+    public static byte[] Build(byte[] campaignBuild) => SHA256.HashData((byte[])[.. "room-6"u8,..campaignBuild]);
     static byte[] Encode(string? password)
     {
         if (password==null) return [0];

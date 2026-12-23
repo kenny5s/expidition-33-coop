@@ -12,6 +12,10 @@ Start every private campaign with the host's current checkpoint. Disclose automa
 
 ## Verification
 
+[CampaignReport](../../NativeCoop/CampaignReport.cs) records the validated envelope digest only on a transition to joint readiness. The offline `check-loads` comparison verifies the build, controller layout and consecutive confirmed loads. Both real games reported the same transfer for a guest-owned Follow Up trial. The lobby regression verifies different digests for the first checkpoint and changed host reload, with agreement across PCs on both. The negative tests cover missing, duplicate, changed, wrong-role and truncated reports.
+
+In [RoomTests](../../NativeCoop.Tests/RoomTests.cs), the third TLS endpoint disconnected during transfer. Neither guest installed a partial checkpoint. Fresh enrollment installed both files for each guest from the same preserved host snapshot. One guest then reported a different critical result under the same victory key. No game was allowed to commit. A new enrollment downloaded both files again.
+
 The integrated campaign test encountered a Windows sharing violation in the simulated guest's order reader while the host published a load. It now permits replacement, like the two-game driver, and treats a brief sharing conflict as an empty sample. The Lua profile probe retries when its first poll sees no order. A test starts each probe with an absent order and checks that no status or load is produced until the order appears.
 
 During private checkpoint tests, two games exited unexpectedly during launch or load. The logs did not identify a cause. The bridge now suppresses world reads from the instant it requests a load through the post-travel callback, including the gap before the engine's pre-travel hook. The fixture checks the full interval. In the next private two-instance test both copies loaded and agreed on the first two damage outcomes, then stopped safely on a turn approval timeout. This confirms the guarded load path without establishing the cause of the earlier exits.

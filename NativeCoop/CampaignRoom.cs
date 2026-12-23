@@ -36,6 +36,21 @@ internal sealed class CampaignRoom
     bool SameMembers => links.Count+1==roster.ClientCount && links.Keys.All(roster.HasClient);
     public RoomAgreement Decisions { get; }
     public DefenseBeat? Defense { get; private set; }
+    public AttackPrompt? Attack { get; private set; }
+    public AttackPrompt BeginAttack(int encounter,int action,int ordinal,ControlRole actor,
+        string skill,byte track,int opens,int closes)
+    {
+        var next=(Epoch,encounter,action);
+        if (!Ready || next.CompareTo(sequence)<0 ||
+            (next!=sequence ? ordinal!=1 : ordinal!=lastBeat+1 || Attack==null ||
+                Attack.Opening.Revision!=revision || Attack.Actor!=actor || Attack.Skill!=skill))
+            throw new InvalidOperationException("Stale or changed attack sequence");
+        Attack=new(roster,Decisions,Epoch,encounter,action,ordinal,actor,skill,track,opens,closes);
+        Defense=null;
+        sequence=next;
+        lastBeat=ordinal;
+        return Attack;
+    }
     (int Epoch,int Encounter,int Action) sequence;
     int lastBeat;
     ControlRole[] declared=[];
@@ -45,11 +60,12 @@ internal sealed class CampaignRoom
         if (!Ready) throw new InvalidOperationException("Room not ready for defense");
         var next=(Epoch,encounter,action);
         if (next.CompareTo(sequence)<0 ||
-            (next!=sequence ? beat!=1 : beat!=lastBeat+1 || Defense!.Opening.Revision!=revision ||
+            (next!=sequence ? beat!=1 : beat!=lastBeat+1 || Defense==null || Defense.Opening.Revision!=revision ||
                 !targets.SequenceEqual(declared)))
             throw new InvalidOperationException("Stale or changed defense sequence");
         Defense=new(roster,Decisions,Epoch,encounter,action,beat,targets,affected,opens,closes);
         sequence=next;
+        Attack=null;
         lastBeat=beat;
         declared=[..targets];
         return Defense;
@@ -57,6 +73,7 @@ internal sealed class CampaignRoom
     public int Epoch { get; private set; }
     public bool Stopped { get; private set; }
     public bool Ready => !Stopped && !Decisions.Failed && Decisions.Current==null && Decisions.Retiring==null && Defense is not {Completed:false} &&
+        Attack is not {Completed:false} &&
         revision==roster.Revision && loaded!=0 && loaded==Epoch &&
         links.Values.All(link=>link.Epoch==Epoch && link.Ready);
     public CampaignRoom(ICampaignGame game,CharacterGrants roster,Guid? session=null)
@@ -92,6 +109,7 @@ internal sealed class CampaignRoom
     {
         public bool Ready => room.Ready;
         public bool Sending => link.Sending;
+        public (int Load,string Digest) Receipt => link.Receipt;
         public string Status => room.begun<room.Epoch ? "Reading host checkpoint" : link.Status;
         public Task Read(Stream stream,CancellationToken ct) => room.Read(1,stream,ct);
         public Task Write(Stream stream,CancellationToken ct) => room.Write(1,stream,ct);
@@ -109,6 +127,7 @@ internal sealed class CampaignRoom
         try
         {
             if (Stopped || Decisions.Failed || (Decisions.Current is {} d && d.Revision!=roster.Revision) ||
+                (Attack is {Completed:false} prompt && prompt.Opening.Revision!=roster.Revision) ||
                 (Defense is {Completed:false} beat && beat.Opening.Revision!=roster.Revision) ||
                 !SameMembers)
                 throw new InvalidOperationException("Room membership changed");

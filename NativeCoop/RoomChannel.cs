@@ -60,6 +60,25 @@ internal sealed class RoomChannel
 
     public Task Send(RoomDecision id,RoomPhase phase,CancellationToken ct) => Write(stream,id,phase,ct);
 
+    public static async Task Grade(SslStream stream,AttackResponse answer,CancellationToken ct)
+    {
+        var body=new byte[6];
+        body[0]=checked((byte)answer.Pad.Port);
+        body[1]=(byte)answer.Grade;
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(2),answer.LocalMs);
+        await Write(stream,answer.Opening,RoomPhase.Verified,ct);
+        await stream.WriteAsync(body,ct);
+    }
+
+    public async Task<bool> ReceiveGrade(AttackPrompt prompt,CancellationToken ct)
+    {
+        var (id,phase)=await Read(stream,ct);
+        var body=new byte[6];
+        await stream.ReadExactlyAsync(body,ct);
+        return phase==RoomPhase.Verified && prompt.Submit(pc,new AttackResponse(id,new ControllerId(pc,body[0]),
+            BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(2)),(AttackGrade)body[1]));
+    }
+
     public static async Task Answer(SslStream stream,BeatResponse answer,CancellationToken ct)
     {
         var body=new byte[7];

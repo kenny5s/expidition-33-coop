@@ -2,7 +2,7 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next offline** — [T012](012-multiple-clients/README.md) extends multi-peer agreements. **Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers.
+**Next integration** — [T012](012-multiple-clients/README.md) needs the room protocol connected to the player launcher and game adapters. **Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers.
 
 ## Design declarations
 
@@ -31,13 +31,13 @@ The current baseline is the pushed build `bfb7476`. The task list distinguishes 
 
 | ID | Player outcome | Baseline and remaining gap | Tasks |
 | --- | --- | --- | --- |
-| R01 | Sync the current host save and load it automatically on joining. | Verify the transfer at authenticated session start, interrupted loads, mode changes and preservation of normal progress. | [T010](010-campaign-saves/README.md) · [T017](017-session-start/README.md) |
+| R01 | Sync the current host save and load it automatically on joining. | Verified automatic download, isolated installation, recovery after disconnect and changed host reloads. The local reports compare the build, controller layout and each completed transfer. | [T010](010-campaign-saves/README.md) · [T017](017-session-start/README.md) |
 | R02 | Explore as one party and share menus, encounters, travel and results. | P1 leads. Some paths can wait for agreement. Others are observed after they start. Cursor and travel coverage is incomplete. | [T007](007-scripted-transitions/README.md) · [T008](008-shared-menus/README.md) · [T016](016-exploration/README.md) |
 | R03 | Start the same attack, resolve the assigned QTE and agree on the outcome. | Target checks, forced turns, grade exchange and selected shared rolls exist. Native hook behavior and full host resolution remain open. | [T001](001-offline-combat-guards/README.md) · [T002](002-live-combat-guards/README.md) · [T003](003-host-combat-events/README.md) · [T006](006-combat-randomness/README.md) |
 | R04 | Defend assigned characters or the whole party and resolve effects in game order. | P1 is the default group defender. Compared local results can still disagree. Some mechanics require host observations or further evidence. | [T004](004-defense-windows/README.md) · [T005](005-effect-order/README.md) · [T015](015-mechanics-evidence/README.md) |
 | R05 | Keep defense rhythm under jitter and show late reactions before the counter. | Two local games reproduced assigned Luster parries and dodges and the Party jump and counter on Cruler. Other moves and broader presentation timing need coverage. | [T009](009-delayed-reactions/README.md) |
 | R06 | Name players, assign characters and Party, and see current control and latency. | The host can edit character and Party assignments on the Team overview. The host can limit edits to available heroes. Shared P2 passed the connection tests with simulated pads. Physical controller validation remains in T014. | [T011](011-controller-grants/README.md) |
-| R07 | Play across up to six PCs, with multiple local controllers. | Two to six TLS endpoints test checkpoint downloads, Lua queues and role agreements locally. The player launcher accepts one guest PC. | [T012](012-multiple-clients/README.md) |
+| R07 | Play across up to six PCs, with multiple local controllers. | Room-6 checks checkpoint downloads, inventory, combat decisions, QTE grades, victory and recovery with two, three and six TLS endpoints. The player launcher accepts one guest PC. | [T012](012-multiple-clients/README.md) |
 | R08 | Recover from stalls and complete a private session without losing the host checkpoint. | Synthetic sessions cover interruption and conflicting results. A complete two-PC trial with the current guards needs live evidence. | [T013](013-conflict-recovery/README.md) · [T014](014-two-pc-trial/README.md) |
 
 ## Task list

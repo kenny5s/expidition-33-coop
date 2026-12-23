@@ -10,7 +10,7 @@ internal static class CombatChoice
         int.TryParse(text,NumberStyles.None,CultureInfo.InvariantCulture,out n) &&
         n<=max && (text.Length==1 || text[0]!='0');
 
-    static bool Pick(State host,string key)
+    internal static bool Pick(State host,string key)
     {
         if (host.Battle is not {Cue:'t',Seat:1} b || host.Action?.Phase!="choose") return false;
         string prefix=$"pick.{host.MapKey}.{b.Encounter}.{host.Round}.{host.ActingIndex}.";
@@ -21,7 +21,7 @@ internal static class CombatChoice
         return targets.All(t=>Index(t,b.Kinds.Length,out int i) && i>0 && b.Kinds[i-1]!='x');
     }
 
-    static bool Forced(State host,string key)
+    internal static bool Forced(State host,string key)
     {
         if (host.Battle is not {Cue:'-',Hit:null,Opening:null} b ||
             host.Action is not {Phase:"act",Skill:"-"} || host.ActingIndex<1 ||

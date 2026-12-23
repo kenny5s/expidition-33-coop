@@ -83,4 +83,32 @@ theorem absent_blocks {r t pc} (member : pc ∈ r.guests)
     (absent : Receipt.mk r.key pc .retired ∉ t) : ¬ allAt r t .retired :=
   fun complete => absent (complete pc (List.mem_cons_of_mem _ member))
 
+-- The transport carries a native grade or explicit expiry. Arrival
+-- time is absent. Each code is checked against the same local interval.
+def timelyGrade (code time opens closes : Nat) : Bool :=
+  decide (code ≤ 3 ∧ opens < closes ∧
+    if code = 3 then closes ≤ time else opens ≤ time ∧ time < closes)
+
+theorem accepted_grade {code time opens closes}
+    (valid : timelyGrade code time opens closes = true) (graded : code ≠ 3) :
+    opens ≤ time ∧ time < closes := by
+  simp [timelyGrade,graded] at valid
+  exact valid.2.2
+
+theorem expiry_after_close {time opens closes}
+    (valid : timelyGrade 3 time opens closes = true) : closes ≤ time := by
+  simp [timelyGrade] at valid
+  exact valid.2
+
+-- In a verified queue the key names the locally recomputed evidence
+-- for each channel. The native readback and encoding are assumptions.
+theorem every_observation {r t} (run : History r t)
+    (evidence : Nat → String)
+    (read : ∀ pc, Receipt.mk r.key pc .ready ∈ t → evidence pc = r.key.detail)
+    (released : allAt r t .retired) :
+    ∀ pc ∈ 0 :: r.guests, evidence pc = evidence 0 := by
+  have ready := (release_requires_all run released).1
+  intro pc member
+  exact (read pc (ready pc member)).trans (read 0 (ready 0 (by simp))).symm
+
 end Coop.RoomQueue

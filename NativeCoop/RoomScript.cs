@@ -12,21 +12,14 @@ internal sealed class RoomScript(Func<State?> read,Action<string?> publish)
     bool host;
     int last;
 
-    internal static string Identity(Transition t)
-    {
-        // These adapters only need exact queue equality. Keep decisions
-        // requiring actor ownership, inventory or victory evidence separate.
-        if (t.Phase!='p' || t.Key.Split('.')[0] is not ("map" or "zone" or "interact" or "portal" or
-            "travel" or "cinema" or "action" or "dialogue" or "screen" or "tower" or "enemy" or "battle"))
-            throw new InvalidDataException("Script requires dedicated evidence");
-        return $"script/{t.Serial}/{t.Key}";
-    }
+    int epoch;
 
-    internal string Prepare(bool fromHost,int serial)
+    internal string Prepare(bool fromHost,int serial,int load)
     {
-        if (head!=null || read() is not {Conflict:false,Script:{} t} || t.Serial!=serial)
+        if (head!=null || read() is not {Conflict:false,Script:{} t} s || t.Serial!=serial)
             throw new InvalidDataException("Expected the next local queue head");
-        key=Identity(t);
+        epoch=load;
+        key=RoomEvidence.Identity(s,fromHost,load);
         host=fromHost;
         head=t;
         last=t.Tick;
@@ -35,11 +28,11 @@ internal sealed class RoomScript(Func<State?> read,Action<string?> publish)
 
     internal async Task<bool> Confirm(RoomDecision id,RoomPhase phase,CancellationToken ct)
     {
-        if (key!=id.Key || head==null) return false;
+        if (key!=id.Key || head==null || epoch!=id.Load) return false;
         if (phase==RoomPhase.Proposed)
         {
-            if (read() is not {Conflict:false,Script:{Phase:'p'} q} || q.Serial!=head.Serial ||
-                q.Key!=head.Key || q.Tick<last) return false;
+            if (read() is not {Conflict:false,Script:{Phase:'p'} q} s || q.Serial!=head.Serial ||
+                q.Key!=head.Key || q.Tick<last || RoomEvidence.Identity(s,host,epoch)!=key) return false;
             last=q.Tick;
             return true;
         }
@@ -67,7 +60,7 @@ internal sealed class RoomScript(Func<State?> read,Action<string?> publish)
                 ct.ThrowIfCancellationRequested();
                 var s=read();
                 if (s==null) { await Task.Delay(5,ct); continue; }
-                if (s.Conflict) throw new InvalidDataException("Local script stopped");
+                if (s.Conflict || s.LoadNumber!=epoch) throw new InvalidDataException("Local script stopped or changed load");
                 var q=s.Script;
                 if (next=='r' && issued>0)
                 {
@@ -80,6 +73,8 @@ internal sealed class RoomScript(Func<State?> read,Action<string?> publish)
                 last=q.Tick;
                 if (q.Phase==next && issued>0 && last>issued) return;
                 if (q.Phase!=from) throw new InvalidDataException("Unexpected local script phase");
+                if (from=='p' && RoomEvidence.Identity(s,host,epoch)!=key)
+                    throw new InvalidDataException("Local evidence changed before commit");
                 if (issued==0 || last-issued>=4)
                 {
                     issued=last;

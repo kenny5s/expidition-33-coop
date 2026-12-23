@@ -234,6 +234,12 @@ def vectors (out : IO.FS.Handle) : IO Unit := do
         let pending := buffer hit hit.next (some hit) edge 0
         let play := (consume pending hit.next delta).1 && pulse delta (delta+elapsed)
         out.putStrLn s!"T {bit edge} {delta} {elapsed} {bit play}"
+  for grade in [0,1,2,3,4,255] do
+    for lo in [0,150,400] do
+      for hi in [150,400] do
+        for tick in [0,149,150,151,399,400,401] do
+          let ok := RoomQueue.timelyGrade grade tick lo hi
+          out.putStrLn s!"AG {grade} {tick} {lo} {hi} {bit ok}"
   let contacts : List (String × List (Nat × Bool)) :=
     [("j2,j3",[(2,true),(3,true)]),("j3,j2",[(3,true),(2,true)]),
      ("j2,j2",[(2,true),(2,true)]),("d2,d3",[(2,false),(3,false)]),

@@ -12,6 +12,12 @@ Validate the current supported campaign on two physical PCs. Use the same build,
 
 ## Verification
 
+The private two-instance harness runs [Test-TrialReports.ps1](../../NativeCoop.Tests/Test-TrialReports.ps1) after closing both processes and detaching the temporary files. A successful local comparison cannot identify two physical PCs.
+
+The launcher now writes a local [report](../../NativeCoop/START-HERE.md#check-a-campaign-download). Use `check-loads` with one host and one guest file. Check **CONTROL** for each load, **EVENT** for the tower, battle, pick and guest grade, **DEFENSE** for matching observed reactions, **RETURN** for the result, and both **CHOICE** lines and **CONFLICT** for disagreements. A choice compares HP, AP, life history and damage observations at that grant. The report records the recent 32-sample RTT p90 and session peak. Check path restoration and ordinary save preservation separately. Reports are bounded to 512 detail lines and intentionally omit the identity of the machine, names, addresses and save data.
+
+On one PC with 40/80 ms ±15 ms simulated delays, a host and guest received control after the same startup checksum. The guest's Follow Up earned Perfect. Both reports verified five script events and two equal choices. Recent RTT p90 was 203 ms on the host and 188 ms on the guest. Lean checked the single noncritical hit and one effect release in each game. This partial run ended on turn two. It cannot check off the physical trial.
+
 For a three-controller run, try [Share Reactions](../../NativeCoop/START-HERE.md#share-reactions-on-two-local-controllers) with P2 assigned to one hero and Party. Note which pad Windows places in slot four. Check that both players can respond for P2, each response appears once on both screens and an unrelated hero stays exclusive. Disconnect the slot-four pad during a window and check that the shared pad goes neutral. Record the actual Steam Input setup and any extra local input. This supplements the ordinary two-player run.
 
 Record the supported route, first disagreement or complete return, any visible stalls and the recovery result. Use the strict tower checker only with its matching fixture and log format. A synthetic success cannot close this task.

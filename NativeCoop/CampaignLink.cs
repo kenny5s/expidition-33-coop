@@ -27,6 +27,7 @@ internal interface ICampaignEndpoint : ICampaignGame
 internal interface ICampaignTransfer
 {
     bool Ready { get; }
+    (int Load,string Digest) Receipt { get; }
     bool Sending { get; }
     string Status { get; }
     void Advance(long now,CancellationToken ct);
@@ -46,6 +47,7 @@ internal sealed class CampaignLink(ICampaignGame game) : ICampaignTransfer
     bool launched;
     long started;
     public bool Ready => epoch != 0 && completed == epoch && acknowledged == epoch;
+    public (int Load,string Digest) Receipt { get; private set; }
     internal bool PeerLoaded(int load) => load!=0 && load==epoch && acknowledged==load;
     internal int Epoch => epoch;
     public string Status => Ready ? "" : epoch == 0 ? (game.Host ? "Preparing host checkpoint" : "Waiting for host checkpoint") :
@@ -120,6 +122,7 @@ internal sealed class CampaignLink(ICampaignGame game) : ICampaignTransfer
         received += block.Bytes.Length;
         if (received != incoming.Length) return;
         var snapshot = Checkpoint.Decode(incoming);
+        Receipt=(epoch,Checkpoint.Receipt(incoming));
         incoming = null;
         CheckSlot(snapshot);
         game.Begin(epoch, snapshot);
@@ -141,6 +144,7 @@ internal sealed class CampaignLink(ICampaignGame game) : ICampaignTransfer
             capture = null;
             CheckSlot(snapshot);
             outgoing = snapshot.Encode();
+            Receipt=(epoch,Checkpoint.Receipt(outgoing));
             game.Begin(epoch, null);
             launched = true;
         }

@@ -834,6 +834,33 @@ internal static class CampaignTests
         await SpinUntil(()=>g.Status?.Phase=="conflict" && h.Status?.Phase=="conflict");
         check(h.BridgeSettings=="F " && g.BridgeSettings=="F " && hd.Player.Output==default && gd.Player.Output==default,
             "a contradictory campaign verdict sends both bridges a terminal stop instead of silently withdrawing the seed");
+        await Task.WhenAll(h.Choose("back"),g.Choose("back"));
+        string Report(CampaignGame instance) => File.ReadAllText(Path.Combine(instance.UserDir,"trial.txt"));
+        var leftReport=Report(host);
+        var rightReport=Report(guest);
+        var loads=leftReport.Split('\n').Where(l=>l.StartsWith("LOAD ")).ToArray();
+        check(loads.Length==2 && loads[1]=="LOAD 2 "+Checkpoint.Receipt(Sample(29).Encode()) &&
+            loads.SequenceEqual(rightReport.Split('\n').Where(l=>l.StartsWith("LOAD "))) &&
+            loads[0][7..]!=loads[1][7..],"both session reports match the first transfer and changed reload");
+        check(new[]{leftReport,rightReport}.All(text=>text.Contains("EVENT 7 grade guest p") &&
+            text.Contains("CONFLICT after load 2") && !text.Contains(account) && !text.Contains(hid) &&
+            !text.Contains(gid) && !text.Contains("Zone@") && !text.Contains("Verso") && !text.Contains("e33-")),
+            "local reports identify the guest grade and disagreement without save paths, actors or invitation data");
+        string hostPath=Path.Combine(host.UserDir,"trial.txt");
+        string guestPath=Path.Combine(guest.UserDir,"trial.txt");
+        check(CampaignReport.CheckLoads(hostPath,guestPath)==2,"offline report check counts confirmed reloads");
+        string changed=Path.Combine(guest.UserDir,"changed-test.txt");
+        foreach(var wrong in new[]{rightReport.Replace(loads[1],loads[0]),
+            rightReport.Replace(loads[1][7..],loads[0][7..]),rightReport.Replace(loads[1],""),
+            rightReport.Replace("ROLE join","ROLE host"),rightReport.Replace("PADS ","PADS 3 "),
+            rightReport.Replace("DETAILS recorded","DETAILS truncated")})
+        {
+            File.WriteAllText(changed,wrong);
+            bool reject=false;
+            try { CampaignReport.CheckLoads(hostPath,changed); }
+            catch(InvalidDataException) { reject=true; }
+            check(reject,"missing, duplicate, incorrect or truncated report cannot confirm the host download");
+        }
     }
 
     sealed class AsyncServer : IAsyncDisposable

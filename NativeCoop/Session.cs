@@ -166,7 +166,7 @@ internal sealed class DefenseTiming
 }
 
 internal sealed class Session(bool host, IGame game, Action<string> log, Action<LinkStatus>? monitor = null,
-    ICampaignTransfer? campaign = null, int defender = 0, string? heroes = null)
+    ICampaignTransfer? campaign = null, int defender = 0, string? heroes = null, CampaignReport? report=null)
 {
     volatile bool campaignReady = campaign == null;
     readonly bool compare = game is ComparisonGame;
@@ -461,9 +461,11 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     _ when campaign!=null && EncounterPhase(local.State,remote.State)=="enter" => "transition",
                     _ => EncounterPhase(local.State, remote.State)
                 };
-                monitor(new(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null,
+                var snapshot=new LinkStatus(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null,
                     phase is "live" or "combat" or "mismatch" or "windup" ? defenseTiming.LeadMs : 0, signal, permission,
-                    transitions.FirstConflict ?? agreement.FirstConflict, transitions.Roles));
+                    transitions.FirstConflict ?? agreement.FirstConflict, transitions.Roles);
+                report?.Observe(snapshot,local.State,remote?.State,synchronized,approved,transitions.Verified,incoming!=null);
+                monitor(snapshot);
             }
             outbound=local.Pads;
             if (layout.SharesHere(host))
@@ -548,6 +550,11 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                     if (campaign != null && campaignReady != campaign.Ready)
                     {
                         campaignReady = campaign.Ready;
+                        if (campaignReady && report!=null)
+                        {
+                            var receipt=campaign.Receipt;
+                            report.Loaded(receipt.Load,receipt.Digest);
+                        }
                         lastCapture = 0;
                         local = default;
                     }
