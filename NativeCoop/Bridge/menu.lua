@@ -5,8 +5,12 @@ local pages = {
     home={{"Singleplayer","single"},{"Multiplayer","multi"}},
     single={{"Back","back"}},
     campaignsolo={},
-    main={{"Host","host"},{"Join","join"},{"Controllers","controllers"},{"Back","back"}},
-    pads={{"Host Setup","host"},{"Guest Setup","join"},{"Share Reactions","shared"},{"Back","back"}},
+    main={{"Host","host"},{"Join","join"},{"Controllers and Rooms","controllers"},{"Back","back"}},
+    pads={{"Host Room","room"},{"Guest Setup","join"},{"Share Reactions","shared"},{"Back","back"}},
+    rooms={{"Change PC Count","size"},{"Change Layout","ports"},{"Next","reserve"},{"Back","back"}},
+    roomhost={{"Open Room","open"},{"Names and Roles","roomoptions"},{"Passphrase","password"},{"Back","back"}},
+    roomoptions={{"Player Names","players"},{"Next Role","nextrole"},{"Change Owner","nextowner"},{"Back","back"}},
+    roomjoin={{"Connect","connect"},{"Player Names","players"},{"Passphrase","password"},{"Back","back"}},
     shared={{"Host P1 and P2","sharehost"},{"Guest P2 and P3","shareguest"},{"Back","back"}},
     layout={{"Host 1   Guest 1","pair"},{"Host 2   Guest 1","twohost"},{"Host 1   Guest 2","twoguest"},{"Back","back"}},
     invite={{"Paste Invite","paste"},{"Back","back"}},
@@ -202,6 +206,11 @@ function Menu.read(folder)
                     text=tail
                 end
                 if text:sub(1,1)=="R" and text:find("|",1,true) then
+                    if text:sub(1,2)=="R=" then
+                        if page~="campaignhost" and page~="campaignjoin" then return nil end
+                        defense.fixedRoom=true
+                        text="R"..text:sub(3)
+                    end
                     if text:sub(1,2)=="R+" then
                         if defense.total~=3 or page~="campaignhost" and page~="campaignjoin" then return nil end
                         defense.partner=defense.hosts==2 and 1 or 3
@@ -245,6 +254,13 @@ function Menu.read(folder)
                     end
                     defense.slots,defense.names,defense.room=slots,names,room
                     note=status
+                    if defense.fixedRoom then
+                        local phase,owner,latency,players=status:match("^([^|]+)|([^|]*)|([^|]+)|([^|]+)$")
+                        if phase then
+                            defense.currentOwner=owner:match("^[%w]+ / (.+)$")
+                            note=phase.."\n"..latency.."\n"..players:gsub(" / PC4 ","\nPC4 ")
+                        end
+                    end
                 end
                 if (defense.seed or defense.freeze) and not defense.slots then return nil end
             end
@@ -471,7 +487,7 @@ function Menu.draw(world,pc,title,tick,group)
     local note=active and active.note or ""
     if note=="-" then note="" end
     local controls=active and active.defense
-    if controls and controls.names and (title or not group) then
+    if controls and controls.names and not controls.fixedRoom and (title or not group) then
         local labels={}
         for i,value in ipairs(controls.names) do
             labels[i]="P"..i..(value=="P"..i and "" or " "..value)

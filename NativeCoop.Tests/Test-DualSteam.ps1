@@ -22,6 +22,7 @@ param(
     [ref]$SessionLog,
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
+    [switch]$RoomLobby,
     [ValidateSet('None','Queue','Auto')][string]$FollowUp='None',
     [switch]$SoloLoad,
     [string]$PrivateCampaign,
@@ -104,6 +105,7 @@ $timedSkill=$RecoveryTest -or $FollowUpSkill
 if ($timedSkill -and (!$AttackTest -or ($RecoveryTest -and $FollowUpSkill))) {throw 'Select one skill in a private attack test.'}
 if (!$RecoveryTest -and $FollowUp -ne 'None') {throw 'Forced follow-up requires a private Recovery test.'}
 if ($DefenseTest -and (!$privateTree -or !$FirstTrial -or $AttackTest -or $StopAtChoice)) {throw 'Defense test requires a separate private first trial.'}
+if ($RoomLobby -and (!$FollowUpSkill -or !$GuestOwner)) {throw 'RoomLobby requires the guest Follow Up fixture.'}
 if (!$timedSkill -and ($Press -ne 'm' -or ($GuestOwner -and !$DefenseTest))) {throw 'Select a timed skill or a defense owner.'}
 if ($InventoryTest -and (!$privateTree -or !$PrivateCampaign -or $FirstTrial -or $SoloLoad -or $Action -ne 'Run')) {
     throw 'Inventory test requires a separate private campaign run.'
@@ -436,7 +438,7 @@ try {
         }
     }
     if ($driver) {
-        $play=if ($InventoryTest) {'inventory'} elseif ($Cruler) {if ($GuestOwner) {'cruler-guest'} else {'cruler'}} elseif ($DefenseTest) {if ($GuestOwner) {'defense-guest'} else {'defense-host'}} elseif ($GuestOwner) {'guest-owner'} else {'start'}
+        $play=if ($RoomLobby) {'room-guest'} elseif ($InventoryTest) {'inventory'} elseif ($Cruler) {if ($GuestOwner) {'cruler-guest'} else {'cruler'}} elseif ($DefenseTest) {if ($GuestOwner) {'defense-guest'} else {'defense-host'}} elseif ($GuestOwner) {'guest-owner'} else {'start'}
         [IO.File]::WriteAllText("$session\play",$play)
         $repairs=@(0,0)
         $choiceLimit=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)

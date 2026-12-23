@@ -279,7 +279,8 @@ local function assignRoster(settings,controller,choosing,instance,party)
     return true
 end
 
-local function label(settings,seat)
+local function label(settings,seat,choosing)
+    if settings.fixedRoom and not choosing then return settings.currentOwner or "Room player" end
     if seat==2 and settings.sharedName then return settings.sharedName end
     local name=settings.names and settings.names[seat]
     local tag="P"..seat
@@ -753,7 +754,7 @@ function Battle.controls(frame,settings,controller,tick,instance)
         if c.active and c.active.index>=0 and frame.action:sub(1,7)=="choose:" and not truth(c.active.object["Enemy?"]) then
             local ok,seat,hero=pcall(assigned,c.active,controller,instance,settings.total)
             if ok and seat then
-                Battle.hint=hero.."  /  "..label(settings,seat).." chooses"
+                Battle.hint=hero.."  /  "..label(settings,seat,true).." chooses"
                 c.cue=":t"..seat..":-"
                 c.header=c.header..c.cue
             elseif settings.slots then Battle.hint="Controller assignment unavailable" end

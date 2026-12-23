@@ -4,7 +4,7 @@ using NativeCoop;
 using MoonSharp.Interpreter;
 using RemotePlay;
 
-internal static class CampaignTests
+internal static partial class CampaignTests
 {
     static Checkpoint Sample(int seed)
     {

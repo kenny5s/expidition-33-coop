@@ -10,11 +10,11 @@ using RemotePlay;
 
 namespace NativeCoop;
 
-internal sealed record Invite(IPEndPoint Endpoint, byte[] Pin, byte[] Secret, PadLayout Layout, int? Defender = null)
+internal sealed record Invite(IPEndPoint Endpoint, byte[] Pin, byte[] Secret, PadLayout Layout, int? Defender = null, RoomPlan? Room = null)
 {
     // v4 menu lobbies bind the choice to the handshake. Zero means individual.
     // Manual v2/v3 sessions keep their original controller assignments.
-    string Prefix => Layout.Shared ? $"e33-v5/{Layout.Code}/{Defender}" : Defender != null ? $"e33-v4/{Layout.Code}/{Defender}" :
+    string Prefix => Room!=null ? $"e33-v6/{Layout.Code}/{Room.Code}" : Layout.Shared ? $"e33-v5/{Layout.Code}/{Defender}" : Defender != null ? $"e33-v4/{Layout.Code}/{Defender}" :
         Layout.Multi ? $"e33-v3/{Layout.Code}" : "e33-v2";
     public override string ToString() => $"{Prefix}/{Endpoint}/{Convert.ToHexString(Pin)}/{Convert.ToHexString(Secret)}";
 
@@ -23,7 +23,15 @@ internal sealed record Invite(IPEndPoint Endpoint, byte[] Pin, byte[] Secret, Pa
         var fields = text.Trim().Split('/');
         var layout = PadLayout.Pair;
         int? defender = null;
-        if (fields.Length == 6 && fields[0] is "e33-v4" or "e33-v5")
+        RoomPlan? room=null;
+        if (fields.Length==6 && fields[0]=="e33-v6")
+        {
+            layout=PadLayout.Parse(fields[1]);
+            room=RoomPlan.Parse(layout,fields[2]);
+            defender=room.Seat(0,ControlRole.Party);
+            fields=fields[2..];
+        }
+        else if (fields.Length == 6 && fields[0] is "e33-v4" or "e33-v5")
         {
             layout = fields[0]=="e33-v5" ? PadLayout.SharedLayout(fields[1]) : PadLayout.Parse(fields[1]);
             if (fields[2].Length != 1 || fields[2][0] < '0' || fields[2][0] > '0' + layout.Total)
@@ -40,12 +48,12 @@ internal sealed record Invite(IPEndPoint Endpoint, byte[] Pin, byte[] Secret, Pa
         if (fields.Length != 4 || (defender == null && !layout.Multi && fields[0] != "e33-v2") ||
             !IPEndPoint.TryParse(fields[1], out var address) || address.Port == 0 ||
             !PrivateAddress(address.Address) || fields[2].Length != 64 || fields[3].Length != 64)
-            throw new FormatException("Expected a private e33-v2, v3, v4 or v5 invite. Update both companions and bridges together.");
-        return new(address, Convert.FromHexString(fields[2]), Convert.FromHexString(fields[3]), layout, defender);
+            throw new FormatException("Expected a private e33-v2, v3, v4, v5 or v6 invite. Update both companions and bridges together.");
+        return new(address, Convert.FromHexString(fields[2]), Convert.FromHexString(fields[3]), layout, defender, room);
     }
 
-    public ReadOnlySpan<byte> Protocol => Layout.Shared ? "E335"u8 : Defender != null ? "E334"u8 : Layout.Multi ? "E333"u8 : "E332"u8;
-    public byte[] Options => Defender is int seat
+    public ReadOnlySpan<byte> Protocol => Room!=null ? "E336"u8 : Layout.Shared ? "E335"u8 : Defender != null ? "E334"u8 : Layout.Multi ? "E333"u8 : "E332"u8;
+    public byte[] Options => Room!=null ? Encoding.ASCII.GetBytes(Layout.Code+Room.Code) : Defender is int seat
         ? [(byte)Layout.Host, (byte)Layout.Guest, checked((byte)seat)]
         : Layout.Multi ? [(byte)Layout.Host, (byte)Layout.Guest] : [];
 
@@ -60,8 +68,13 @@ internal sealed class Server : IDisposable
     readonly X509Certificate2 certificate;
     public Invite Invite { get; }
 
-    public Server(IPEndPoint bind, PadLayout? layout = null, int? defender = null)
+    public Server(IPEndPoint bind, PadLayout? layout = null, int? defender = null, RoomPlan? room=null)
     {
+        if (room!=null)
+        {
+            layout=room.Layout;
+            defender=room.Seat(0,ControlRole.Party);
+        }
         if (layout?.Shared==true && defender==null) throw new InvalidOperationException("Shared pads require a campaign.");
         if (defender < 0 || defender > (layout ?? PadLayout.Pair).Total) throw new ArgumentOutOfRangeException(nameof(defender));
         if (!Invite.PrivateAddress(bind.Address)) throw new ArgumentException("Bind to one private IPv4 address.");
@@ -71,9 +84,9 @@ internal sealed class Server : IDisposable
         // Schannel needs a key it can open for the lifetime of the listener.
         certificate = X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
         listener = new(bind);
-        listener.Start(2);
+        listener.Start(room?.Count ?? 2);
         Invite = new((IPEndPoint)listener.LocalEndpoint, certificate.GetCertHash(HashAlgorithmName.SHA256),
-            RandomNumberGenerator.GetBytes(32), layout ?? PadLayout.Pair, defender);
+            RandomNumberGenerator.GetBytes(32), layout ?? PadLayout.Pair, defender,room);
     }
 
     public async Task<SslStream> Accept(byte[] build, CancellationToken ct)
@@ -171,6 +184,10 @@ internal sealed record Packet(long Tick, long Echo, Pads Pads, State? State,
     uint Revision = 0, uint Seen = 0, bool Ready = true, int Grant = 0, int RoleRevision = 0)
 {
     const int Base = 18, V3 = Base + 10;
+
+    internal bool Unchanged(Packet last) =>
+        Tick-last.Tick<40 && Pads==last.Pads && Revision==last.Revision && Seen==last.Seen &&
+        Ready==last.Ready && Grant==last.Grant && RoleRevision==last.RoleRevision && State?.Wire==last.State?.Wire;
 
     public byte[] Encode(int count = 0, bool campaign = false)
     {

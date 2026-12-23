@@ -2,13 +2,13 @@
 
 This is the work index for the **host-owned private campaign**. The original local co-op mod, browser Remote Play and independent-save sessions have separate behavior. [Player guide](../NativeCoop/START-HERE.md) · [Transition design](../NativeCoop/TRANSITIONS.md) · [Formal model](../Formal/README.md) · [Test guide](../NativeCoop.Tests/Testing.md)
 
-**Next integration** — [T012](012-multiple-clients/README.md) needs the room protocol connected to the player launcher and game adapters. **Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers.
+**Next on two PCs** — [T014](014-two-pc-trial/README.md) checks a full campaign trial with actual controllers. The [room implementation](012-multiple-clients/README.md) has passed the two-instance opening and simulated larger sessions.
 
 ## Design declarations
 
 - **D01 · Local rendering.** Each PC runs its own installed game, assets and local co-op mod. The companion exchanges observations, inputs, decisions and the selected private checkpoint. The temporary overlay supplies the bridge.
 - **D02 · Authority.** The host owns progression and orders gameplay decisions. The assigned controller owns timing-sensitive responses. The target design gives the host the final combat state and lets each PC present it locally.
-- **D03 · Current boundary.** The player launcher supports two Windows PCs and two or three named controllers. Both Unreal instances execute combat. The bridge gates selected paths and compares results. A matching observation can omit hidden state. The test harness exercises up to six authenticated endpoints with simulated games.
+- **D03 · Current boundary.** The standard two-PC lobby supports two or three named pads. Campaign rooms enroll two to six PCs with one or two pads per computer in supported layouts. Real Unreal coverage includes two copies on one machine. Larger rooms use simulated game adapters. The bridge gates selected paths and compares observations that can omit hidden state.
 - **D04 · Evidence.** Lean proves properties of the modeled paths under stated assumptions. Simulated actors test the implementation. One-machine Unreal sessions test hooks. Two physical PCs test the player experience. Record which kind of evidence supports every completion claim.
 
 ## Invariants
@@ -36,8 +36,8 @@ The current baseline is the pushed build `bfb7476`. The task list distinguishes 
 | R03 | Start the same attack, resolve the assigned QTE and agree on the outcome. | Target checks, forced turns, grade exchange and selected shared rolls exist. Native hook behavior and full host resolution remain open. | [T001](001-offline-combat-guards/README.md) · [T002](002-live-combat-guards/README.md) · [T003](003-host-combat-events/README.md) · [T006](006-combat-randomness/README.md) |
 | R04 | Defend assigned characters or the whole party and resolve effects in game order. | P1 is the default group defender. Compared local results can still disagree. Some mechanics require host observations or further evidence. | [T004](004-defense-windows/README.md) · [T005](005-effect-order/README.md) · [T015](015-mechanics-evidence/README.md) |
 | R05 | Keep defense rhythm under jitter and show late reactions before the counter. | Two local games reproduced assigned Luster parries and dodges and the Party jump and counter on Cruler. Other moves and broader presentation timing need coverage. | [T009](009-delayed-reactions/README.md) |
-| R06 | Name players, assign characters and Party, and see current control and latency. | The host can edit character and Party assignments on the Team overview. The host can limit edits to available heroes. Shared P2 passed the connection tests with simulated pads. Physical controller validation remains in T014. | [T011](011-controller-grants/README.md) |
-| R07 | Play across up to six PCs, with multiple local controllers. | Room-6 checks checkpoint downloads, inventory, combat decisions, QTE grades, victory and recovery with two, three and six TLS endpoints. The player launcher accepts one guest PC. | [T012](012-multiple-clients/README.md) |
+| R06 | Name players, assign characters and Party, and see current control and latency. | In the standard two-PC lobby the host can edit character and Party assignments on the Team overview. The host can limit edits to available heroes. Shared P2 passed the connection tests with simulated pads. Physical controller validation remains in T014. | [T011](011-controller-grants/README.md) |
+| R07 | Play across up to six PCs, with multiple local controllers. | The [room menu](../NativeCoop/START-HERE.md#campaign-rooms-for-two-to-six-pcs) binds named players, Party and hero ownership for the session. Two, three and six TLS endpoints passed simulated load, reload, attack, defense and disconnect checks. Two local Unreal games reached turn two. | [T012](012-multiple-clients/README.md) |
 | R08 | Recover from stalls and complete a private session without losing the host checkpoint. | Synthetic sessions cover interruption and conflicting results. A complete two-PC trial with the current guards needs live evidence. | [T013](013-conflict-recovery/README.md) · [T014](014-two-pc-trial/README.md) |
 
 ## Task list
@@ -57,7 +57,7 @@ Tasks are sorted by permanent ID. **Next** marks the recommended starting point.
 | [T009 · Present late reactions without visible rollback](009-delayed-reactions/README.md) | Done | R05 | I04, I05, I06 | [T004](004-defense-windows/README.md), [T005](005-effect-order/README.md) |
 | [T010 · Verify save isolation and mode changes](010-campaign-saves/README.md) | Done | R01 | I01, I07 | — |
 | [T011 · Assign named controllers to characters and Party](011-controller-grants/README.md) | Done | R06 | I02, I04, I07 | — |
-| [T012 · Extend the session to six connected PCs](012-multiple-clients/README.md) | Active | R07 | I01, I02, I03, I04, I07 | [T003](003-host-combat-events/README.md), [T011](011-controller-grants/README.md) |
+| [T012 · Extend the session to six connected PCs](012-multiple-clients/README.md) | Done | R07 | I01, I02, I03, I04, I07 | [T003](003-host-combat-events/README.md), [T011](011-controller-grants/README.md) |
 | [T013 · Recover safely after a mismatch or disconnect](013-conflict-recovery/README.md) | Done | R08 | I01, I03, I05, I07 | [T003](003-host-combat-events/README.md) |
 | [T014 · Validate a complete private trial on two PCs](014-two-pc-trial/README.md) | Live check | R08 | I01, I02, I03, I04, I05, I06, I07 | [T002](002-live-combat-guards/README.md) |
 | [T015 · Close one combat-model coverage gap](015-mechanics-evidence/README.md) | Done | R04 | I05, I06 | — |

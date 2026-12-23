@@ -13,6 +13,8 @@ internal sealed class RoomEnrollment
     readonly int capacity;
     Dictionary<int,SslStream>? streams;
     public int Pc { get; }
+    public string Title => title;
+    public string Seed => session.ToString("N")[..8].ToUpperInvariant();
     public int Count => labels.Length;
     public string[] Names(int pc) => [..labels[pc]];
 
@@ -30,7 +32,7 @@ internal sealed class RoomEnrollment
         labels=names;
     }
 
-    public RoomConnection Start(ICampaignEndpoint game,bool availableOnly,ControlRole[] unlocked)
+    public RoomConnection Start(ICampaignEndpoint game,bool availableOnly,ControlRole[] unlocked,RoomPlan? plan=null)
     {
         if (game.Host!=(Pc==0)) throw new InvalidOperationException("Wrong campaign role");
         var channels=Interlocked.Exchange(ref streams,null) ??
@@ -42,6 +44,13 @@ internal sealed class RoomEnrollment
             for(int port=0;port<labels[pc].Length;port++)
                 if (!roster.PressY(pc,port) || !roster.EnterName(pc,port,labels[pc][port]))
                     throw new InvalidDataException("Controller registration refused");
+        }
+        if (plan!=null)
+        {
+            if (Count!=plan.Count || capacity!=plan.Capacity ||
+                Enumerable.Range(0,Count).Any(i=>labels[i].Length!=plan.Layout.Count(i==0)))
+                throw new InvalidDataException("Controller count differs from invitation");
+            plan.Assign(roster);
         }
         if (!roster.Start(0)) throw new InvalidDataException("Incomplete enrollment");
         return new RoomConnection(game,roster,channels,session);
@@ -104,8 +113,13 @@ internal sealed class RoomEnrollment
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var token=deadline.Token;
         await stream.WriteAsync(Local(pads),token);
+        // Early arrivals wait for the last invitee. Keep the short deadline
+        // for the actual roster body and echo once the host starts it.
+        deadline.CancelAfter(TimeSpan.FromMinutes(10));
         var header=new byte[19];
-        await stream.ReadExactlyAsync(header,token);
+        await stream.ReadExactlyAsync(header.AsMemory(0,1),token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        await stream.ReadExactlyAsync(header.AsMemory(1),token);
         int pc=header[0], capacity=header[1], count=header[2];
         if (count is <2 or >6 || pc<1 || pc>=count) throw new InvalidDataException("Invalid peer slot");
         if (await ReadNames(stream,token) is not [var title]) throw new InvalidDataException("Expected a room title");

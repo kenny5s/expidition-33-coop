@@ -1,4 +1,10 @@
-# Testing the two-PC lobby
+# Testing NativeCoop lobbies
+
+## Campaign room
+
+Run `dotnet run --project NativeCoop.Tests -c Release -- --room-lobby` from the checkout. [RoomLobbyTests](RoomLobbyTests.cs) uses the player launcher, fresh synthetic saves, real loopback TLS and a simulated Unreal save manager on each endpoint. It checks two, three and six PCs. It delays the final world confirmation, command receipts and battle arrival, then exercises independent windup clocks, a guest-owned Perfect, remote parry playback and a nonlethal impact. Each simulated game reports its own controller mapping. The host samples once per poll.
+
+For an automated two-instance check, add `-RoomLobby` to the [private game test](Test-LocalInstall.ps1) with `-Action FollowUpSkill -GuestOwner -Press p -Latency 40/80 -Jitter 15 -Seed 42`. Use the existing disposable private campaign fixture described below. This uses the room path with one guest. It checks the actual private download, tower, attack choice, QTE outcome and next turn. The test uses simulated input and cannot establish physical controller or two-machine behavior.
 
 ## Repeatable two-process test
 

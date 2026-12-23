@@ -7,6 +7,31 @@ namespace NativeCoop;
 // that the same encounter, party, inventory row or damage history is held.
 internal static class RoomEvidence
 {
+    // A guest can have the local continuation prepared while the host
+    // has already entered the destination. Check each side at its actual
+    // stage. Battle arrival is a separate unanimous event.
+    internal static bool Prepared(State host,State guest)
+    {
+        if (host.Script is not {Phase:'p'} h || guest.Script is not {Phase:'p'} g ||
+            h.Serial!=g.Serial || h.Key!=g.Key || host.MapKey!=guest.MapKey ||
+            host.LoadNumber==0 || guest.Paused || host.Paused) return false;
+        if (h.Key.StartsWith("tower.") && guest.Position!=null)
+            return Transitions.Proposed(host,'T') && TowerTrial.Follow(guest,host)!=null;
+        if (h.Key.StartsWith("enemy.") && guest.Position!=null)
+            return Transitions.Proposed(host,'E') && WorldEnemy.Follow(guest,host)!=null;
+        if (h.Key.StartsWith("menu.") && host.Outcome==guest.Outcome &&
+            (Transitions.Proposed(host,'O') && guest.Position!=null ||
+            Transitions.Proposed(host,'C') && guest.Screen?.StartsWith("inventory.")==true)) return true;
+        if (h.Key==$"menu.{host.MapKey}.items") return Inventory.Agree(host,guest,h);
+        if (h.Key.StartsWith("towerexit.") && guest.Screen=="dialogue.towerreturn" &&
+            host.Outcome==guest.Outcome)
+        {
+            _=Identity(host,true,host.LoadNumber);
+            return true;
+        }
+        return Identity(host,true,host.LoadNumber)==Identity(guest,false,host.LoadNumber);
+    }
+
     internal static string Identity(State s,bool host,int epoch)
     {
         if (epoch<=0 || s.LoadNumber!=epoch || s.Paused || s.Script is not {Phase:'p'} t ||
@@ -47,12 +72,14 @@ internal static class RoomEvidence
         {
             if (b.Life.Contains('q') || b.Hit?.Waiting==true || b.Opening!=null)
                 throw new InvalidDataException("Unsettled battle event");
-            // Remove only local bridge revisions and ticket orientation.
+            // Initiative ticks while a different PC is loading. Compare
+            // the exact turn, identity, HP, AP and status, excluding the
+            // last continuously advancing initiative field on each row.
             // Preserve the full ordered roster and the committed receipt.
             var words=s.Text.Split(' ');
             evidence=string.Join('|',words[3],s.Round,b.Encounter,b.Kinds,b.Life,b.Defense,b.Targets,b.Acquired,
                 b.Single,b.Events,b.Damage,b.Cue,b.Seat,b.IndividualMask,b.Reactions,b.Trial?.Index,b.Trial?.Count,
-                b.Enemy?.Key,b.Hit?.Serial,b.Hit?.Evidence,b.Hit?.Outcome,string.Join(' ',words[5..]));
+                b.Enemy?.Key,b.Hit?.Serial,b.Hit?.Evidence,b.Hit?.Outcome,string.Join(' ',words[5..].Select(row=>row[..row.LastIndexOf(':')])));
         }
         else evidence=string.Join('|',kind=="menu" ? s.Screen : null,o?.Encounter,o?.LastTurn,o?.Result,o?.Damage);
         // A full history can exceed the 1024-byte room frame.

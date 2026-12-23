@@ -161,13 +161,24 @@ internal static class DualLive
             await Pause();
         }
         // Each game must independently identify the newly created profile.
-        bool guestOwner=mode is "guest-owner" or "defense-guest" or "cruler-guest";
+        bool room=mode=="room-guest";
+        bool guestOwner=room || mode is "guest-owner" or "defense-guest" or "cruler-guest";
         bool defense=mode is "defense-host" or "defense-guest" or "cruler" or "cruler-guest";
-        await Choose(h,"multi","host","pair","players","slots","slot2","back");
+        if (room)
+        {
+            await Choose(h,"multi","controllers","room","size","size","size","size","reserve","roomoptions");
+            foreach(var role in Enum.GetValues<ControlRole>().Skip(1))
+            {
+                await Choose(h,"nextrole");
+                if (role is ControlRole.Maelle or ControlRole.Sciel or ControlRole.Verso or ControlRole.Monoco)
+                    await Choose(h,"nextowner");
+            }
+        }
+        else await Choose(h,"multi","host","pair","players","slots","slot2","back");
         if (mode=="inventory") await Choose(h,"heroes","policy","restrict","back","back");
         if (guestOwner && defense)
             await Choose(h,"slots","slot1","slot2","slot3","back");
-        else if (guestOwner)
+        else if (guestOwner && !room)
             await Choose(h,"heroes","nextHero","nextHero","nextHero","nextHero","nextPad","nextPad","back");
         await Choose(h,"back");
         if (defense && guestOwner) await Choose(h,"defense","one","seat2");
@@ -193,11 +204,17 @@ internal static class DualLive
         while (h.Page!="campaignhost" || g.Page!="campaignjoin")
         {
             await Pump();
-            if (h.Page=="p1" || g.Page=="p2") throw new IOException("Loopback handshake failed.");
+            if (h.Page is "p1" or "roomhost" || g.Page is "p2" or "roomjoin") throw new IOException("Loopback handshake failed.");
+        }
+        if (room)
+        {
+            while (!hc.Started && h.Page=="campaignhost" && g.Page=="campaignjoin") await Pump();
+            Console.WriteLine("PASS Campaign room enrollment and private profile receipts.");
         }
         if (!hc.Started) throw new InvalidDataException("Campaign did not automatically start the host checkpoint.");
-        string assignments=mode=="inventory" ? "R!111/" : guestOwner ? defense ? "R222/" : "R111.000020/" : "R111/";
-        if (!h.RosterSettings.StartsWith(assignments,StringComparison.Ordinal) || h.RosterSettings!=g.RosterSettings)
+        string assignments=room ? "R=111.111121/" : mode=="inventory" ? "R!111/" : guestOwner ? defense ? "R222/" : "R111.000020/" : "R111/";
+        if (!h.RosterSettings.StartsWith(assignments,StringComparison.Ordinal) || !g.RosterSettings.StartsWith(assignments,StringComparison.Ordinal) ||
+            !room && h.RosterSettings!=g.RosterSettings)
             throw new InvalidDataException("Private assignment mismatch");
         Console.WriteLine(guestOwner ? defense ? "PASS P2 defends all." : "PASS Only Verso assigned to P2." : "PASS All three slots assigned to P1.");
         int lastSkip=0;

@@ -7,6 +7,7 @@ param(
     [string]$PrivateCampaign,
     [ValidateSet('m','p','s','f')][string]$Press='m',
     [switch]$GuestOwner,
+    [switch]$RoomLobby,
     [switch]$FullCombo,
     [switch]$JumpProbe,
     [switch]$NestedJumpProbe,
@@ -100,6 +101,7 @@ if ($meta.kind -cne 'NativeCoop-Dual-1' -or $meta.game -ne $Game -or $meta.view 
 if (Test-Path -LiteralPath $link) {throw 'Unexpected content path. Inspect the previous test before running.'}
 "Verified $($files.Count) private runtime files. Installed mods present."
 if ($Action -in 'Prepare','Check') {return}
+if ($RoomLobby -and ($Action -ne 'FollowUpSkill' -or !$GuestOwner)) {throw 'Use RoomLobby with FollowUpSkill and GuestOwner.'}
 if ($Action -ne 'Recovery' -and $FollowUp -ne 'None') {throw 'Only Recovery can stage a forced follow-up.'}
 if ($Action -notin 'Recovery','FollowUpSkill' -and ($Press -ne 'm' -or ($GuestOwner -and $Action -notin 'Defense','Cruler'))) {throw 'Choose a timed skill for timing or a defense for owner choices.'}
 if (($Action -in 'Trial','Solo','Inventory','Attack','Recovery','FollowUpSkill','Defense','Cruler') -ne [bool]$PrivateCampaign) {throw 'Gameplay tests require a private checkpoint.'}
@@ -119,6 +121,7 @@ if ($PrivateCampaign) {
     $options.FollowUpSkill=$Action -eq 'FollowUpSkill'
     $options.Press=$Press
     $options.GuestOwner=$GuestOwner
+    $options.RoomLobby=$RoomLobby
     $options.FollowUp=$FollowUp
     $options.StopAtChoice=$Action -eq 'Trial'
     $options.JumpProbe=$JumpProbe

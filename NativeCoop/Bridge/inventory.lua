@@ -197,7 +197,7 @@ local function available(panel)
 end
 
 local function overview(r,s,pc,panel,settings,tick)
-    if not settings or not settings.campaign or not settings.names or not settings.slots then return end
+    if not settings or not settings.campaign or settings.fixedRoom or not settings.names or not settings.slots then return end
     local edit=settings.edit
     local rev=settings.roleRevision or 0
     local prior=(settings.heroes or "000000")..settings.seat

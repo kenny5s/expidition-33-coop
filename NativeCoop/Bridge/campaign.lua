@@ -58,7 +58,7 @@ function Campaign.after() travelling=false end
 function Campaign.poll(current,gi)
     if not current then id=nil return end
     -- Confirm the user directory before opening a socket, even on the guest.
-    if current.id~=checked and (current.page=="p1" or current.page=="p2") then
+    if current.id~=checked and (current.page=="p1" or current.page=="p2" or current.page=="roomhost" or current.page=="roomjoin") then
         local config=read(current.folder.."campaign.txt")
         if config==current.id.." "..current.role.." probe 0 0\n" then
             local ok,match=pcall(private,current.id)

@@ -8,7 +8,7 @@ Use this guide for the **NativeCoop overlay ZIP**. Both PCs need this build. Old
 | The host owns progress and the guest loads automatically | [Campaign.cmd](#host-owned-campaign) |
 | Choose Singleplayer or Multiplayer in the game, with independent saves | [NativeCoop.exe](#in-game-menu) |
 
-For either multiplayer mode, use the same new ZIP on both PCs. Set up [players and controls](#players-and-controls) before opening or joining the lobby. The live build supports two PCs with two or three controllers in total.
+Use the same ZIP on every PC. The standard [player setup](#players-and-controls) supports two PCs and two or three controllers. The experimental [campaign room](#campaign-rooms-for-two-to-six-pcs) connects two to six PCs with a fixed roster.
 
 ## Players and controls
 
@@ -68,6 +68,20 @@ The launcher waits for the game to write its input settings in exactly one Steam
 4. Both games confirm their private profiles and the same players during connection. The guest then downloads the host's current private checkpoint and its matching save index. Both games load automatically. Wait for **Live**. Neither player needs to pick a save in the game, press F8 or choose Continue. Other save files, backups, input settings and Steam profile files stay local. Both PCs need the updated campaign build.
 5. **F7** is available to the host only while both games are in synchronized exploration. It reloads the latest primary checkpoint on both PCs and discards unsaved progress. The bridge also watches the host's native load request for that primary slot. Ordinary autosaves and map travel do not trigger a transfer. Avoid switching slots, restoring backups or loading from the guest PC mid-session. To change campaigns, quit and start again.
 6. Quit normally on both PCs and allow the overlay to unmount. Leave the host's `Campaigns` folder intact. Each run has a separate directory under `Campaigns\host-…` or `Campaigns\join-…`. Only the host copy is used for continuation. Guest autosaves remain in the guest run directory and never go back to the host. Keep those local folders private.
+
+### Campaign rooms for two to six PCs
+
+Use **Campaign.cmd** on every PC. Follow [step 1 above](#host-owned-campaign) to launch with private profiles. Every player needs the same room build, local game files and network access to the host. Use a disposable checkpoint. Two copies of the actual game have been tested on one machine. Larger rooms have been tested with simulated games only.
+
+**Every admitted guest receives a copy of the selected host save and its matching index.** The index may include metadata about other slots. Share the invite privately and only with people you trust.
+
+1. The host connects the local pads and selects **Multiplayer → Controllers and Rooms → Host Room**. Set the exact number of PCs, including the host. Choose a layout with one pad per PC, two on the host, or two on **each** guest. Choose **Next** and complete the controller checks.
+2. Under **Names and Roles → Player Names**, enter the host players' names and room title. Return to **Names and Roles**. Use **Next Role** and **Change Owner** for Party and the six heroes. **PC1** is the host. **PC2** is the first admitted guest. **P1** and **P2** here mean the first and second physical controllers *on that PC*. Ask guests to connect in the intended order, waiting for the count to advance after each one.
+3. Party handles group attacks by default. The host's first pad controls exploration, menus and move selection. The assigned controller times attacks and single defenses. You can reserve a hero who is outside the current party. These room assignments last until disconnect. Use the standard two-PC lobby for live Team edits, individual group defense or shared P2.
+4. For an optional passphrase, copy it first and choose **Passphrase**. Selecting it again clears it. Share it separately from the invitation. Select **Open Room → Copy Invite**. Only the host needs inbound TCP 3334 on the private Tailscale connection.
+5. Guests leave controllers unplugged, select **Multiplayer → Join → Paste Invite**, then connect their controllers and finish any LB checks. Select **Player Names** to name each pad. For a locked room, copy the passphrase and choose **Passphrase**. Select **Connect**. The host waits up to ten minutes for all PCs.
+6. The games check the roster and private profiles. Each guest automatically downloads the same slot and index into a fresh private folder. No guest selects a save or presses F8. Wait for **Live** on every PC. The HUD shows the controller owner and each guest's round-trip time to the host. F7 on the host repeats the transfer during shared exploration.
+7. A slow reply holds the affected decision. If someone disconnects or the games disagree, exit normally on every PC. Choose **1** on the host to continue the private campaign and **3** on each guest. Create a new room with the intended members and share a fresh invite.
 
 ### Check a campaign download
 

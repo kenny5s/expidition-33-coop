@@ -9,6 +9,8 @@ internal sealed class Roster(PadLayout layout, bool host, bool privateCampaign=f
 {
     readonly string[] names = ["P1", "P2", "P3"];
     readonly int first = layout.First(host), count = layout.Count(host);
+    internal string[] LocalNames => names.Skip(first).Take(count).ToArray();
+    internal string Title => title;
     string title = "Expedition";
     string slots = layout.Multi ? "123" : "121";
     // Numeric order matches ControlRole and the bridge's hardcoded IDs.

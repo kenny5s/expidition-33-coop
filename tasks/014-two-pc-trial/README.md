@@ -12,6 +12,8 @@ Validate the current supported campaign on two physical PCs. Use the same build,
 
 ## Verification
 
+The [room path](../012-multiple-clients/README.md) also ran two real games on one PC with the private December checkpoint and a guest-owned Follow Up. The two reports confirmed the host download and five consecutive events. Both choices had equal stats and neither report listed a conflict or stall. Recent RTT p90 was 187 ms on the host and 188 ms on the guest. The run stopped at turn two. It used automated inputs and provides no evidence about two physical controllers or another computer.
+
 The private two-instance harness runs [Test-TrialReports.ps1](../../NativeCoop.Tests/Test-TrialReports.ps1) after closing both processes and detaching the temporary files. A successful local comparison cannot identify two physical PCs.
 
 The launcher now writes a local [report](../../NativeCoop/START-HERE.md#check-a-campaign-download). Use `check-loads` with one host and one guest file. Check **CONTROL** for each load, **EVENT** for the tower, battle, pick and guest grade, **DEFENSE** for matching observed reactions, **RETURN** for the result, and both **CHOICE** lines and **CONFLICT** for disagreements. A choice compares HP, AP, life history and damage observations at that grant. The report records the recent 32-sample RTT p90 and session peak. Check path restoration and ordinary save preservation separately. Reports are bounded to 512 detail lines and intentionally omit the identity of the machine, names, addresses and save data.

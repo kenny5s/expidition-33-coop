@@ -166,7 +166,8 @@ internal sealed class DefenseTiming
 }
 
 internal sealed class Session(bool host, IGame game, Action<string> log, Action<LinkStatus>? monitor = null,
-    ICampaignTransfer? campaign = null, int defender = 0, string? heroes = null, CampaignReport? report=null)
+    ICampaignTransfer? campaign = null, int defender = 0, string? heroes = null, CampaignReport? report=null,
+    RoomPulse? pulse=null,Action<State?>? observe=null)
 {
     volatile bool campaignReady = campaign == null;
     readonly bool compare = game is ComparisonGame;
@@ -176,6 +177,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
     readonly CombatAgreement agreement = new();
     readonly ChoiceWindow choice = new();
     readonly Transitions transitions = new(campaign!=null && heroes!=null ? new(heroes,defender) : null);
+    internal int Verified => transitions.Verified;
     int Party => transitions.Roles?.Party ?? defender;
     int RoleRevision => transitions.Roles?.Revision ?? 0;
     bool CheckDevices => layout.Multi || campaign!=null;
@@ -264,7 +266,7 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 if (monitor != null) defenseTiming.Record(now, incoming.Echo);
                 if (!host && !compare) timing.Record(now, incoming);
             }
-            if (now - lastCapture >= 5)
+            if (now - lastCapture >= 5 || game is RoomView)
             {
                 // Status, revision and buttons come from one poll so a hot-plug
                 // cannot combine reports from one assignment with another.
@@ -464,6 +466,8 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 var snapshot=new LinkStatus(phase, remote is { Echo: > 0 } && phase != "stalled" ? received - remote.Echo : null,
                     phase is "live" or "combat" or "mismatch" or "windup" ? defenseTiming.LeadMs : 0, signal, permission,
                     transitions.FirstConflict ?? agreement.FirstConflict, transitions.Roles);
+                if (pulse!=null) snapshot=RoomGate.Guest(snapshot,pulse.Flags);
+                observe?.Invoke(local.State);
                 report?.Observe(snapshot,local.State,remote?.State,synchronized,approved,transitions.Verified,incoming!=null);
                 monitor(snapshot);
             }
@@ -521,6 +525,32 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
         }
     }
 
+    // A room evaluates one read-only view per guest against the same
+    // captured host sample. Only the room can publish a resulting command.
+    internal Packet Frame(long now,IEnumerable<Packet>? incoming=null)
+    {
+        if (campaign != null && campaignReady != campaign.Ready)
+        {
+            campaignReady = campaign.Ready;
+            if (campaignReady && report!=null)
+            {
+                var receipt=campaign.Receipt;
+                report.Loaded(receipt.Load,receipt.Digest);
+            }
+            lastCapture = 0;
+            local = default;
+        }
+        if (incoming!=null) foreach (var packet in incoming) Step(now,packet);
+        Step(now);
+        var advertised = agreement.Outgoing(local.State);
+        var controls = campaign!=null ? CampaignControls.Filter(layout,host,advertised,outbound,approved) :
+            advertised is { Paused: false } ? local.Pads : default;
+        if (campaign!=null && (remote==null || !DevicesReady(remote) || remote.RoleRevision!=RoleRevision))
+            controls=default;
+        return new(now, remote?.Tick ?? 0, controls,
+            advertised, check.Revision, seen, check.Ready, choice.Outgoing, RoleRevision);
+    }
+
     public async Task Run(Stream stream, CancellationToken ct)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -531,8 +561,13 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
             while (true)
             {
                 if (campaign != null) await campaign.Read(stream, token);
+                var flags=pulse==null ? null : await pulse.Read(stream,token);
                 var frame = await Packet.Read(stream, token, CheckDevices ? layout.Count(!host) : 0, campaign != null);
-                Step(Environment.TickCount64, frame);
+                lock (gate)
+                {
+                    if (flags!=null) pulse!.Accept(flags);
+                    Step(Environment.TickCount64, frame);
+                }
             }
         }
 
@@ -547,30 +582,10 @@ internal sealed class Session(bool host, IGame game, Action<string> log, Action<
                 lock (gate)
                 {
                     long now = Environment.TickCount64;
-                    if (campaign != null && campaignReady != campaign.Ready)
-                    {
-                        campaignReady = campaign.Ready;
-                        if (campaignReady && report!=null)
-                        {
-                            var receipt=campaign.Receipt;
-                            report.Loaded(receipt.Load,receipt.Digest);
-                        }
-                        lastCapture = 0;
-                        local = default;
-                    }
                     if (now - (received == 0 ? start : received) > 8000) throw new TimeoutException("Peer timed out");
-                    Step(now);
-                    var advertised = agreement.Outgoing(local.State);
-                    var controls = campaign!=null ? CampaignControls.Filter(layout,host,advertised,outbound,approved) :
-                        advertised is { Paused: false } ? local.Pads : default;
-                    if (campaign!=null && (remote==null || !DevicesReady(remote) || remote.RoleRevision!=RoleRevision))
-                        controls=default;
-                    frame = new(now, remote?.Tick ?? 0, controls,
-                        advertised, check.Revision, seen, check.Ready, choice.Outgoing, RoleRevision);
+                    frame = Frame(now);
                 }
-                if (last != null && (frame.Tick == last.Tick || (campaign?.Sending != true && frame.Tick - last.Tick < 40 &&
-                    frame.Pads == last.Pads && frame.Revision == last.Revision && frame.Seen == last.Seen &&
-                    frame.Ready == last.Ready && frame.Grant == last.Grant && frame.RoleRevision == last.RoleRevision && frame.State?.Wire == last.State?.Wire))) continue;
+                if (last != null && (frame.Tick == last.Tick || (campaign?.Sending != true && frame.Unchanged(last)))) continue;
                 if (campaign != null) await campaign.Write(stream, token);
                 await stream.WriteAsync(frame.Encode(CheckDevices ? layout.Count(host) : 0, campaign != null), token);
                 last = frame;

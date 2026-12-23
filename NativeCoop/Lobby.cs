@@ -41,7 +41,11 @@ internal sealed class MenuMailbox(string folder)
     internal static bool Allowed(string page, string action) => (page, action) switch
     {
         ("home", "single" or "multi") or ("single", "back") => true,
-        ("main", "host" or "join" or "controllers" or "back") or ("pads", "host" or "join" or "shared" or "back") => true,
+        ("main", "host" or "join" or "controllers" or "back") or ("pads", "room" or "host" or "join" or "shared" or "back") => true,
+        ("rooms","size" or "ports" or "reserve" or "back") or
+        ("roomhost","open" or "roomoptions" or "password" or "back") or
+        ("roomoptions","players" or "nextrole" or "nextowner" or "back") or
+        ("roomjoin","connect" or "players" or "password" or "back") => true,
         ("shared", "sharehost" or "shareguest" or "back") => true,
         ("layout", "pair" or "twohost" or "twoguest" or "back") or ("invite", "paste" or "back") => true,
         ("p1", "open" or "test" or "players" or "defense" or "back") or ("p2", "connect" or "test" or "players" or "paste" or "back") => true,
@@ -101,6 +105,13 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
     NetworkSimulation? simulation = null, uint? replaySeed=null) : IAsyncDisposable
 {
     IPlayer? player;
+    RoomPlan? plan;
+    RoomLobby? room;
+    Task? enrolling;
+    string? password;
+    ControlRole selected;
+    internal bool RoomReady => room?.Ready==true;
+    internal string RoomNames => room?.Names ?? "";
     Roster? roster;
     internal string MailboxSettings
     {
@@ -113,10 +124,10 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
         }
     }
     public string RosterSettings => RosterPrefix(link);
-    string RosterPrefix(LinkStatus? snapshot) => Page is "paired" or "campaignhost" or "campaignjoin" ? roster!.ForSession(snapshot?.Roles) : "";
+    string RosterPrefix(LinkStatus? snapshot) => Page is "paired" or "campaignhost" or "campaignjoin" ? room?.Prefix ?? roster!.ForSession(snapshot?.Roles) : "";
     internal string SeedSettings => Seed(link);
     string Seed(LinkStatus? snapshot) => (Page is "paired" or "campaignhost" or "campaignjoin") &&
-        snapshot?.Phase!="conflict" && roster?.RollSeed is {} seed ? $"S{seed} " : "";
+        snapshot?.Phase!="conflict" && (room?.Seed ?? roster?.RollSeed) is {} seed ? $"S{seed} " : "";
     Invite? pendingInvite;
     Server? server;
     CancellationTokenSource? stop;
@@ -163,6 +174,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 return campaign.Host ? "Private campaign    /    Choose Multiplayer then Host" : "Private guest    /    Choose Multiplayer then Join";
             if (Page == "pads") return devices.Pads;
             if (roster is { Page.Length: > 0 }) return now < testing ? player!.ActivePads : roster.Note;
+            if (Page=="rooms") return $"{plan!.Count} PCs including host   /   Host {plan.Layout.Host} pad(s), each guest {plan.Layout.Guest}   /   Connect host pads now";
+            if (Page=="roomoptions") return $"{selected}   /   {plan!.Owner(selected)}   /   PC numbers follow connection order";
             if (Page == "shared") return "Campaign host   /   Connect P1 only   /   Two local players share P2 reactions";
             if (Page == "layout") return "Connect only host pads    /    3 players maximum";
             if (Page == "invite") return "Unplug guest pads first. Copy your host's invite";
@@ -173,6 +186,19 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             if (now < testing) return player.ActivePads;
             if (campaign is { Started: false } && (Page is "p1" or "p2" || campaignLink != null) && !campaign.Isolated)
                 return "Private profile unconfirmed. Check Steam launch options";
+            if (plan!=null)
+            {
+                if (Page=="roomhost") return $"{plan.Count} PCs   /   {(plan.Locked?"Passphrase set":"Invite only")}   /   Shares your save and index";
+                if (Page=="roomjoin") return $"{plan.Count} PCs   /   {(plan.Locked ? password==null ? "Paste passphrase first" : "Passphrase set" : "Invite only")}   /   Downloads private save";
+                if (Page=="listen") return $"Guests {room!.Joined}/{plan.Count-1}   /   Copy invite   /   Each guest receives the save and index";
+                if (Page=="dial") return "Waiting for all room members";
+                if (room!=null && Page is "campaignhost" or "campaignjoin")
+                {
+                    var snapshot=link;
+                    string phase=ConnectionNote(snapshot==null ? null : snapshot with {RoundTripMs=null});
+                    return room.Ready ? $"PC{room.Pc+1}  {phase}|{room.Owner}|{room.Latency}|{room.Names}" : room.Status;
+                }
+            }
             if (campaignLink != null && !campaignLink.Ready)
                 return link?.RoundTripMs is long ms ? $"{campaignLink.Status}    {ms} ms RTT" : campaignLink.Status;
             var layout = player.Layout;
@@ -253,7 +279,9 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
         {
             if (action == "test") { testing = Environment.TickCount64 + 6000; return; }
             if (roster.Choose(action, devices.PasteName) is string note) Show(note);
-            Page = roster.Page == "" ? (Role == "host" ? "p1" : "p2") : roster.Page;
+            if (plan!=null && roster.Page is "players" or "guests") roster.Choose("back",devices.PasteName);
+            Page = roster.Page == "" ? plan!=null ? Role=="host" ? "roomoptions" : "roomjoin" :
+                Role == "host" ? "p1" : "p2" : roster.Page;
             return;
         }
         if (campaign != null)
@@ -274,12 +302,42 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             case "single": Page = "single"; return;
             case "multi": Page = "main"; return;
             case "controllers": Page = "pads"; return;
+            case "room":
+                if (campaign is not {Host:true}) { Show("Use a private host campaign for rooms"); return; }
+                plan=new(3,PadLayout.Pair);
+                Page="rooms";
+                return;
+            case "size":
+                plan=new(plan!.Count==6?2:plan.Count+1,plan.Layout);
+                return;
+            case "ports":
+                plan=new(plan!.Count,plan.Layout==PadLayout.Pair ? PadLayout.TwoHost :
+                    plan.Layout==PadLayout.TwoHost ? PadLayout.TwoGuest : PadLayout.Pair);
+                return;
+            case "roomoptions": Page="roomoptions"; return;
+            case "nextrole": selected=(ControlRole)(((int)selected+1)%7); return;
+            case "nextowner": plan=plan!.Cycle(selected); return;
+            case "password":
+                if (Role=="join" && !plan!.Locked) { Show("This room uses the invitation only"); return; }
+                try
+                {
+                    var value=password!=null ? null : devices.PasteName();
+                    if (value!=null && (Encoding.UTF8.GetByteCount(value) is <1 or >128 || value.Any(char.IsControl)))
+                        throw new FormatException();
+                    password=value;
+                    if (Role=="host") plan=new(plan!.Count,plan.Layout,password!=null,plan.Owners);
+                    Show(password==null ? "Passphrase cleared" : "Passphrase pasted. Select again to clear");
+                }
+                catch (Exception e) when (e is FormatException or InvalidOperationException)
+                { Show("Copy a passphrase of 1-128 bytes first"); }
+                return;
             case "shared":
                 if (campaign is not {Host:true}) { Show("Set up shared reactions on the campaign host"); return; }
                 Page="shared";
                 return;
             case "players":
                 roster!.Open(player!.NameButtons);
+                if (plan!=null) roster.Choose("names",devices.PasteName);
                 Page = roster.Page;
                 return;
             case "host": Page = "layout"; return;
@@ -291,6 +349,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 Page = "p1";
                 return;
             case "back":
+                if (Page=="roomoptions") { Page="roomhost"; return; }
                 if (Page == "defense") { Page = "p1"; return; }
                 if (Page is "duo" or "trio") { Page = "defense"; return; }
                 await CloseLink();
@@ -298,10 +357,15 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 player = null;
                 roster = null;
                 pendingInvite = null;
+                plan=null;
+                password=null;
+                selected=ControlRole.Party;
                 Defender = 1;
                 Role = "idle";
                 Page = Page switch
                 {
+                    "rooms" or "roomhost" => "pads",
+                    "roomjoin" => "invite",
                     "single" or "main" => "home",
                     "shared" => "pads",
                     "p1" => "layout",
@@ -309,7 +373,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                     _ => "main"
                 };
                 return;
-            case "pair" or "twohost" or "twoguest" or "sharehost" or "shareguest" or "paste":
+            case "reserve" or "pair" or "twohost" or "twoguest" or "sharehost" or "shareguest" or "paste":
                 bool host = action != "paste";
                 // A failed replacement must never leave Connect targeting the previous host.
                 pendingInvite = null;
@@ -317,8 +381,11 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                 {
                     var invite = host ? null : devices.Paste();
                     if (invite is { Defender: null }) { Show("Ask the host for a new in-game lobby invite"); return; }
+                    if (invite?.Room!=null && (campaign==null || player!=null))
+                    { Show("Use a private guest campaign and paste from Join"); return; }
                     var layout = action switch
                     {
+                        "reserve" => plan!.Layout,
                         "pair" => PadLayout.Pair,
                         "twohost" => PadLayout.TwoHost,
                         "twoguest" => PadLayout.TwoGuest,
@@ -337,7 +404,8 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                     pendingInvite = invite;
                     Defender = host ? 1 : invite!.Defender ?? 0;
                     Role = host ? "host" : "join";
-                    Page = host ? "p1" : "p2";
+                    if (!host) plan=invite!.Room;
+                    Page = plan!=null ? host ? "roomhost" : "roomjoin" : host ? "p1" : "p2";
                 }
                 catch (FormatException) { Show("Copy the complete private invite first"); }
                 catch (InvalidOperationException e) { Show(e.Message); }
@@ -357,9 +425,14 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             {
                 case "test": testing = Environment.TickCount64 + 6000; break;
                 case "open":
-                    server = new Server(devices.Bind(), player.Layout, Defender);
+                    server = new Server(devices.Bind(), player.Layout, Defender,plan);
                     stop = new();
-                    handshake = roster!.Exchange(server.Accept(build, stop.Token), stop.Token, campaign);
+                    if (plan!=null)
+                    {
+                        room=new(plan);
+                        enrolling=room.Host(server,build,roster!,password,stop.Token);
+                    }
+                    else handshake = roster!.Exchange(server.Accept(build, stop.Token), stop.Token, campaign);
                     Page = "listen";
                     break;
                 case "copy":
@@ -368,8 +441,14 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
                     break;
                 case "connect":
                     if (pendingInvite == null) { Show("Paste an invite first"); break; }
+                    if (plan?.Locked==true && password==null) { Show("Copy the room passphrase and choose Passphrase first"); break; }
                     stop = new();
-                    handshake = roster!.Exchange(Server.Join(pendingInvite, build, stop.Token, simulation: simulation), stop.Token, campaign);
+                    if (plan!=null)
+                    {
+                        room=new(plan);
+                        enrolling=room.Join(pendingInvite,build,roster!,password,simulation,stop.Token);
+                    }
+                    else handshake = roster!.Exchange(Server.Join(pendingInvite, build, stop.Token, simulation: simulation), stop.Token, campaign);
                     Page = "dial";
                     break;
             }
@@ -386,9 +465,23 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             roster.Poll(player!.NameButtons);
             if (roster.Page != Page) { Page = roster.Page; message = null; }
         }
-        if (handshake?.IsCompleted != true && play?.IsCompleted != true) return;
+        if (handshake?.IsCompleted != true && enrolling?.IsCompleted!=true && play?.IsCompleted != true) return;
         try
         {
+            if (enrolling!=null)
+            {
+                await enrolling;
+                enrolling=null;
+                server?.Dispose();
+                server=null;
+                message=null;
+                testing=0;
+                Defender=room!.Defender;
+                Page=campaign!.Page;
+                report=new(campaign.Host,RoomAdmission.Build(build),player!.Layout);
+                play=room.Start(campaign,player,s=>link=s,report,stop!.Token);
+                return;
+            }
             if (handshake != null)
             {
                 peer = await handshake;
@@ -426,7 +519,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             }
         }
         await CloseLink();
-        Page = Role == "host" ? "p1" : "p2";
+        Page = plan!=null ? Role=="host" ? "roomhost" : "roomjoin" : Role == "host" ? "p1" : "p2";
     }
 
     async Task CloseLink()
@@ -435,6 +528,7 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
         await stop.CancelAsync();
         try
         {
+            if (enrolling!=null) await enrolling;
             if (handshake != null) (await handshake).Dispose();
             if (play != null) await play;
         }
@@ -442,6 +536,9 @@ internal sealed class Lobby(ILobbyDevices devices, byte[] build, CampaignGame? c
             TimeoutException or AuthenticationException or InvalidDataException) { }
         finally
         {
+            room?.Dispose();
+            room=null;
+            enrolling=null;
             peer?.Dispose();
             server?.Dispose();
             stop.Dispose();

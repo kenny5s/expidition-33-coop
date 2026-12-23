@@ -116,6 +116,8 @@ internal sealed class CampaignRoom
         public void Advance(long now,CancellationToken ct) => room.Advance(now,ct);
     }
 
+    internal CampaignLink Transfer(int pc) => Link(pc);
+
     public void Stop() { Stopped=true; Decisions.Stop(); }
     public Task Read(int pc,Stream stream,CancellationToken ct) => Link(pc).Read(stream,ct);
     public Task Write(int pc,Stream stream,CancellationToken ct) => Link(pc).Write(stream,ct);

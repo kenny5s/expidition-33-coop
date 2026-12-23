@@ -4,6 +4,15 @@ using MoonSharp.Interpreter;
 using NativeCoop;
 using RemotePlay;
 
+if (args is ["--room-lobby"])
+{
+    await CampaignTests.RoomLobbies((ok,message)=>{
+        if (!ok) throw new Exception(message);
+        Console.WriteLine("PASS "+message);
+    });
+    return;
+}
+
 if (args is ["--party-jump"])
 {
     try
@@ -601,7 +610,7 @@ foreach (var role in new[] { "host", "join" })
         end
         function StaticFindObject() return {GetAllWidgetsOfClass=function() end} end
         status(1000,"home","idle")
-        for _,page in ipairs({"single","main","pads","layout","invite","p1","p2","listen","dial"}) do
+        for _,page in ipairs({"single","main","pads","layout","invite","p1","p2","listen","dial","rooms","roomoptions","roomhost","roomjoin"}) do
             status(1000,page,role)
             assert(menu.read("").page==page)
         end
@@ -808,6 +817,7 @@ await BattleTests.Run(Check, Bad);
 JumpGroupTests.Run(Check);
 Check(TraceTests.Capture().Contains("D.BP_LU_Feint"), "read-only combat trace, nested hits, late hooks and loss detection");
 await CampaignTests.Run(Check);
+await CampaignTests.RoomLobbies(Check);
 await NetworkSimulationTests.Run(Check, Bad);
 Console.WriteLine($"Passed {count} checks.");
 
