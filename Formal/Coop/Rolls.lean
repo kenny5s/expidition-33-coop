@@ -131,6 +131,59 @@ example : choose 34862 "Level_Side_CleasTower@1" "BP_EnemyBattle_Gault_C.2.YF_Ga
 
 end DirectChoice
 
+namespace Ramasseur
+
+-- Only the base class has this reviewed graph. The initial local coin is
+-- replaced on its first dispatch. Later calls check the observed bit from
+-- the prior native return, including across turns spent on other actors.
+structure Cursor where
+  turn : Nat
+  expected : Bool
+  deriving DecidableEq
+
+def initial (seed : Nat) (map actor : String) (encounter turn : Nat) : Bool :=
+  let key : Event := ⟨map,encounter,turn,"ai",actor,actor,0,"ramasseur"⟩
+  decide (word seed key.text 0 < 2147483648)
+
+def enter (shared : Bool) (prior : Option Cursor) (turn : Nat) (localBit : Bool) : Option Bool :=
+  match prior with
+  | none => if turn > 0 then some shared else none
+  | some c => if turn > c.turn ∧ localBit = c.expected then some localBit else none
+
+def finish (turn : Nat) (choice returned : Bool) : Option Cursor :=
+  if returned != choice then some ⟨turn,returned⟩ else none
+
+theorem same_branch {seed map actor encounter turn prior h g x y}
+    (host : enter (initial seed map actor encounter turn) prior turn h = some x)
+    (guest : enter (initial seed map actor encounter turn) prior turn g = some y) :
+    x = y := by
+  cases prior with
+  | none => exact Option.some.inj (host.symm.trans guest)
+  | some c =>
+    simp only [enter] at host guest
+    split at host <;> split at guest <;> simp_all
+
+theorem native_alternation {turn next a b c fresh d}
+    (post : finish turn a b = some c)
+    (accepted : enter fresh (some c) next b = some d) :
+    turn < next ∧ d = !a := by
+  unfold finish at post
+  split at post
+  · obtain rfl := Option.some.inj post
+    simp only [enter] at accepted
+    split at accepted
+    · cases a <;> cases b <;> simp_all
+    · contradiction
+  · contradiction
+
+#guard enter true none 14 false == some true
+#guard enter true (some ⟨14,false⟩) 19 false == some false
+#guard enter true (some ⟨14,false⟩) 14 false == none
+#guard enter true (some ⟨14,false⟩) 19 true == none
+#guard finish 19 true true == none
+
+end Ramasseur
+
 namespace Cruler
 
 inductive Move | shield | hammer | jump deriving DecidableEq

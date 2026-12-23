@@ -127,7 +127,10 @@ end
 local function endHold(h,abort)
     if not h or hold~=h then return end
     hold=nil
-    if abort then failed=true end
+    if abort then
+        if not failed then print("[NativeCoop] interrupted hit "..h.serial.." in "..h.phase.."\n") end
+        failed=true
+    end
     restoreClock(h)
 end
 
@@ -142,7 +145,10 @@ end
 local function releaseCue()
     -- Once a viewer accepted an order, losing the original camera before
     -- its native callback cannot count as a completed defense.
-    if solo and solo.play and solo.play.grant then failed=true end
+    if solo and solo.play and solo.play.grant then
+        if not failed then print("[NativeCoop] lost defense camera before response "..solo.play.beat.."\n") end
+        failed=true
+    end
     if group and group.jump and group.jump.grant and not group.jump.agreed then failed=true end
     if jump then jump.clear(group) end
     endReaction(true)
@@ -559,6 +565,7 @@ local selectors={
     BP_EnemyBattle_ChromaMaelle_C={"chromamaelle","Skill Hande_ChromaFencing","Skill Handle_CounterStrike"},
     BP_EnemyBattle_CultistFlying_C={"cultistflying","Skill Handle_ComboAoe","Skill Handle_MeleeCombo"},
     BP_EnemyBattle_Gault_C={"gault","SkilHandle_MonoAtk1","Skill Handle Mono Atk 2"},
+    BP_EnemyBattle_GaultT2_C={"gaultt2","Skill Handle_Combo1","Skill Handle_Combo2"},
     BP_EnemyBattle_GestralBuff_FeintFight_C={"gestralbuff_feintfight","Skill_FeintFight_1","Skill_FeintFight_2"},
     BP_EnemyBattle_Lancelier_C={"lancelier","Skill Handle_FastHit","Skill Handle_SlowHit"},
     BP_EnemyBattle_Luster_C={"luster","Skill Handle_3HitCombo","Skill Handle_UnleashFury"},
@@ -570,6 +577,7 @@ local selectors={
 }
 local function selector(id)
     local class=id and id:match("^([%w_]+)%.")
+    if class=="BP_EnemyBattle_Ramasseur_C" then return "ramasseur" end
     return class and (selectors[class] or class=="BP_EnemyBattle_Cruler_C" and "cruler")
 end
 -- Map_Find on SkillInstances compares the complete FRoutedEventHandle.
@@ -668,6 +676,29 @@ local function beforeAI(ctx,reason)
     local mgr=actor.BattleManagerReference
     assert(not routing and valid(mgr) and valid(mgr.CurrentCharacter) and
         mgr.CurrentCharacter:GetAddress()==actor:GetAddress() and mgr.TurnCount>0,"wrong enemy turn")
+    if spec=="ramasseur" then
+        -- Build 23765773 chooses an initial coin once, then inverts
+        -- FlipFlopA before every dispatch. Seed only the first choice.
+        -- Read back each native toggle instead of rerolling every turn.
+        local bit=actor.FlipFlopA
+        assert(bit==true or bit==false or bit==1 or bit==0,"missing Ramasseur branch")
+        stream.alternating=stream.alternating or {}
+        local prior=stream.alternating[id]
+        if prior then
+            assert(prior.address==actor:GetAddress() and mgr.TurnCount>prior.turn and
+                truth(bit)==prior.next,"unexpected Ramasseur branch")
+        else
+            local key=rolls.event(stream.map,encounter,mgr.TurnCount,"ai",id,id,0,spec)
+            local first=rolls.word(stream.seed,key,0)<2147483648
+            if truth(bit)~=first then actor.FlipFlopA=first end
+            assert(truth(actor.FlipFlopA)==first,"Ramasseur branch refused")
+        end
+        local selected=truth(actor.FlipFlopA)
+        stream.alternating[id]={address=actor:GetAddress(),turn=mgr.TurnCount,next=not selected}
+        routing={actor=actor,saved={},toggle=selected}
+        print("[NativeCoop] approved Ramasseur turn "..mgr.TurnCount.." skill "..(selected and 1 or 2).."\n")
+        return
+    end
     if spec=="cruler" then
         local key=rolls.event(stream.map,encounter,mgr.TurnCount,"ai",id,id,0,"cruler")
         local tutorial=truth(actor.ShouldPlayTutorial)
@@ -700,7 +731,14 @@ local function bindAI()
         aiHooks[name]=true
     end
     bind("PerformActionByAI_Internal",function(ctx)
-        if routing and routing.actor:GetAddress()==ctx:get():GetAddress() then undoRoute() end
+        if routing and routing.actor:GetAddress()==ctx:get():GetAddress() then
+            if routing.toggle~=nil then
+                local bit=routing.actor.FlipFlopA
+                assert((bit==true or bit==false or bit==0 or bit==1) and
+                    truth(bit)~=routing.toggle,"Ramasseur did not alternate")
+            end
+            undoRoute()
+        end
     end)
     bind("ClearActionEffectNumber",beforeAI)
 end
@@ -1042,6 +1080,13 @@ local function impact(h,ctx,...)
         hit.after=obj.TargetCharacter.CurrentHP
         hit.remaining=obj.TargetCharacter.CurrentShieldPoints
         hit.finished=true
+        -- A short Luster camera can expire in the gap before the next
+        -- bridge poll. Its latent timer runs on the world clock. Pause at
+        -- the confirmed return for a living target, after the native death
+        -- check. Leave lethal hits and queued revivals to checkpoint().
+        if hit.run.play and hit.hp>0 and hit.after>0 and not next(hold.reviving) then
+            holdWorld(hold,hit.run.windup.ticket.world)
+        end
     end
 end
 
@@ -1230,7 +1275,12 @@ function Battle.receipt(frame,settings,tick)
 end
 
 local function observeDamage(context)
-    if inside and not failed and not pcall(recordDamage,context) then failed=true end
+    if not inside or failed then return end
+    local ok,err=pcall(recordDamage,context)
+    if not ok then
+        failed=true
+        print("[NativeCoop] damage notification stopped "..tostring(err).."\n")
+    end
 end
 
 local function listen()

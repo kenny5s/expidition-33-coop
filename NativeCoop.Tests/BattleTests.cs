@@ -779,7 +779,7 @@ internal static class BattleTests
         }
         var selectors=File.ReadLines(Path.Combine(AppContext.BaseDirectory,"Bridge","battle.lua"))
             .Select(s=>s.Trim()).Where(s=>s.StartsWith("BP_EnemyBattle_") && s.Contains("_C={")).ToArray();
-        check(selectors.Length==11,"only the reviewed two-way enemies are routed");
+        check(selectors.Length==12,"only the reviewed two-way enemies are routed");
         foreach (var line in selectors)
         {
             var spec=line.Split('"');
@@ -796,6 +796,36 @@ internal static class BattleTests
             }
             check(chosen.SetEquals([1,2]),actor+" both native draws use the shared move and restore local handles");
         }
+        static Script Ramasseur(bool host)
+        {
+            var vm=Selector(host,"BP_EnemyBattle_Ramasseur_C","Skill Handle_Combo1","Skill Handle_Combo2");
+            vm.DoString("""
+                boss.FlipFlopA=role=="host"
+                local mgr=boss.BattleManagerReference
+                local ctx={get=function() return boss end}
+                function alternate(turn)
+                    mgr.TurnCount=turn
+                    hooks.ClearActionEffectNumber(ctx,{get=function() return "PerformActionByAIInternal" end})
+                    local selected=boss.FlipFlopA
+                    boss.FlipFlopA=not selected
+                    hooks.PerformActionByAI_Internal(ctx)
+                    return selected
+                end
+                """);
+            return vm;
+        }
+        var ramLeft=Ramasseur(true);
+        var ramRight=Ramasseur(false);
+        bool? priorRam=null;
+        foreach(int turn in new[]{14,19,32,33})
+        {
+            bool left=ramLeft.Call(ramLeft.Globals["alternate"],turn).Boolean;
+            bool right=ramRight.Call(ramRight.Globals["alternate"],turn).Boolean;
+            check(left==right && left!=priorRam,"Ramasseur alternates after one shared choice on turn "+turn);
+            priorRam=left;
+        }
+        ramLeft.DoString("boss.FlipFlopA=not boss.FlipFlopA alternate(40) tick()");
+        check(Read(ramLeft).Conflict,"changed local Ramasseur branch withdraws control");
         static Script Cruler(bool host)
         {
             var vm=Named(host,false);
@@ -967,7 +997,11 @@ internal static class BattleTests
             check(dodged.Matches(dodge) && viewer.DoString("return not paused and presses==2").Boolean,
                 "native dodge follows the agreed parry on the second Luster contact");
             var (src,mirror)=Luster(host);
-            var impact=Contact(src,"hit");
+            src.DoString("enemyHit('hit')");
+            check(src.DoString("return paused and seq.rate==0.01").Boolean,
+                "living Luster contact holds the world before the next bridge poll");
+            src.DoString("tick() tick()");
+            var impact=Read(src);
             var proceed=DefensePlayback.Signal(Read(mirror),impact,PadLayout.Pair);
             check(proceed?.Contains(".1.h W")==true && impact.Battle?.Hit?.Phase=='p',
                 "an observed miss allows contact only with a fresh native damage proposal");
