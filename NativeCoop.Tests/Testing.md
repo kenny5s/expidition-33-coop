@@ -12,6 +12,26 @@ Both private games dismiss their results after the result agreement. Only the ho
 
 The launcher never requests an elevated mount. It uses the same private runtime and temporary Content junction as the shorter tests. It closes both games normally, verifies the restored bridge and detaches the private junction before the report and Lean checks. Both PCs in a real trial still need their own game, account and controller.
 
+## Offline Steam library in Windows Sandbox
+
+Use a local Windows Steam install with Expedition 33 fully updated, Windows Sandbox enabled, Python 3.9+ and enough memory for a 16 GiB guest. Close any running sandbox, remove temporary game redirects and pause game updates during the check. From the checkout root, set `$game` to the Steam game directory ending in `steamapps\common\Expedition 33`.
+
+```powershell
+$output = python -I -B .\NativeCoop.Tests\NewSandboxSteam.py $game
+if ($LASTEXITCODE) { throw 'Library staging failed.' }
+$stage = $output[-1]
+.\NativeCoop.Tests\Test-SandboxSteam.ps1 -Stage $stage
+```
+
+The verifier starts the disposable guest, reads its report and requests a normal close. Windows can ask for confirmation before discarding the guest. Close only that test session. To check the saved report against the staged inventory without opening a VM, add `-ReportOnly` to the last command. A fresh live verification uses a new stage.
+
+After the test closes, open `Library.wsb` in `$stage` to recreate the private library at `C:\Steam` in a fresh guest. It opens Explorer after checking the files. Keep the stage and the original game in place. Rebuild after Steam, game or mod updates.
+
+- The private archive contains Steam client files checked against its installed package inventory, a filtered manifest for app 1903340 and loose runtime files. It excludes Steam login state, saves, UE4SS and NativeCoop. Keep the entire ignored `.local\sandbox-library-*` directory private.
+- The guest reads the archive and the original `Sandfall\Content` folder through read-only mappings. Existing co-op and rebind asset packs there are visible. Other asset layouts may fail the allowlist. The verification variant also maps one empty report folder writable. Networking and clipboard sharing are disabled.
+- On build 23765773 the local archive took about 755 MiB. The guest checked its SHA-256 digest, extracted file lengths, the Steam launcher and game manifest, and the sizes and first and last 4 KiB of 109 mapped files totaling 43.23 GiB.
+- Neither mode starts Steam or the game. Steam sign-in, library discovery, play entitlement and co-op still need separate verification. The sandbox reported an elevated account. The private NativeCoop launcher requires a non-elevated session.
+
 ## Repeatable two-process test
 
 From the checkout root with the .NET 10 SDK, run
